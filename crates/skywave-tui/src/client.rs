@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use skywave_replica::{Core, CoreError, SyncInbox, SyncReport};
+use skywave_replica::{Connector, Core, CoreError, OwnerRequest, SyncInbox, SyncReport};
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 
 /// How long closing waits for engine work in the middle of a step.
@@ -35,8 +35,11 @@ impl std::fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
+/// What the replica's owner thread is told: by the engine, by the core, or
+/// to stop.
 enum ToOwner {
     Report(SyncReport),
+    Owner(OwnerRequest),
     Stop,
 }
 
@@ -62,17 +65,20 @@ pub struct Client {
 }
 
 impl Client {
-    /// Opens the core over `data_dir` and starts its engine, tuned by
-    /// `config`. Each report the owner writes, and what panics beside the
-    /// core, is sent to `events`.
+    /// Opens the core over `data_dir` and starts its engine, reaching the
+    /// server through `connector` and tuned by `config`. Each report the
+    /// owner writes, and what panics beside the core, is sent to `events`.
     pub fn open(
         data_dir: &Path,
+        connector: impl Connector + 'static,
         config: EngineConfig,
         events: Sender<ClientEvent>,
     ) -> Result<Client, OpenError> {
         let (requests, waiting) = engine_requests();
-        let (core, start) = Core::open(data_dir, requests).map_err(OpenError::Core)?;
-        let (to_owner, reports) = mpsc::channel();
+        let (to_owner, told) = mpsc::channel();
+        let asked = to_owner.clone();
+        let owner = move |request| drop(asked.send(ToOwner::Owner(request)));
+        let (core, start) = Core::open(data_dir, requests, owner).map_err(OpenError::Core)?;
         // Dropped on an early return, which stops what did start.
         let mut client = Client {
             core,
@@ -81,11 +87,15 @@ impl Client {
             threads: Vec::new(),
         };
 
-        let mut inbox = SyncInbox::new(client.core.seam());
+        let mut inbox = SyncInbox::new(&client.core);
         let synced = events.clone();
         client.spawn("skywave-inbox", &events, move || {
-            while let Ok(ToOwner::Report(report)) = reports.recv() {
-                inbox.take(report);
+            loop {
+                match told.recv() {
+                    Ok(ToOwner::Report(report)) => inbox.take(report),
+                    Ok(ToOwner::Owner(request)) => inbox.serve(request),
+                    Ok(ToOwner::Stop) | Err(_) => break,
+                }
                 let _ = synced.send(ClientEvent::Synced);
             }
         })?;
@@ -93,6 +103,7 @@ impl Client {
         let reported = client.to_owner.clone();
         let engine = SyncEngine::start(
             start,
+            connector,
             config,
             waiting,
             move |report| drop(reported.send(ToOwner::Report(report))),
@@ -105,6 +116,11 @@ impl Client {
 
     pub fn core(&self) -> &Core {
         &self.core
+    }
+
+    /// The core, to change it: what a key press dispatches.
+    pub fn core_mut(&mut self) -> &mut Core {
+        &mut self.core
     }
 
     /// Runs `work` on a thread `name`, whose panic is sent to `events`.

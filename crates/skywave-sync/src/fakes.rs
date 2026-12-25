@@ -1,83 +1,54 @@
-//! Stands in for the network in this crate's tests.
+//! Stands in for the network in this crate's tests, beside the replica's
+//! fakes ([`LinkOnly`], [`Offline`](skywave_replica::Offline)).
 
 use std::sync::Arc;
 
-use skywave_replica::identity::Identity;
-use skywave_replica::model::ServerAddress;
-use skywave_replica::pairing::{PairError, Paired};
-use skywave_replica::transport::{BoxFuture, Connector, ExpectedRun, Transport, TransportError};
+use skywave_replica::Identity;
+use skywave_replica::ServerAddress;
+use skywave_replica::{Connector, ExpectedRun, Transport, TransportError};
+use skywave_replica::{LinkEndpoints, LinkOnly};
+use skywave_replica::{PairError, PairUri, Paired};
 
-use crate::sync::EngineConfig;
+type Connect<T> = Box<dyn Fn() -> Result<Arc<T>, TransportError> + Send + Sync>;
 
 /// A [`Connector`] whose transports a test makes. It never pairs.
-pub(crate) struct FakeConnector<F>(F);
+pub(crate) struct FakeConnector<T>(Connect<T>);
 
-impl FakeConnector<()> {
+impl<T: Transport + 'static> FakeConnector<T> {
     /// Every connect is answered by `connect`.
-    pub(crate) fn answering<F>(connect: F) -> Arc<dyn Connector>
-    where
-        F: Fn() -> Result<Arc<dyn Transport>, TransportError> + Send + Sync + 'static,
-    {
-        Arc::new(FakeConnector(connect))
+    pub(crate) fn answering(
+        connect: impl Fn() -> Result<Arc<T>, TransportError> + Send + Sync + 'static,
+    ) -> FakeConnector<T> {
+        FakeConnector(Box::new(connect))
     }
 
     /// Every connect reaches `server`.
-    pub(crate) fn to(server: Arc<impl Transport + 'static>) -> Arc<dyn Connector> {
+    pub(crate) fn to(server: Arc<T>) -> FakeConnector<T> {
         FakeConnector::answering(move || Ok(server.clone()))
     }
 }
 
-/// No server to reach.
-pub(crate) struct Offline;
-
-impl Connector for Offline {
-    fn connect(
-        &self,
-        _: &ServerAddress,
-        _: &dyn Identity,
-        _: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
-        Err(TransportError::Unreachable("no network".into()))
-    }
-
-    fn pair<'a>(
-        &'a self,
-        _: &'a ServerAddress,
-        _: &'a str,
-        _: &'a str,
-        _: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        Box::pin(async { Err(PairError::Unreachable("no network".into())) })
+impl<S: LinkEndpoints + 'static> FakeConnector<LinkOnly<Arc<S>>> {
+    /// Every connect reaches `server`, which serves only the link's
+    /// endpoints. The test keeps its own `Arc` to look at it.
+    pub(crate) fn link(server: Arc<S>) -> FakeConnector<LinkOnly<Arc<S>>> {
+        FakeConnector::to(Arc::new(LinkOnly(server)))
     }
 }
 
-impl<F> Connector for FakeConnector<F>
-where
-    F: Fn() -> Result<Arc<dyn Transport>, TransportError> + Send + Sync,
-{
+impl<T: Transport + 'static> Connector for FakeConnector<T> {
+    type Transport = T;
+
     fn connect(
         &self,
         _: &ServerAddress,
         _: &dyn Identity,
         _: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
+    ) -> Result<Arc<T>, TransportError> {
         (self.0)()
     }
 
-    fn pair<'a>(
-        &'a self,
-        address: &'a ServerAddress,
-        code: &'a str,
-        fingerprint: &'a str,
-        device_name: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        Offline.pair(address, code, fingerprint, device_name)
-    }
-}
-
-/// An engine with no server to reach.
-impl Default for EngineConfig {
-    fn default() -> Self {
-        EngineConfig::new(Offline)
+    async fn pair(&self, _: &PairUri, _: &str) -> Result<Paired, PairError> {
+        Err(PairError::Unreachable("no network".into()))
     }
 }

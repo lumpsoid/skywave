@@ -8,6 +8,8 @@ import 'package:skywave_gui/session/block_view.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
+
 MarkdownBlock code(String text) => MarkdownBlock(
   kind: MarkdownKindCode(lang: 'rust', text: text),
   depth: 0,
@@ -50,6 +52,7 @@ Future<void> openWideTable(WidgetTester tester, {int rows = 40}) async {
           child: MarkdownBody(
             blocks: [MarkdownBlock(kind: wide(12, rows), depth: 0, quote: 0)],
             style: const TextStyle(),
+            links: silentLinks(),
           ),
         ),
       ),
@@ -84,7 +87,11 @@ void main() {
     return tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: MarkdownBody(blocks: blocks, style: const TextStyle()),
+          body: MarkdownBody(
+            blocks: blocks,
+            style: const TextStyle(),
+            links: silentLinks(),
+          ),
         ),
       ),
     );

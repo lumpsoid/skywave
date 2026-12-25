@@ -4,6 +4,7 @@ import 'package:skywave_gui/effects/effects.dart';
 import 'package:skywave_gui/home/page_channels.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/page_channel.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// Records every effect it is asked to carry out, as `kind: text`.
@@ -26,6 +27,10 @@ class FakeEffectSink implements EffectSink, AlertSink {
   void backgroundService({required bool run}) =>
       done.add('background: ${run ? 'run' : 'stop'}');
 }
+
+/// Link failures for a page the test doesn't drive: none is answered.
+LinkFailures silentLinks() =>
+    LinkFailures(report: (_) {}, failure: ValueNotifier(null));
 
 /// A channel for a page the test doesn't drive: it never shows anything and
 /// drops what is sent.
@@ -109,7 +114,12 @@ TimelineRow row(String key, String text) => TimelineRow(
   selectable: true,
   expandable: false,
   expanded: false,
-  discardable: false,
+  offers: const RowOffers(
+    copy: CopyOffer.text,
+    copyCall: false,
+    snippet: false,
+    recreate: false,
+  ),
   sections: const [],
   images: const [],
   files: const [],
@@ -131,7 +141,12 @@ TimelineRow message(String key, String text, {required bool pending}) =>
       selectable: true,
       expandable: false,
       expanded: false,
-      discardable: pending,
+      offers: const RowOffers(
+        copy: CopyOffer.text,
+        copyCall: false,
+        snippet: true,
+        recreate: false,
+      ),
       sections: const [],
       images: const [],
       files: const [],
@@ -145,6 +160,7 @@ SettingsShownSettings settingsShown({
   PermissionModeView? defaultMode,
   String defaultModeLabel = "the agent's own",
   List<TrustedCommandView> rules = const [],
+  String rulesNote = 'Rules note',
   String notificationsLabel = 'On',
   bool? stayConnected,
   String server = 'not paired',
@@ -158,10 +174,10 @@ SettingsShownSettings settingsShown({
   defaultModeLabel: defaultModeLabel,
   safetyCheck: false,
   rules: rules,
+  rulesNote: rulesNote,
   notificationsLabel: notificationsLabel,
   stayConnected: stayConnected,
   blobPolicy: BlobPolicyView.onDemand,
-  blobPolicyLabel: "A tool's blob downloads when you expand it.",
   server: server,
   serverAddresses: serverAddresses,
   device: 'dev-1',

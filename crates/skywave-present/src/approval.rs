@@ -15,16 +15,14 @@ pub fn rule_text(rule: &RuleSuggestion) -> String {
     format!("{} ({})", clean_line(&rule.label), scope_label(rule.scope))
 }
 
-/// What approving always would grant: `always allow · <rule> (<scope>)`, or
-/// that there are rules to choose from; `None` when no rule is offered.
-pub fn always_label(suggestions: &[RuleSuggestion]) -> Option<String> {
-    match suggestions {
+/// What approving always would grant, worded to be tapped: `Always allow
+/// <rule> (<scope>)`, or `Always allow…` with rules to choose from; `None`
+/// when no rule is offered.
+pub fn always_label(offered: &[RuleSuggestion]) -> Option<String> {
+    match offered {
         [] => None,
-        [rule] => Some(format!("always allow · {}", rule_text(rule))),
-        rules => Some(format!(
-            "always allow · choose one of {} rules",
-            rules.len()
-        )),
+        [rule] => Some(format!("Always allow {}", rule_text(rule))),
+        [_, _, ..] => Some("Always allow…".to_owned()),
     }
 }
 
@@ -69,32 +67,27 @@ pub fn resolution(
         })
 }
 
-/// Trusts each of `rules` in `session`, then approves `approval`, which a rule
-/// alone would leave waiting. Each rule is the first words of one of the
-/// `commands` offered; `None` if one is not, or there is none.
+/// Trusts each of `rules` in `session` and approves `approval`, which a rule
+/// alone would leave waiting, as one action, so the rules and the approval
+/// are stored together or not at all. Each rule is the first words of one of
+/// the `commands` offered; `None` if one is not, or there is none.
 pub fn trust_and_approve(
     session: SessionId,
     approval: ApprovalId,
     commands: &[Vec<String>],
     rules: Vec<Vec<String>>,
-) -> Option<Vec<Action>> {
+) -> Option<Action> {
     let offered = |rule: &Vec<String>| {
         !rule.is_empty() && commands.iter().any(|words| words.starts_with(rule))
     };
     if rules.is_empty() || !rules.iter().all(offered) {
         return None;
     }
-    let trust = rules.into_iter().map(|words| Action::SetSafetyRule {
+    Some(Action::TrustAndApprove {
         session_id: session,
-        words,
-        on: true,
-    });
-    let approve = Action::ResolveApproval {
         id: approval,
-        decision: Decision::Approve,
-        rule: None,
-    };
-    Some(trust.chain([approve]).collect())
+        rules,
+    })
 }
 
 /// Names the whole input kept as `blob`, when nothing else of it shows: `full

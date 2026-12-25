@@ -2,10 +2,10 @@ use skywave_proto::{
     BlobRef, ChangeSet, ChangedFile, ChangesResult, ContextId, DiffBody, DirEntry, EntryKind,
     Event, EventBatch, EventKind, FileBody, FileChange, FileResult, ListResult, WriteFileResult,
 };
-use skywave_replica::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
     DeviceId, PairedCredentials, PairedLink, Request, Seam, Seq, TransportError,
 };
+use skywave_replica::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
 use super::*;
 
@@ -67,7 +67,9 @@ impl Fixture {
         &mut self,
         op: impl FnOnce(&mut WorkdirPage, WorkdirModules<'_>) -> Option<Answer>,
     ) -> WorkdirScreen {
-        let modules = WorkdirModules { core: &self.core };
+        let modules = WorkdirModules {
+            core: &mut self.core,
+        };
         op(&mut self.page, modules).unwrap().unwrap()
     }
 
@@ -76,9 +78,13 @@ impl Fixture {
         self.on(|page, modules| Some(page.open(1, session, modules, NOW)))
     }
 
+    /// What the worker does after the replica changed: the page follows the
+    /// change, then answers with its screen if that changed.
     fn synced(&mut self) -> Option<Answer> {
-        let modules = WorkdirModules { core: &self.core };
-        self.page.synced(modules, NOW)
+        self.page.follow(WorkdirModules {
+            core: &mut self.core,
+        });
+        self.page.synced(&self.core, NOW)
     }
 
     /// The workdir reads and blobs asked for since the last call.
@@ -153,15 +159,15 @@ fn it_opens_on_the_changes_and_reads_them_once() {
     let mut f = Fixture::new();
     let shown = f.open();
     assert_eq!(shown.pane, WorkdirPane::Changes);
-    assert_eq!(shown.fetch.unwrap().label, "Loading\u{2026}");
-    assert_eq!(shown.wording, None, "the fetch label says it");
+    assert_eq!(shown.fetch.as_ref().unwrap().label, "Loading\u{2026}");
+    assert_eq!(shown.wording(), None, "the fetch label says it");
     let ask = f.answer(Ok(changes(DiffBody::Omitted)));
     assert_eq!(ask, WorkdirAsk::Changes { session: f.session });
 
     let shown = f.synced().unwrap().unwrap();
     assert!(shown.header.starts_with("main @ 1a2b3c4"), "{shown:?}");
-    assert_eq!(shown.changes[0].mark, 'M');
-    assert_eq!(shown.changes[0].path, "a.txt");
+    assert_eq!(shown.changes()[0].mark, 'M');
+    assert_eq!(shown.changes()[0].path, "a.txt");
     assert!(!shown.can_go_back);
     assert_eq!(f.synced(), None, "nothing changed");
 
@@ -187,7 +193,7 @@ fn a_diff_asks_for_its_content_once_and_not_after_a_stop() {
     f.answer(Ok(changes(DiffBody::Blob(content.clone()))));
     let shown = f.synced().unwrap().unwrap();
     assert_eq!(shown.header, "M a.txt  +1 \u{2212}1");
-    assert_eq!(shown.content.unwrap().blob.id, content.id);
+    assert_eq!(shown.content().unwrap().blob.blob_id, content.id);
     assert_eq!(f.asked().1, [content.id]);
 
     f.core
@@ -200,6 +206,27 @@ fn a_diff_asks_for_its_content_once_and_not_after_a_stop() {
     assert_eq!(f.asked().1, [content.id]);
     f.on(|page, modules| page.download_blob(BlobId::new(), modules, NOW));
     assert_eq!(f.asked().1, [], "not on the page");
+}
+
+#[test]
+fn a_synced_screen_asks_for_nothing_and_the_follow_asks() {
+    let mut f = Fixture::new();
+    f.open();
+    let content = blob();
+    f.on(|page, modules| {
+        let pane = WorkdirPane::Diff {
+            path: "a.txt".into(),
+            untracked: false,
+        };
+        page.show(pane, modules, NOW)
+    });
+    f.answer(Ok(changes(DiffBody::Blob(content.clone()))));
+
+    assert!(f.page.synced(&f.core, NOW).is_some());
+    let (reads, blobs) = f.asked();
+    assert_eq!((reads, blobs), (Vec::new(), Vec::new()));
+    f.page.follow(WorkdirModules { core: &mut f.core });
+    assert_eq!(f.asked().1, [content.id]);
 }
 
 #[test]
@@ -242,8 +269,9 @@ fn a_directory_lists_directories_first_with_what_each_opens() {
         ],
         truncated: false,
     })));
-    let entries = f.synced().unwrap().unwrap().entries;
-    let rows: Vec<_> = entries
+    let shown = f.synced().unwrap().unwrap();
+    let rows: Vec<_> = shown
+        .entries()
         .iter()
         .map(|e| (e.name.as_str(), e.detail.as_deref(), e.opens.clone()))
         .collect();
@@ -315,7 +343,7 @@ fn a_cancel_and_a_close_drop_the_file_waiting_to_open() {
     open_page(&mut f);
     let shown = f.on(|page, m| page.cancel_download("site/page.html".into(), m, NOW));
     assert_eq!(shown.opened, None, "not even the old copy");
-    assert!(shown.downloads[0].failed);
+    assert!(shown.downloads[0].stage.failed());
 
     f.asked();
     open_page(&mut f);
@@ -330,14 +358,12 @@ fn a_push_shows_where_it_stands_and_needs_a_path() {
     let mut f = Fixture::new();
     f.open();
     let source = PathBuf::from("/home/me/notes.txt");
-    let blank = f.page.push(
-        source.clone(),
-        "  ",
-        None,
-        WorkdirModules { core: &f.core },
-        NOW,
-    );
-    assert_eq!(blank, Some(Err(WorkdirPageError::NoTarget)));
+    let blank = f.on(|page, m| page.push(source.clone(), "  ", None, m, NOW));
+    let proposal = blank.push_proposal.unwrap();
+    assert_eq!((proposal.number, proposal.path.as_str()), (1, ""));
+    assert_eq!(proposal.source, source);
+    assert!(proposal.problem.is_some(), "the field says why");
+    assert!(blank.pushes.is_empty(), "nothing sent");
 
     let shown = f.on(|page, m| page.push(source, " docs/notes.txt ", None, m, NOW));
     assert_eq!(shown.pushes[0].path, "docs/notes.txt");
@@ -361,9 +387,50 @@ fn a_push_shows_where_it_stands_and_needs_a_path() {
 }
 
 #[test]
+fn a_picked_file_is_proposed_into_the_last_directory_shown_once() {
+    let mut f = Fixture::new();
+    f.open();
+    let source = PathBuf::from("/home/me/notes.txt");
+    let pick =
+        |page: &mut WorkdirPage, m: WorkdirModules<'_>| page.propose_push(source.clone(), m, NOW);
+    let shown = f.on(pick);
+    let proposal = shown.push_proposal.unwrap();
+    assert_eq!((proposal.number, proposal.path.as_str()), (1, "notes.txt"));
+    assert_eq!(proposal.source, source);
+
+    f.on(|page, m| page.show(dir("src"), m, NOW));
+    let proposal = f.on(pick).push_proposal.unwrap();
+    assert_eq!(
+        (proposal.number, proposal.path.as_str()),
+        (2, "src/notes.txt")
+    );
+    let shown = f.on(|page, m| page.refresh(m, NOW));
+    assert_eq!(shown.push_proposal, None, "asked once");
+}
+
+#[test]
+fn what_the_head_could_not_do_is_said_while_open() {
+    let mut f = Fixture::new();
+    let failed =
+        |page: &WorkdirPage| page.open_failed("page.html".into(), "no app for this file".into());
+    assert_eq!(failed(&f.page), None, "closed");
+    f.open();
+    let said = |answer: Option<Answer>| answer.unwrap().unwrap_err().to_string();
+    assert_eq!(
+        said(failed(&f.page)),
+        "page.html did not open on this device: no app for this file"
+    );
+    let save = f.page.save_failed("out/c.zip".into(), "disk full".into());
+    assert_eq!(
+        said(save),
+        "out/c.zip was not saved: disk full. Save it again."
+    );
+}
+
+#[test]
 fn a_session_not_here_and_a_closed_page() {
     let mut f = Fixture::new();
-    let modules = WorkdirModules { core: &f.core };
+    let modules = WorkdirModules { core: &mut f.core };
     let gone = f.page.open(1, SessionId::new(), modules, NOW);
     assert_eq!(gone, Err(WorkdirPageError::Gone));
     f.open();
@@ -371,7 +438,7 @@ fn a_session_not_here_and_a_closed_page() {
     assert!(f.page.is_open(), "the close of another visit");
     f.page.close(1);
     assert_eq!(f.synced(), None);
-    let modules = WorkdirModules { core: &f.core };
+    let modules = WorkdirModules { core: &mut f.core };
     assert_eq!(f.page.refresh(modules, NOW), None);
 }
 
@@ -392,7 +459,7 @@ fn the_text_shown_is_a_diffs_lines_by_kind_or_a_files_plain_ones() {
         untracked: false,
     };
     let shown = f.on(|page, modules| page.show(pane, modules, NOW));
-    let text = shown.content.unwrap().text.unwrap().unwrap();
+    let text = shown.content().unwrap().text.clone().unwrap().unwrap();
     let kinds: Vec<_> = text.lines.iter().filter_map(|line| line.kind).collect();
     // Inside a hunk `---x` is content, not a header.
     let expected = [

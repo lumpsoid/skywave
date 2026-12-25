@@ -15,7 +15,6 @@ use crate::signals::{
     CropContent, CropIntent, CropLine, CropPresetView, CropScreen as CropScreenView, CropShown,
     CropWindow, LineSpanView,
 };
-use crate::views::blob_facts;
 
 impl PageIntent for CropIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -34,31 +33,31 @@ impl PageIntent for CropIntent {
 
 /// Answers one crop intent with the page's screen, or why it did nothing.
 /// Nothing while the page is closed.
-pub(crate) fn handle(shared: &Shared, page: &mut CropPage, intent: CropIntent) -> Option<Out> {
-    let modules = modules(shared);
+pub(crate) fn handle(shared: &mut Shared, page: &mut CropPage, intent: CropIntent) -> Option<Out> {
+    let core = &shared.core;
     answer(match intent {
         CropIntent::Open {
             epoch: _,
             visit,
             blob_id,
             title,
-        } => {
-            intents::id("blob", &blob_id).map(|blob| Some(page.open(visit, blob, &title, modules)))
-        }
+        } => intents::id("blob", &blob_id).map(|blob| Some(page.open(visit, blob, &title, core))),
         CropIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
-        CropIntent::ShowLines { from, count } => Ok(page.show_lines(from, count, modules)),
-        CropIntent::Toggle { first, last } => Ok(page.toggle(first, last, modules)),
-        CropIntent::SetKeep { keep } => Ok(page.set_keep(&spans(&keep), modules)),
-        CropIntent::Download => page.download(modules).map_err(|error| error.to_string()),
+        CropIntent::ShowLines { from, count } => Ok(page.show_lines(from, count, core)),
+        CropIntent::Toggle { first, last } => Ok(page.toggle(first, last, core)),
+        CropIntent::SetKeep { keep } => Ok(page.set_keep(&spans(&keep), core)),
+        CropIntent::Download => page
+            .download(modules(shared))
+            .map_err(|error| error.to_string()),
         CropIntent::Crop { keep } => page
-            .crop(&spans(&keep), modules)
+            .crop(&spans(&keep), modules(shared))
             .map_err(|error| error.to_string()),
         CropIntent::Discard { command_id } => {
             intents::id("command", &command_id).and_then(|command| {
-                page.discard(command, modules)
+                page.discard(command, modules(shared))
                     .map_err(|error| error.to_string())
             })
         }
@@ -73,7 +72,7 @@ pub(crate) fn indexed(
     req: u64,
     result: Result<Arc<LineIndex>, String>,
 ) -> Option<Out> {
-    answer(Ok(page.indexed(req, result, modules(shared))))
+    answer(Ok(page.indexed(req, result, &shared.core)))
 }
 
 /// Hands the page the texts of the lines it asked for in request `req`.
@@ -83,16 +82,18 @@ pub(crate) fn lines_read(
     req: u64,
     result: Result<Vec<String>, String>,
 ) -> Option<Out> {
-    answer(Ok(page.lines_read(req, result, modules(shared))))
+    answer(Ok(page.lines_read(req, result, &shared.core)))
 }
 
 /// The page if the replica's change changed it. `None` while closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut CropPage) -> Option<Out> {
-    answer(Ok(page.synced(modules(shared))))
+    answer(Ok(page.synced(&shared.core)))
 }
 
-fn modules(shared: &Shared) -> CropModules<'_> {
-    CropModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> CropModules<'_> {
+    CropModules {
+        core: &mut shared.core,
+    }
 }
 
 fn answer(screen: Result<Option<CropScreen>, String>) -> Option<Out> {
@@ -127,7 +128,7 @@ fn content(content: Content) -> CropContent {
     match content {
         Content::Unready { message, download } => CropContent::Unready {
             message,
-            download: download.as_ref().map(blob_facts),
+            download: download.map(Into::into),
         },
         Content::Ready(ready) => CropContent::Ready {
             lines: ready.lines,

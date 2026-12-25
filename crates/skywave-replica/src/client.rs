@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt;
 use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "fakes"))]
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -15,15 +16,16 @@ use crate::attachment::attachment_path;
 use crate::blobs::{remove_all_blob_files, remove_blob_files};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
+use crate::engine::search::Query;
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
 use crate::pairing::PairUri;
-use crate::seam::{EngineStart, LinkServer, Request, Seam};
-use crate::searcher::Searcher;
+use crate::seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
+use crate::session_search::{SearchStep, SessionSearch};
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
-use crate::store::{Db, Store, StoreError};
+use crate::store::{Db, DeviceScan, DeviceScanStep, Reclaim, Store, StoreError};
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
     ListKind, PairingView, Screen, Seq, SessionAskView, SessionComposerView, SessionContextsView,
@@ -33,7 +35,7 @@ use crate::view::{
 };
 use crate::view::{Attention, ComposerMode, DraftAttachments, SettingsView, ShellView};
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -96,8 +98,15 @@ pub(crate) struct Shared {
     pub(crate) state: Mutex<State>,
     /// Where requests go: to the engine, or to whoever took the receiver.
     requests: Box<dyn Fn(Request) + Send + Sync>,
+    /// Where owner requests go: to the replica's owner, or to whoever took
+    /// the receiver.
+    owner: Box<dyn Fn(OwnerRequest) + Send + Sync>,
     /// A detached core's receiver, for [`Seam::take_requests`].
+    #[cfg(any(test, feature = "fakes"))]
     pub(crate) request_rx: Mutex<Option<Receiver<Request>>>,
+    /// A detached core's receiver, for [`Seam::take_owner_requests`].
+    #[cfg(any(test, feature = "fakes"))]
+    pub(crate) owner_rx: Mutex<Option<Receiver<OwnerRequest>>>,
     /// Last, so it is released only once the store above has closed.
     _lock: DataDirLock,
 }
@@ -133,27 +142,48 @@ impl Core {
     /// what an engine starts from (`SyncEngine::start`).
     ///
     /// Every later [`Request`] goes to `requests`, in the order the changes
-    /// were made. It is called while the state is locked, so it must only
-    /// hand the request on: never block, nor call the core.
+    /// were made, and every [`OwnerRequest`] to `owner`, which queues it for
+    /// the replica's owner. Both are called while the state is locked, so
+    /// they must only hand the request on: never block, nor call the core.
     ///
     pub fn open(
         data_dir: &Path,
         requests: impl Fn(Request) + Send + Sync + 'static,
+        owner: impl Fn(OwnerRequest) + Send + Sync + 'static,
     ) -> Result<(Core, EngineStart), CoreError> {
-        let shared = Shared::open(data_dir, Box::new(requests), None)?;
+        let sinks = Sinks {
+            requests: Box::new(requests),
+            owner: Box::new(owner),
+            #[cfg(any(test, feature = "fakes"))]
+            request_rx: None,
+            #[cfg(any(test, feature = "fakes"))]
+            owner_rx: None,
+        };
+        let shared = Shared::open(data_dir, sinks)?;
         let core = Core { shared };
         let start = core.seam().engine_start();
         Ok((core, start))
     }
 
-    /// Opens the core without a sync engine: requests wait in
-    /// [`Seam::take_requests`] for whoever plays the engine (tests).
+    /// Opens the core without a sync engine or an owner: requests wait in
+    /// [`Seam::take_requests`] for whoever plays the engine, and owner
+    /// requests in [`Seam::take_owner_requests`] for whoever plays the owner
+    /// (tests).
+    #[cfg(any(test, feature = "fakes"))]
     pub fn open_detached(data_dir: &Path) -> Result<Core, CoreError> {
         let (requests, request_rx) = mpsc::channel();
-        // No receiver means nobody plays the engine; the outbox keeps the
-        // work for when one starts.
-        let requests = move |request| drop(requests.send(request));
-        let shared = Shared::open(data_dir, Box::new(requests), Some(request_rx))?;
+        let (owner, owner_rx) = mpsc::channel();
+        // No receiver means nobody plays the engine or the owner; the outbox
+        // keeps the work for when one starts.
+        let sinks = Sinks {
+            requests: Box::new(move |request| drop(requests.send(request))),
+            owner: Box::new(move |request| {
+                let _ = owner.send(request);
+            }),
+            request_rx: Some(request_rx),
+            owner_rx: Some(owner_rx),
+        };
+        let shared = Shared::open(data_dir, sinks)?;
         Ok(Core { shared })
     }
 
@@ -178,7 +208,7 @@ impl Core {
     /// Applies a user action. Everything the action changes is written to
     /// the local store before any request reaches the network side; when
     /// this returns `Ok`, the action survives a crash.
-    pub fn dispatch(&self, action: Action) -> Result<(), CoreError> {
+    pub fn dispatch(&mut self, action: Action) -> Result<(), CoreError> {
         let data_dir = &self.shared.data_dir;
         self.shared.update(|state, requests| {
             let effects = state.model.dispatch(action);
@@ -413,7 +443,7 @@ impl Core {
     /// Asks for the usage limits if none are stored and no read is on its way.
     /// Offline nothing is asked, and [`usage_limits`](Core::usage_limits) says
     /// so.
-    pub fn open_usage_limits(&self) {
+    pub fn open_usage_limits(&mut self) {
         self.ask(Model::open_usage_limits);
     }
 
@@ -422,7 +452,7 @@ impl Core {
     /// asked, and [`usage_limits`](Core::usage_limits) says so. For a head
     /// with a page of its own: unlike
     /// [`Action::RefreshUsageLimits`], it asks from any screen.
-    pub fn refresh_usage_limits(&self) {
+    pub fn refresh_usage_limits(&mut self) {
         self.ask(Model::refresh_usage_limits);
     }
 
@@ -445,18 +475,18 @@ impl Core {
     /// Asks for what `pane` shows, as [`Action::ShowWorkdir`] does: its read if
     /// it has no stored answer and none on its way (offline that fails at
     /// once), and its content if that is a blob not downloaded.
-    pub fn read_workdir(&self, id: SessionId, pane: &WorkdirPane) {
+    pub fn read_workdir(&mut self, id: SessionId, pane: &WorkdirPane) {
         self.ask(|model| model.read_workdir(id, pane));
     }
 
     /// Reads again what `pane` shows, as [`Action::RefreshWorkdir`] does.
-    pub fn reread_workdir(&self, id: SessionId, pane: &WorkdirPane) {
+    pub fn reread_workdir(&mut self, id: SessionId, pane: &WorkdirPane) {
         self.ask(|model| model.reread_workdir(id, pane));
     }
 
     /// Asks for the content of `pane` once its read is answered, unless that
     /// is here, asked for, failed or stopped by the user.
-    pub fn want_workdir_content(&self, id: SessionId, pane: &WorkdirPane) {
+    pub fn want_workdir_content(&mut self, id: SessionId, pane: &WorkdirPane) {
         self.ask(|model| model.want_workdir_content(id, pane));
     }
 
@@ -482,12 +512,12 @@ impl Core {
     /// [`SyncReport::Pairing`](crate::SyncReport::Pairing) is taken. For a
     /// head with a pairing page of its own: unlike [`Action::Pair`], it moves
     /// no screen.
-    pub fn pair(&self, to: PairUri) {
+    pub fn pair(&mut self, to: PairUri) {
         self.ask(|model| model.begin_pairing(to));
     }
 
     /// Changes the model alone, and asks the engine for what that returns.
-    fn ask<R: IntoIterator<Item = Request>>(&self, change: impl FnOnce(&mut Model) -> R) {
+    fn ask<R: IntoIterator<Item = Request>>(&mut self, change: impl FnOnce(&mut Model) -> R) {
         self.shared
             .update::<(), Infallible>(|state, requests| {
                 requests.extend(change(&mut state.model));
@@ -496,11 +526,11 @@ impl Core {
             .unwrap_or_else(|never| match never {});
     }
 
-    /// Asks the engine for `request`, behind what earlier changes asked. For
-    /// a page's own reads; what must survive a crash goes through
-    /// [`dispatch`](Core::dispatch).
-    pub fn request(&self, request: Request) {
-        self.shared.request(request);
+    /// Asks the engine, or the replica's owner, for `ask`, behind what
+    /// earlier changes asked. For a page's own reads; what must survive a
+    /// crash goes through [`dispatch`](Core::dispatch).
+    pub fn request(&self, ask: impl Into<Ask>) {
+        self.shared.ask(ask.into());
     }
 
     /// How many changes the core has made since it opened, by whatever
@@ -526,9 +556,46 @@ impl Core {
         lock(&self.shared.state).model.can_go_back()
     }
 
-    /// What searches the sessions, off this thread.
-    pub fn searcher(&self) -> Searcher {
-        Searcher::new(&self.shared)
+    /// A search for `query` through every session, or only `scope`'s, to
+    /// take a session at a time with [`Core::search_step`]. An empty query
+    /// searches nothing.
+    pub fn search(&self, query: Query, scope: Option<SessionId>) -> SessionSearch {
+        let targets = lock(&self.shared.state).model.search_targets(scope);
+        SessionSearch::new(query, targets)
+    }
+
+    /// Searches the next session of `search`. It holds the state only while
+    /// that session's timeline is built: matching and reading its downloaded
+    /// outputs happen outside the lock. A session that can't be read is
+    /// skipped with a warning, so a search can't fail.
+    pub fn search_step(&self, search: &mut SessionSearch) -> SearchStep {
+        search.step(|session| {
+            let state = lock(&self.shared.state);
+            let events = state.store.session_events(session)?;
+            Ok(state.model.search_timeline(session, &events))
+        })
+    }
+
+    /// Takes one step of `scan`, this device's storage report
+    /// ([`Store::device_scan_step`]), for a holder of [`Storage`] that keeps
+    /// it.
+    pub fn device_scan_step(&self, scan: &mut DeviceScan) -> Result<DeviceScanStep, StoreError> {
+        lock(&self.shared.state)
+            .store
+            .device_scan_step(&self.shared.data_dir, scan)
+    }
+
+    /// Gives a few of this device's database's free pages back to the disk for
+    /// the reclaim `req`, then asks the owner for the next step, or after the
+    /// last one for the report `req` waits on. The next step is queued on the
+    /// owner, so what else it has to do goes in between.
+    pub fn reclaim_step(&self, req: u64) -> Result<(), StoreError> {
+        let next = match lock(&self.shared.state).store.reclaim_step()? {
+            Reclaim::More => OwnerRequest::ReclaimDeviceStorage { req },
+            Reclaim::Done => OwnerRequest::DeviceStorage { req },
+        };
+        self.shared.ask(next.into());
+        Ok(())
     }
 
     /// Closes the store, so the same data dir can be opened again at once,
@@ -542,19 +609,50 @@ impl Core {
             .map_err(|_| StillInUse)
     }
 
-    /// The engine-side API (T13 transport and pairing, T14 sync, T15
-    /// blobs). Heads never use it.
+    /// The replica's side of the engine and the owner, which [`SyncInbox`]
+    /// writes through. Heads never use it; the tests above play the engine
+    /// and the owner through it (`fakes`).
+    #[cfg(any(test, feature = "fakes"))]
     pub fn seam(&self) -> Seam {
+        Seam::new(self.clone())
+    }
+
+    /// See the `fakes` build of this method.
+    #[cfg(not(any(test, feature = "fakes")))]
+    pub(crate) fn seam(&self) -> Seam {
         Seam::new(self.clone())
     }
 }
 
+/// Where a core's requests and owner requests go, and, detached, the
+/// receivers they wait in.
+struct Sinks {
+    requests: Box<dyn Fn(Request) + Send + Sync>,
+    owner: Box<dyn Fn(OwnerRequest) + Send + Sync>,
+    #[cfg(any(test, feature = "fakes"))]
+    request_rx: Option<Receiver<Request>>,
+    #[cfg(any(test, feature = "fakes"))]
+    owner_rx: Option<Receiver<OwnerRequest>>,
+}
+
+/// What one change asks for, sent once it is made ([`Shared::update`]).
+#[derive(Debug, Default)]
+pub(crate) struct Asks(Vec<Ask>);
+
+impl Asks {
+    pub(crate) fn push(&mut self, ask: impl Into<Ask>) {
+        self.0.push(ask.into());
+    }
+}
+
+impl<A: Into<Ask>> Extend<A> for Asks {
+    fn extend<I: IntoIterator<Item = A>>(&mut self, asks: I) {
+        self.0.extend(asks.into_iter().map(Into::into));
+    }
+}
+
 impl Shared {
-    fn open(
-        data_dir: &Path,
-        requests: Box<dyn Fn(Request) + Send + Sync>,
-        request_rx: Option<Receiver<Request>>,
-    ) -> Result<Arc<Shared>, CoreError> {
+    fn open(data_dir: &Path, sinks: Sinks) -> Result<Arc<Shared>, CoreError> {
         let lock = DataDirLock::take(data_dir)?;
         let store = Store::open(data_dir).map_err(CoreError::opening)?;
         let pairing = Pairing::open(data_dir, &store)?.map(Arc::new);
@@ -571,8 +669,12 @@ impl Shared {
                 last_lease: 0,
                 version: 0,
             }),
-            requests,
-            request_rx: Mutex::new(request_rx),
+            requests: sinks.requests,
+            owner: sinks.owner,
+            #[cfg(any(test, feature = "fakes"))]
+            request_rx: Mutex::new(sinks.request_rx),
+            #[cfg(any(test, feature = "fakes"))]
+            owner_rx: Mutex::new(sinks.owner_rx),
             _lock: lock,
         }))
     }
@@ -594,18 +696,18 @@ impl Shared {
     /// registered the same id again, never after.
     pub(crate) fn update<R, E>(
         &self,
-        change: impl FnOnce(&mut State, &mut Vec<Request>) -> Result<R, E>,
+        change: impl FnOnce(&mut State, &mut Asks) -> Result<R, E>,
     ) -> Result<R, E> {
         let mut state = lock(&self.state);
-        let mut requests = Vec::new();
-        let result = change(&mut state, &mut requests);
+        let mut asks = Asks::default();
+        let result = change(&mut state, &mut asks);
         state.version += 1;
         // Whatever made the crop page's blob available (a download, a
         // local crop, opening the page), its count is asked here, once.
-        requests.extend(state.model.count_wanted());
-        requests.extend(state.model.want_captures());
-        for request in requests {
-            (self.requests)(request);
+        asks.extend(state.model.count_wanted());
+        asks.extend(state.model.want_captures());
+        for ask in asks.0 {
+            self.ask(ask);
         }
         result
     }
@@ -613,6 +715,15 @@ impl Shared {
     /// Asks the engine for `request`, behind what earlier changes asked.
     pub(crate) fn request(&self, request: Request) {
         (self.requests)(request);
+    }
+
+    /// Asks the engine or the replica's owner for `ask`, behind what earlier
+    /// changes asked of it.
+    pub(crate) fn ask(&self, ask: Ask) {
+        match ask {
+            Ask::Engine(request) => (self.requests)(request),
+            Ask::Owner(request) => (self.owner)(request),
+        }
     }
 }
 
@@ -700,11 +811,12 @@ impl State {
         &mut self,
         effects: Vec<Effect>,
         data_dir: &Path,
-        requests: &mut Vec<Request>,
+        requests: &mut Asks,
     ) -> Result<(), CoreError> {
         for effect in effects {
             let done = match effect {
                 Effect::Enqueue(command, files) => self.store.enqueue(&command, &files),
+                Effect::EnqueueAll(commands) => self.store.enqueue_all(&commands),
                 Effect::SaveBlobPolicy(policy) => self.store.set_blob_policy(policy),
                 Effect::SaveDefaultMode(mode) => self.store.set_default_mode(mode),
                 Effect::SaveDefaultSafetyCheck(on) => self.store.set_default_safety_check(on),
@@ -818,6 +930,10 @@ impl State {
                     requests.push(request);
                     Ok(())
                 }
+                Effect::Owner(request) => {
+                    requests.push(request);
+                    Ok(())
+                }
             };
             if let Err(err) = done {
                 self.resync();
@@ -875,14 +991,14 @@ mod tests {
         dir.join(format!("{DB_FILE}-wal")).exists()
     }
 
-    fn navigate(core: &Core) {
+    fn navigate(core: &mut Core) {
         core.dispatch(Action::Navigate(Route::Settings)).unwrap();
     }
 
     #[test]
     fn every_db_handed_out_is_the_cores_one_connection() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         // A temporary table is seen only by the connection that made it.
         core.db()
             .lock()
@@ -899,7 +1015,7 @@ mod tests {
     #[test]
     fn every_change_is_counted_and_no_read() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         let opened = core.changes();
         let _ = (
             core.screen(),
@@ -908,11 +1024,11 @@ mod tests {
             core.link_facts(),
         );
         assert_eq!(core.changes(), opened, "a read changes nothing");
-        navigate(&core);
+        navigate(&mut core);
         let navigated = core.changes();
         assert!(navigated > opened);
         // Through another handle, as sync's writes go.
-        let other = core.clone();
+        let mut other = core.clone();
         other
             .dispatch(Action::Navigate(Route::UsageLimits))
             .unwrap();
@@ -922,8 +1038,8 @@ mod tests {
     #[test]
     fn close_closes_the_store() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
-        navigate(&core);
+        let mut core = Core::open_detached(dir.path()).unwrap();
+        navigate(&mut core);
         let shared = Arc::downgrade(&core.shared);
         assert_eq!(core.close(), Ok(()));
         assert!(shared.upgrade().is_none());
@@ -934,11 +1050,11 @@ mod tests {
     fn close_leaves_the_store_to_a_live_clone() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open_detached(dir.path()).unwrap();
-        let clone = core.clone();
+        let mut clone = core.clone();
         let shared = Arc::downgrade(&core.shared);
         assert_eq!(core.close(), Err(StillInUse));
         // The clone still works on the local store; the last one closes it.
-        navigate(&clone);
+        navigate(&mut clone);
         assert!(matches!(clone.screen(), Screen::Pairing(_)));
         drop(clone);
         assert!(shared.upgrade().is_none());
@@ -989,7 +1105,7 @@ mod tests {
     #[test]
     fn a_policy_asks_with_the_stored_blobs_only_when_eager() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, _, blob) = with_a_blob(dir.path());
+        let (mut core, _, blob) = with_a_blob(dir.path());
         let requests = core.seam().take_requests().unwrap();
         requests.try_iter().for_each(drop);
 
@@ -1019,15 +1135,17 @@ mod tests {
         let (core, id, blob) = with_a_blob(dir.path());
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
+        let owner = seam.take_owner_requests().unwrap();
         let file = crate::blob_dir(dir.path()).join(blob.0.to_string());
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "abc").unwrap();
         requests.try_iter().for_each(drop);
+        owner.try_iter().for_each(drop);
 
         // A withdrawal the store refuses: no such command.
         let effects = vec![
             Effect::DeleteLocally(id),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
             Effect::Withdraw {
                 id: CommandId::new(),
                 draft: None,
@@ -1046,7 +1164,11 @@ mod tests {
         );
         assert_eq!(
             requests.try_iter().collect::<Vec<_>>(),
-            [Request::BlobsPurged(vec![blob]), Request::OutboxChanged]
+            [Request::BlobsPurged(vec![blob])]
+        );
+        assert_eq!(
+            owner.try_iter().collect::<Vec<_>>(),
+            [OwnerRequest::OutboxChanged]
         );
         assert!(!file.exists(), "its file is gone");
         assert!(seam.blob(blob).unwrap().is_none());

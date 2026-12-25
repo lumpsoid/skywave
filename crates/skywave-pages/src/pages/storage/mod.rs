@@ -18,10 +18,11 @@ use skywave_present::format::bytes;
 use skywave_present::storage::{self, SessionFacts, row_target, rows};
 use skywave_present::text::clean_line;
 use skywave_replica::{
-    Action, BlobCommand, BlobId, CommandId, Core, DeviceStatus, DeviceStorage, Request, SessionId,
-    Storage, StorageReport, StorageStatus, StorageView, TransportError,
+    Action, Ask, BlobCommand, BlobId, CommandId, Core, DeviceScanStep, DeviceStatus, DeviceStorage,
+    OwnerRequest, SessionId, Storage, StorageReport, StorageStatus, StorageView, TransportError,
 };
 
+use crate::pieces::BlobTargetView;
 use selection::{Bulk, sessions_of};
 
 pub use selection::{Question, Selection};
@@ -79,7 +80,7 @@ pub struct StorageRow {
     pub size: String,
     /// The blob the row stands for; `None` for a session, and for a run kept
     /// as no blob.
-    pub target: Option<BlobTarget>,
+    pub target: Option<BlobTargetView>,
     /// The session of a session's row.
     pub session: Option<StoredSession>,
 }
@@ -120,10 +121,9 @@ pub enum StoragePageError {
     CropNotDiscarded { title: String },
 }
 
-/// The shared modules a storage operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a storage operation writes, lent for one call.
 pub struct StorageModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The storage page. The list picked is kept over a close, for this run of the
@@ -161,9 +161,9 @@ type Answer = Result<Option<StorageScreen>, StoragePageError>;
 impl StoragePage {
     /// Opens the page for `visit` with no report, on the list last picked, and
     /// asks the server and this device for theirs.
-    pub fn open(&mut self, visit: u32, modules: StorageModules<'_>) -> StorageScreen {
-        request(modules.core, self.storage.open(modules.core.online()));
-        let view = modules.core.storage_view(&self.storage);
+    pub fn open(&mut self, visit: u32, core: &Core) -> StorageScreen {
+        request(core, self.storage.open(core.online()));
+        let view = core.storage_view(&self.storage);
         let ticked = HashSet::new();
         let screen = screen(&view, self.grouping, &ticked);
         self.state = State::Open(Opened {
@@ -184,64 +184,55 @@ impl StoragePage {
         }
     }
 
-    pub fn is_open(&self) -> bool {
+    fn is_open(&self) -> bool {
         matches!(self.state, State::Open(_))
     }
 
     /// Asks for both reports again, keeping those shown until the answers.
     /// What is being reclaimed is not asked for: its report comes after.
     /// `None` while closed.
-    pub fn refresh(&mut self, modules: StorageModules<'_>) -> Option<StorageScreen> {
+    pub fn refresh(&mut self, core: &Core) -> Option<StorageScreen> {
         if !self.is_open() {
             return None;
         }
-        request(modules.core, self.storage.refresh(modules.core.online()));
-        self.answer(modules)
+        request(core, self.storage.refresh(core.online()));
+        self.answer(core)
     }
 
     /// Asks the server to give its free space back to its disk. Changes
     /// nothing unless the screen offers it. `None` while closed.
-    pub fn reclaim_server(&mut self, modules: StorageModules<'_>) -> Option<StorageScreen> {
-        let view = self.view(modules)?;
+    pub fn reclaim_server(&mut self, core: &Core) -> Option<StorageScreen> {
+        let view = self.view(core)?;
         if matches!(server_reclaim(&view), Some(Reclaim::Offered(_))) {
-            request(modules.core, self.storage.reclaim(modules.core.online()));
+            request(core, self.storage.reclaim(core.online()));
         }
-        self.answer(modules)
+        self.answer(core)
     }
 
     /// Starts giving this device's free space back to its disk, which goes on
     /// if the page is closed. Changes nothing unless the screen offers it.
     /// `None` while closed.
-    pub fn reclaim_device(&mut self, modules: StorageModules<'_>) -> Option<StorageScreen> {
-        let view = self.view(modules)?;
+    pub fn reclaim_device(&mut self, core: &Core) -> Option<StorageScreen> {
+        let view = self.view(core)?;
         if matches!(device_reclaim(&view), Some(Reclaim::Offered(_))) {
-            request(modules.core, self.storage.reclaim_device());
+            request(core, self.storage.reclaim_device());
         }
-        self.answer(modules)
+        self.answer(core)
     }
 
     /// Lists what is stored by `grouping`; what is ticked stays ticked. `None`
     /// while closed.
-    pub fn pick_grouping(
-        &mut self,
-        grouping: Grouping,
-        modules: StorageModules<'_>,
-    ) -> Option<StorageScreen> {
+    pub fn pick_grouping(&mut self, grouping: Grouping, core: &Core) -> Option<StorageScreen> {
         if !self.is_open() {
             return None;
         }
         self.grouping = grouping;
-        self.answer(modules)
+        self.answer(core)
     }
 
     /// Ticks `session`, or takes its tick away. One not listed any more
     /// changes nothing. `None` while closed.
-    pub fn tick(
-        &mut self,
-        session: SessionId,
-        ticked: bool,
-        modules: StorageModules<'_>,
-    ) -> Option<StorageScreen> {
+    pub fn tick(&mut self, session: SessionId, ticked: bool, core: &Core) -> Option<StorageScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
@@ -250,16 +241,16 @@ impl StoragePage {
         } else {
             opened.ticked.remove(&session);
         }
-        self.answer(modules)
+        self.answer(core)
     }
 
     /// Takes every tick away. `None` while closed.
-    pub fn clear_ticks(&mut self, modules: StorageModules<'_>) -> Option<StorageScreen> {
+    pub fn clear_ticks(&mut self, core: &Core) -> Option<StorageScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
         opened.ticked.clear();
-        self.answer(modules)
+        self.answer(core)
     }
 
     /// Queues archiving those of `sessions` that are not archived yet, then
@@ -288,7 +279,7 @@ impl StoragePage {
     /// Queues deleting `blob` on the server and every device. One whose
     /// deletion no row offers changes nothing. `None` while closed.
     pub fn delete_blob(&mut self, blob: BlobId, modules: StorageModules<'_>) -> Answer {
-        let target = self.target(modules, |target| {
+        let target = self.target(modules.core, |target| {
             target.blob == blob && target.offers.contains(&BlobAction::Delete)
         });
         if let Some(target) = target {
@@ -298,13 +289,13 @@ impl StoragePage {
                 }
             })?;
         }
-        Ok(self.answer(modules))
+        Ok(self.answer(modules.core))
     }
 
     /// Takes back this device's own deletion or crop of a blob, `command`. One
     /// no row offers to discard changes nothing. `None` while closed.
     pub fn discard(&mut self, command: CommandId, modules: StorageModules<'_>) -> Answer {
-        let target = self.target(modules, |target| {
+        let target = self.target(modules.core, |target| {
             target
                 .pending
                 .is_some_and(|pending| pending.command == command && pending.discardable)
@@ -320,7 +311,7 @@ impl StoragePage {
                 }
             })?;
         }
-        Ok(self.answer(modules))
+        Ok(self.answer(modules.core))
     }
 
     /// Takes the server's report, the answer to request `req`. A failure keeps
@@ -330,9 +321,9 @@ impl StoragePage {
         &mut self,
         req: u64,
         result: Result<StorageReport, TransportError>,
-        modules: StorageModules<'_>,
+        core: &Core,
     ) -> Option<StorageScreen> {
-        self.take(modules, |storage| storage.reported(req, result))
+        self.take(core, |storage| storage.reported(req, result))
     }
 
     /// Takes the server's report after its reclaim, request `req`, as
@@ -341,62 +332,94 @@ impl StoragePage {
         &mut self,
         req: u64,
         result: Result<StorageReport, TransportError>,
-        modules: StorageModules<'_>,
+        core: &Core,
     ) -> Option<StorageScreen> {
-        self.take(modules, |storage| storage.reclaimed(req, result))
+        self.take(core, |storage| storage.reclaimed(req, result))
     }
 
-    /// Takes this device's report, the answer to device request `req`, as
-    /// [`reported`](StoragePage::reported) does.
-    pub fn device_read(
-        &mut self,
-        req: u64,
-        result: Result<DeviceStorage, String>,
-        modules: StorageModules<'_>,
-    ) -> Option<StorageScreen> {
-        self.take(modules, |storage| storage.device_read(req, result))
+    /// Takes the next step of reading this device's report for device
+    /// request `req`, then asks for the step after, or takes the report once
+    /// it is read, as [`reported`](StoragePage::reported) does. A step for an
+    /// older request reads nothing. `None` while closed, halfway, and when
+    /// the screen is the one already shown.
+    pub fn device_step(&mut self, req: u64, core: &Core) -> Option<StorageScreen> {
+        let scan = self.storage.device_scan(req)?;
+        let result = match core.device_scan_step(scan) {
+            Ok(DeviceScanStep::More) => {
+                core.request(OwnerRequest::DeviceStorage { req });
+                return None;
+            }
+            Ok(DeviceScanStep::Done(report)) => Ok(report),
+            Err(error) => Err(error.to_string()),
+        };
+        self.device_read(req, result, core)
+    }
+
+    /// Takes one step of this device's reclaim `req`, the page open or not:
+    /// once asked for, a reclaim goes on, and its last step asks for the
+    /// report. A step that fails stops it, and the screen says why. `None`
+    /// while closed, and while it goes on.
+    pub fn reclaim_step(&mut self, req: u64, core: &Core) -> Option<StorageScreen> {
+        match core.reclaim_step(req) {
+            Ok(()) => None,
+            Err(error) => {
+                tracing::warn!(%error, "cannot reclaim this device's storage");
+                self.device_reclaim_failed(req, error.to_string(), core)
+            }
+        }
     }
 
     /// This device's reclaim `req` stopped halfway: the screen says why. An
     /// older one changes nothing. `None` while closed.
-    pub fn device_reclaim_failed(
+    fn device_reclaim_failed(
         &mut self,
         req: u64,
         error: String,
-        modules: StorageModules<'_>,
+        core: &Core,
     ) -> Option<StorageScreen> {
-        self.take(modules, |storage| storage.device_reclaim_failed(req, error))
+        self.take(core, |storage| storage.device_reclaim_failed(req, error))
     }
 
-    /// The screen after the replica changed. A blob of the report deleted or
-    /// cropped since the last look, by any device, asks for the reports again:
-    /// they are from before that. `None` while closed, and when the screen is
-    /// the one already shown.
-    pub fn synced(&mut self, modules: StorageModules<'_>) -> Option<StorageScreen> {
+    /// Follows the replica's change: a blob of the report deleted or cropped
+    /// since the last look, by any device, asks for the reports again: they
+    /// are from before that. Nothing while closed.
+    pub fn follow(&mut self, core: &Core) {
         let State::Open(opened) = &mut self.state else {
-            return None;
+            return;
         };
-        let gone = modules.core.storage_view(&self.storage).gone;
+        let gone = core.storage_view(&self.storage).gone;
         if !gone.is_subset(&opened.gone) {
-            request(modules.core, self.storage.refresh(modules.core.online()));
+            request(core, self.storage.refresh(core.online()));
         }
         opened.gone = gone;
-        self.changed(modules)
+    }
+
+    /// The screen after the replica changed, as [`StoragePage::follow`] left
+    /// the page. `None` while closed, and when the screen is the one already
+    /// shown. Asks for nothing.
+    pub fn synced(&mut self, core: &Core) -> Option<StorageScreen> {
+        self.changed(core)
+    }
+
+    /// Takes this device's report, the answer to device request `req`.
+    fn device_read(
+        &mut self,
+        req: u64,
+        result: Result<DeviceStorage, String>,
+        core: &Core,
+    ) -> Option<StorageScreen> {
+        self.take(core, |storage| storage.device_read(req, result))
     }
 
     /// Lets `storage` take an answer. A new report can still list a blob that
-    /// is gone; it counts as seen, or `synced` would ask again for ever.
-    fn take(
-        &mut self,
-        modules: StorageModules<'_>,
-        answer: impl FnOnce(&mut Storage),
-    ) -> Option<StorageScreen> {
+    /// is gone; it counts as seen, or `follow` would ask again for ever.
+    fn take(&mut self, core: &Core, answer: impl FnOnce(&mut Storage)) -> Option<StorageScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
         answer(&mut self.storage);
-        opened.gone = modules.core.storage_view(&self.storage).gone;
-        self.changed(modules)
+        opened.gone = core.storage_view(&self.storage).gone;
+        self.changed(core)
     }
 
     /// Does `bulk` to those of `named` it is still allowed on. One that can't
@@ -416,22 +439,17 @@ impl StoragePage {
             opened.ticked.remove(&facts.session);
         }
         opened.ticked.clear();
-        Ok(self.answer(modules))
+        Ok(self.answer(modules.core))
     }
 
     /// The reports as they stand; `None` while closed.
-    fn view(&self, modules: StorageModules<'_>) -> Option<StorageView> {
-        self.is_open()
-            .then(|| modules.core.storage_view(&self.storage))
+    fn view(&self, core: &Core) -> Option<StorageView> {
+        self.is_open().then(|| core.storage_view(&self.storage))
     }
 
     /// The first blob `wanted` picks from the list shown; `None` while closed.
-    fn target(
-        &self,
-        modules: StorageModules<'_>,
-        wanted: impl Fn(&BlobTarget) -> bool,
-    ) -> Option<BlobTarget> {
-        let view = self.view(modules)?;
+    fn target(&self, core: &Core, wanted: impl Fn(&BlobTarget) -> bool) -> Option<BlobTarget> {
+        let view = self.view(core)?;
         listed(&view, self.grouping)
             .into_iter()
             .filter_map(|(_, target)| target)
@@ -439,11 +457,11 @@ impl StoragePage {
     }
 
     /// The screen as it stands, taken as shown; `None` while closed.
-    fn answer(&mut self, modules: StorageModules<'_>) -> Option<StorageScreen> {
+    fn answer(&mut self, core: &Core) -> Option<StorageScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
-        let view = modules.core.storage_view(&self.storage);
+        let view = core.storage_view(&self.storage);
         let sessions: HashSet<SessionId> = sessions_of(&view)
             .iter()
             .map(|(_, facts)| facts.session)
@@ -456,26 +474,26 @@ impl StoragePage {
 
     /// As [`answer`](StoragePage::answer), but `None` when the screen is the
     /// one already shown.
-    fn changed(&mut self, modules: StorageModules<'_>) -> Option<StorageScreen> {
+    fn changed(&mut self, core: &Core) -> Option<StorageScreen> {
         let State::Open(opened) = &self.state else {
             return None;
         };
         let before = opened.shown.clone();
-        self.answer(modules).filter(|screen| *screen != *before)
+        self.answer(core).filter(|screen| *screen != *before)
     }
 }
 
-/// Asks the engine for each of `asked`, in order.
-fn request(core: &Core, asked: impl IntoIterator<Item = Request>) {
-    for request in asked {
-        core.request(request);
+/// Asks the engine or the replica's owner for each of `asked`, in order.
+fn request<A: Into<Ask>>(core: &Core, asked: impl IntoIterator<Item = A>) {
+    for ask in asked {
+        core.request(ask);
     }
 }
 
 /// Applies `action`, which stores what it changes; `failure` names what a
 /// refused write left undone.
 fn save(
-    core: &Core,
+    core: &mut Core,
     action: Action,
     failure: impl FnOnce() -> StoragePageError,
 ) -> Result<(), StoragePageError> {
@@ -492,7 +510,7 @@ fn screen(view: &StorageView, grouping: Grouping, ticked: &HashSet<SessionId>) -
             label: clean_line(&row.label),
             detail: clean_line(&row.detail),
             size: row.size,
-            target,
+            target: target.as_ref().map(BlobTargetView::of),
             session: row.session.map(|facts| stored(&facts, ticked)),
         })
         .collect();
@@ -586,7 +604,7 @@ mod tests {
     use skywave_proto::{
         BlobStorage, BlobUse, ContextId, Event, EventBatch, EventKind, SessionStorage,
     };
-    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Seam, Seq};
+    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Request, Seam, Seq};
 
     use super::*;
 
@@ -656,31 +674,51 @@ mod tests {
             id
         }
 
-        /// What was asked for since the last call.
-        fn asked(&self) -> Vec<Request> {
-            std::iter::from_fn(|| self.seam.next_request())
+        /// The reports and reclaims asked for since the last call: of the
+        /// engine, then of the replica's owner.
+        fn asked(&self) -> Vec<Ask> {
+            let engine = std::iter::from_fn(|| self.seam.next_request())
                 .filter(|request| {
                     matches!(
                         request,
-                        Request::Storage { .. }
-                            | Request::DeviceStorage { .. }
-                            | Request::ReclaimStorage { .. }
-                            | Request::ReclaimDeviceStorage { .. }
+                        Request::Storage { .. } | Request::ReclaimStorage { .. }
                     )
                 })
-                .collect()
+                .map(Ask::from);
+            let owner = std::iter::from_fn(|| self.seam.next_owner_request())
+                .filter(|request| {
+                    matches!(
+                        request,
+                        OwnerRequest::DeviceStorage { .. }
+                            | OwnerRequest::ReclaimDeviceStorage { .. }
+                    )
+                })
+                .map(Ask::from);
+            engine.chain(owner).collect()
         }
 
         fn call<T>(&mut self, op: impl FnOnce(&mut StoragePage, StorageModules<'_>) -> T) -> T {
-            op(&mut self.page, StorageModules { core: &self.core })
+            op(
+                &mut self.page,
+                StorageModules {
+                    core: &mut self.core,
+                },
+            )
+        }
+
+        /// What the worker does after the replica changed: the page follows
+        /// the change, then answers with its screen if that changed.
+        fn synced(&mut self) -> Option<StorageScreen> {
+            self.page.follow(&self.core);
+            self.page.synced(&self.core)
         }
 
         /// The ids of the two reports asked for: the server's, this device's.
         fn both_asked(&self) -> (u64, u64) {
             match self.asked()[..] {
                 [
-                    Request::Storage { req },
-                    Request::DeviceStorage { req: device },
+                    Ask::Engine(Request::Storage { req }),
+                    Ask::Owner(OwnerRequest::DeviceStorage { req: device }),
                 ] => (req, device),
                 ref other => panic!("expected both reports asked for, got {other:?}"),
             }
@@ -689,10 +727,10 @@ mod tests {
         /// Opens the page, answered by the server with `report` and by this
         /// device with [`device_report`].
         fn opened(&mut self, report: StorageReport) -> StorageScreen {
-            self.call(|page, modules| page.open(1, modules));
+            self.call(|page, modules| page.open(1, modules.core));
             let (req, device) = self.both_asked();
-            self.call(|page, modules| page.device_read(device, Ok(device_report()), modules));
-            self.call(|page, modules| page.reported(req, Ok(report), modules))
+            self.call(|page, modules| page.device_read(device, Ok(device_report()), modules.core));
+            self.call(|page, modules| page.reported(req, Ok(report), modules.core))
                 .unwrap()
         }
 
@@ -753,7 +791,7 @@ mod tests {
     #[test]
     fn opening_asks_both_and_shows_the_answers() {
         let mut f = Fixture::new();
-        let screen = f.call(|page, modules| page.open(1, modules));
+        let screen = f.call(|page, modules| page.open(1, modules.core));
         assert_eq!(screen.status.as_deref(), Some("Asking the server…"));
         assert!(screen.device_status.unwrap().starts_with("Reading"));
         assert_eq!((screen.server, screen.device), (None, None));
@@ -771,29 +809,60 @@ mod tests {
             ]
         );
         assert!(screen.rows[0].session.unwrap().opens);
-        assert_eq!(f.call(|page, modules| page.synced(modules)), None);
+        assert_eq!(f.synced(), None);
+    }
+
+    #[test]
+    fn this_devices_report_is_read_a_step_at_a_time_for_the_latest_ask() {
+        let mut f = Fixture::new();
+        f.session(false);
+        f.call(|page, modules| page.open(1, modules.core));
+        let (_, stale) = f.both_asked();
+        f.call(|page, modules| page.refresh(modules.core));
+        let (_, device) = f.both_asked();
+
+        assert_eq!(
+            f.call(|page, modules| page.device_step(stale, modules.core)),
+            None
+        );
+        assert_eq!(f.asked(), [], "a stale step reads nothing");
+        let mut steps = 0;
+        let screen = loop {
+            if let Some(screen) = f.call(|page, modules| page.device_step(device, modules.core)) {
+                break screen;
+            }
+            assert_eq!(
+                f.asked(),
+                [OwnerRequest::DeviceStorage { req: device }.into()]
+            );
+            steps += 1;
+        };
+        assert_eq!(steps, 2, "the totals, then the one page of events");
+        assert_eq!(f.asked(), []);
+        assert_eq!(screen.device_status, None);
+        assert!(screen.device.is_some());
     }
 
     #[test]
     fn a_failed_device_read_or_reclaim_says_so() {
         let mut f = Fixture::new();
-        f.call(|page, modules| page.open(1, modules));
+        f.call(|page, modules| page.open(1, modules.core));
         let (_, device) = f.both_asked();
         let failed = Err("disk I/O error".to_owned());
         let screen = f
-            .call(|page, modules| page.device_read(device, failed, modules))
+            .call(|page, modules| page.device_read(device, failed, modules.core))
             .unwrap();
         let said = screen.device_status.unwrap();
         assert!(said.starts_with("Could not read this device's"), "{said}");
 
         f.opened(report(&[], &[]));
-        f.call(|page, modules| page.reclaim_device(modules));
+        f.call(|page, modules| page.reclaim_device(modules.core));
         let asked = f.asked();
-        let [Request::ReclaimDeviceStorage { req }] = asked[..] else {
+        let [Ask::Owner(OwnerRequest::ReclaimDeviceStorage { req })] = asked[..] else {
             panic!("expected one reclaim, got {asked:?}");
         };
         let screen = f
-            .call(|page, modules| page.device_reclaim_failed(req, "full".into(), modules))
+            .call(|page, modules| page.device_reclaim_failed(req, "full".into(), modules.core))
             .unwrap();
         let said = screen.device_status.as_deref().unwrap();
         assert!(
@@ -806,18 +875,18 @@ mod tests {
     #[test]
     fn a_reclaim_is_asked_once_and_only_when_offered() {
         let mut f = Fixture::new();
-        f.call(|page, modules| page.open(1, modules));
+        f.call(|page, modules| page.open(1, modules.core));
         f.both_asked();
-        f.call(|page, modules| page.reclaim_server(modules));
-        f.call(|page, modules| page.reclaim_device(modules));
+        f.call(|page, modules| page.reclaim_server(modules.core));
+        f.call(|page, modules| page.reclaim_device(modules.core));
         assert_eq!(f.asked(), [], "no report offers one yet");
 
         f.opened(report(&[], &[]));
         for _ in 0..2 {
-            f.call(|page, modules| page.reclaim_server(modules));
+            f.call(|page, modules| page.reclaim_server(modules.core));
         }
         let asked = f.asked();
-        let [Request::ReclaimStorage { req }] = asked[..] else {
+        let [Ask::Engine(Request::ReclaimStorage { req })] = asked[..] else {
             panic!("expected one reclaim, got {asked:?}");
         };
         let fresh = StorageReport {
@@ -825,7 +894,7 @@ mod tests {
             ..report(&[], &[])
         };
         let screen = f
-            .call(|page, modules| page.reclaimed(req, Ok(fresh), modules))
+            .call(|page, modules| page.reclaimed(req, Ok(fresh), modules.core))
             .unwrap();
         assert_eq!(reclaims(&screen)[0], Some(&Reclaim::Nothing));
     }
@@ -844,12 +913,14 @@ mod tests {
                 by: DeviceId::new(),
             },
         );
-        f.call(|page, modules| page.synced(modules));
+        let _ = f.call(|page, modules| page.synced(modules.core));
+        assert_eq!(f.asked(), [], "the screen asks for nothing");
+        f.call(|page, modules| page.follow(modules.core));
         let (req, _) = f.both_asked();
         // The new report still lists it, and that asks for nothing.
         let stale = report(&[session], &[blob]);
-        f.call(|page, modules| page.reported(req, Ok(stale), modules));
-        f.call(|page, modules| page.synced(modules));
+        f.call(|page, modules| page.reported(req, Ok(stale), modules.core));
+        f.synced();
         assert_eq!(f.asked(), []);
     }
 
@@ -859,7 +930,7 @@ mod tests {
         let session = f.session(false);
         let blob = BlobId::new();
         f.opened(report(&[session], &[blob]));
-        f.call(|page, modules| page.pick_grouping(Grouping::Blobs, modules));
+        f.call(|page, modules| page.pick_grouping(Grouping::Blobs, modules.core));
         f.call(|page, modules| page.delete_blob(BlobId::new(), modules))
             .unwrap();
         assert_eq!(f.queued(), 0, "not listed");
@@ -871,14 +942,14 @@ mod tests {
             .unwrap();
         assert_eq!(f.queued(), 1, "a second tap");
 
-        let pending = screen.rows[0].target.as_ref().unwrap().pending.unwrap();
+        let discard = screen.rows[0].target.as_ref().unwrap().discard_id.unwrap();
         let screen = f
-            .call(|page, modules| page.discard(pending.command, modules))
+            .call(|page, modules| page.discard(discard, modules))
             .unwrap()
             .unwrap();
         assert_eq!(f.queued(), 0);
         let target = screen.rows[0].target.as_ref().unwrap();
-        assert!(target.offers.contains(&BlobAction::Delete));
+        assert!(target.delete_question.is_some());
     }
 
     #[test]
@@ -886,10 +957,10 @@ mod tests {
         let mut f = Fixture::new();
         let (active, archived) = (f.session(false), f.session(true));
         f.opened(report(&[active, archived], &[]));
-        f.call(|page, modules| page.tick(SessionId::new(), true, modules));
-        f.call(|page, modules| page.tick(active, true, modules));
+        f.call(|page, modules| page.tick(SessionId::new(), true, modules.core));
+        f.call(|page, modules| page.tick(active, true, modules.core));
         let screen = f
-            .call(|page, modules| page.tick(archived, true, modules))
+            .call(|page, modules| page.tick(archived, true, modules.core))
             .unwrap();
         let selection = screen.selection.clone().unwrap();
         assert_eq!((selection.count, selection.archive), (2, vec![active]));
@@ -900,11 +971,11 @@ mod tests {
         assert_eq!(selection.delete_everywhere.unwrap().sessions, [archived]);
 
         // The ticks wait behind another list.
-        let blobs = f.call(|page, modules| page.pick_grouping(Grouping::Blobs, modules));
+        let blobs = f.call(|page, modules| page.pick_grouping(Grouping::Blobs, modules.core));
         assert_eq!(blobs.unwrap().selection, None);
-        let back = f.call(|page, modules| page.pick_grouping(Grouping::Sessions, modules));
+        let back = f.call(|page, modules| page.pick_grouping(Grouping::Sessions, modules.core));
         assert_eq!(back, Some(screen));
-        let cleared = f.call(|page, modules| page.clear_ticks(modules));
+        let cleared = f.call(|page, modules| page.clear_ticks(modules.core));
         assert_eq!(cleared.unwrap().selection, None);
     }
 
@@ -913,7 +984,7 @@ mod tests {
         let mut f = Fixture::new();
         let (active, archived) = (f.session(false), f.session(true));
         f.opened(report(&[active, archived], &[]));
-        f.call(|page, modules| page.tick(active, true, modules));
+        f.call(|page, modules| page.tick(active, true, modules.core));
         let both = [active, archived];
         let screen = f
             .call(|page, modules| page.archive(&both, modules))
@@ -938,30 +1009,30 @@ mod tests {
         let mut f = Fixture::new();
         let session = f.session(true);
         f.opened(report(&[session], &[]));
-        let before = f.call(|page, modules| page.tick(session, true, modules));
+        let before = f.call(|page, modules| page.tick(session, true, modules.core));
         f.core.db().refuse_writes().unwrap();
         let failed = f.call(|page, modules| page.delete_everywhere(&[session], modules));
         assert!(matches!(failed, Err(StoragePageError::NotDeleted { .. })));
         assert_eq!(f.queued(), 0);
-        let screen = f.call(|page, modules| page.tick(session, true, modules));
+        let screen = f.call(|page, modules| page.tick(session, true, modules.core));
         assert_eq!(screen, before);
     }
 
     #[test]
     fn closed_it_answers_nothing_and_a_late_close_changes_nothing() {
         let mut f = Fixture::new();
-        f.call(|page, modules| page.open(1, modules));
+        f.call(|page, modules| page.open(1, modules.core));
         let (first, _) = f.both_asked();
-        f.call(|page, modules| page.open(2, modules));
+        f.call(|page, modules| page.open(2, modules.core));
         f.page.close(1);
         assert!(f.page.is_open());
-        let late = f.call(|page, modules| page.reported(first, Ok(report(&[], &[])), modules));
+        let late = f.call(|page, modules| page.reported(first, Ok(report(&[], &[])), modules.core));
         assert_eq!(late, None, "an answer to the visit before");
 
         f.asked();
         f.page.close(2);
-        assert_eq!(f.call(|page, modules| page.refresh(modules)), None);
-        assert_eq!(f.call(|page, modules| page.synced(modules)), None);
+        assert_eq!(f.call(|page, modules| page.refresh(modules.core)), None);
+        assert_eq!(f.synced(), None);
         assert_eq!(f.asked(), []);
     }
 }

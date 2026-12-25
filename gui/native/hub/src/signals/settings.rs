@@ -54,6 +54,12 @@ pub enum SettingsIntent {
     RetryLogin,
     /// Forget the login, its code included.
     DismissLogin,
+    /// Dart could not open the login's `url`, for the system's `reason`
+    /// (`None`: no app opens it): answered with `Failed` and why. Sent only
+    /// on a failure.
+    LoginNotOpened {
+        reason: Option<String>,
+    },
 }
 
 /// A login code as pasted. A secret: `Debug` prints `<redacted>`, so an
@@ -94,12 +100,15 @@ pub enum SettingsShown {
         /// New sessions start with the safety check on.
         safety_check: bool,
         rules: Vec<TrustedCommandView>,
+        /// Above `rules`: how to trust a command while there is none, else
+        /// what they do.
+        rules_note: String,
         /// `On`, `Off` or `Some off`.
         notifications_label: String,
         /// `None` where it is not offered: everywhere but Android.
         stay_connected: Option<bool>,
+        /// Named by `labels.dart`.
         blob_policy: BlobPolicyView,
-        blob_policy_label: String,
         /// The address, or `not paired`.
         server: String,
         /// Under the address, on the tile that opens the others; `None` while

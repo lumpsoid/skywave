@@ -21,6 +21,13 @@ pub struct WorktreeSession {
 }
 
 impl WorktreeSession {
+    /// Whether its worktree can be removed now: it was created in one, that
+    /// one is still there, and no removal of it is on its way. A refused
+    /// removal can be asked for again.
+    pub fn removable(&self) -> bool {
+        self.worktree && !self.worktree_removed && !self.removal_on_its_way()
+    }
+
     /// Whether a removal of its worktree was asked for and not refused.
     pub fn removal_on_its_way(&self) -> bool {
         match self.removal {

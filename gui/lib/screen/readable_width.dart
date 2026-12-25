@@ -20,14 +20,15 @@ class ReadableWidth extends StatelessWidget {
   }
 }
 
-/// A back arrow that sends `Back` while Rust says it goes somewhere; the
-/// navigator holds one page, so the app bar never implies one.
+/// A back arrow that calls [onBack] while the page's screen says it can go
+/// back inside the page (the session list's `canGoBack`); none otherwise.
 Widget? backButton({required bool canGoBack, required VoidCallback onBack}) =>
     canGoBack ? BackButton(onPressed: onBack) : null;
 
-/// A dialog built from state rather than pushed: it shows while its
-/// prompt is in the screen Rust sent and goes when Rust clears it. A tap
-/// outside it is [onDismiss].
+/// A dialog built from state rather than pushed: it shows while its page
+/// holds its prompt (in the screen Rust sent, or in the page's own state,
+/// such as a rename being typed) and goes when that clears. A tap outside
+/// it is [onDismiss].
 class StateDialog extends StatelessWidget {
   const StateDialog({
     required this.child,

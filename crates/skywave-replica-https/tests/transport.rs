@@ -1,7 +1,14 @@
 //! The pairing client and `HttpsTransport` against a real `skywaved`
 //! server, in-process on 127.0.0.1 over real TLS.
 
-use std::path::{Path, PathBuf};
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -10,13 +17,13 @@ use chrono::{TimeZone, Utc};
 use skywave_proto::{
     BlobId, ChangesResult, Command, CommandId, CommandKind, CommandResult, ContentHash, ContextId,
     ConversationsResult, DirEntry, DirsResult, EntryKind, EventKind, EventsQuery, FileBody,
-    FileResult, HelloResponse, ListResult, LogResult, OutsideConversation, PROTOCOL_VERSION, Seq,
-    SessionId, UploadResult, WorkdirQuery, WriteFileRequest, WriteFileResult,
+    FileResult, ListResult, LogResult, OutsideConversation, PROTOCOL_VERSION, Seq, SessionId,
+    UploadResult, WorkdirQuery, WriteFileRequest, WriteFileResult,
 };
 use skywave_replica::{
-    Action, BlobDownload, Core, ExpectedRun, Identity, PairError, PairedCredentials, Pairing,
-    PairingStatus, Request, Screen, Seam, ServerAddress, StagedUpload, SyncInbox, SyncReport,
-    Transport, TransportError, UploadFile,
+    Action, BlobDownload, Core, ExpectedRun, Identity, PairError, PairUri, PairedCredentials,
+    Pairing, PairingStatus, Request, Screen, Seam, ServerAddress, StagedUpload, SyncInbox,
+    SyncReport, Transport, TransportError, UploadFile,
 };
 use skywave_replica_https::{HttpsTransport, TransportConfig, pair};
 use skywave_testkit::{LinkProfile, LinkProxy, Rng, seed};
@@ -131,15 +138,18 @@ fn recv(requests: &Receiver<Request>) -> Request {
 }
 
 /// Pairs as the engine does, and has the replica's owner take the outcome.
-async fn pair_as_engine(
-    seam: &Seam,
-    address: &ServerAddress,
-    code: &str,
-    fingerprint: &str,
-    device_name: &str,
-) {
-    let outcome = pair(address, code, fingerprint, device_name, &config()).await;
-    SyncInbox::new(seam.clone()).take(SyncReport::Pairing(outcome));
+async fn pair_as_engine(seam: &Seam, to: &PairUri, device_name: &str) {
+    let outcome = pair(to, device_name, &config()).await;
+    SyncInbox::new(seam.core()).take(SyncReport::Pairing(outcome));
+}
+
+/// What to pair with, from what `skywaved pair` printed.
+fn to(address: &ServerAddress, code: &str, fingerprint: &str) -> PairUri {
+    PairUri {
+        address: address.clone(),
+        code: code.parse().unwrap(),
+        fingerprint: fingerprint.parse().unwrap(),
+    }
 }
 
 async fn read_all(mut download: BlobDownload) -> Vec<u8> {
@@ -158,7 +168,7 @@ async fn read_all(mut download: BlobDownload) -> Vec<u8> {
 async fn pair_then_talk_to_the_server_until_revoked() {
     let fx = Fixture::start().await;
     let data = tempfile::tempdir().unwrap();
-    let core = Core::open_detached(data.path()).unwrap();
+    let mut core = Core::open_detached(data.path()).unwrap();
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
 
@@ -170,15 +180,10 @@ async fn pair_then_talk_to_the_server_until_revoked() {
         fingerprint: fx.fingerprint(),
     })
     .unwrap();
-    let Request::Pair {
-        address,
-        code,
-        fingerprint,
-    } = recv(&requests)
-    else {
+    let Request::Pair(to) = recv(&requests) else {
         panic!("expected a pair request");
     };
-    pair_as_engine(&seam, &address, &code, &fingerprint, "test laptop").await;
+    pair_as_engine(&seam, &to, "test laptop").await;
     assert!(matches!(recv(&requests), Request::Connect(_)));
     assert!(
         matches!(core.screen(), Screen::SessionList(_)),
@@ -196,7 +201,7 @@ async fn pair_then_talk_to_the_server_until_revoked() {
     assert_eq!(address, fx.addr);
     assert_eq!(seam.pairing().as_deref(), Some(&stored));
 
-    let transport: Arc<dyn Transport> =
+    let transport: Arc<HttpsTransport> =
         Arc::new(HttpsTransport::new(&address, &stored, config(), ExpectedRun::default()).unwrap());
     let hello = transport.hello(None).await.unwrap();
     assert_eq!(hello.device_id, stored.device_id());
@@ -342,79 +347,6 @@ async fn pair_then_talk_to_the_server_until_revoked() {
     assert_eq!(
         transport.list_dirs("").await.unwrap_err(),
         TransportError::Revoked
-    );
-}
-
-/// A transport implementing only the required calls, as one for an older
-/// server would.
-struct Old;
-
-impl Transport for Old {
-    fn hello(
-        &self,
-        _: Option<skywave_proto::RunId>,
-    ) -> skywave_replica::BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        unimplemented!()
-    }
-    fn send_command<'a>(
-        &'a self,
-        _: &'a Command,
-    ) -> skywave_replica::BoxFuture<'a, Result<CommandResult, TransportError>> {
-        unimplemented!()
-    }
-    fn events(
-        &self,
-        _: EventsQuery,
-    ) -> skywave_replica::BoxFuture<'_, Result<skywave_proto::EventBatch, TransportError>> {
-        unimplemented!()
-    }
-    fn blob(
-        &self,
-        _: BlobId,
-        _: u64,
-    ) -> skywave_replica::BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        unimplemented!()
-    }
-}
-
-/// A transport that cannot list directories, like an older server without
-/// `GET /v1/dirs` (404), answers `NotFound`: completion falls back to
-/// recent workdirs.
-#[tokio::test]
-async fn list_dirs_defaults_to_not_found() {
-    assert_eq!(Old.list_dirs("/").await, Err(TransportError::NotFound));
-}
-
-/// A transport that cannot list conversations answers `NotFound`, as a
-/// server without `GET /v1/conversations` would.
-#[tokio::test]
-async fn list_conversations_defaults_to_not_found() {
-    assert_eq!(
-        Old.list_conversations().await,
-        Err(TransportError::NotFound)
-    );
-}
-
-/// A transport that cannot stage attachments answers `NotFound`, as a
-/// server without `/v1/attachments` would.
-#[tokio::test]
-async fn attachment_calls_default_to_not_found() {
-    let sha = ContentHash::of(b"image");
-    assert_eq!(
-        Old.attachment_staged(sha).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(
-        Old.upload_attachment(
-            sha,
-            UploadFile {
-                path: PathBuf::new(),
-                len: 0,
-            },
-            0
-        )
-        .await,
-        Err(TransportError::NotFound)
     );
 }
 
@@ -665,7 +597,7 @@ async fn paired_transport(fx: &Fixture) -> HttpsTransport {
 /// The credentials of a device freshly paired with `fx`.
 async fn paired_identity(fx: &Fixture) -> PairedCredentials {
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     assert_eq!(paired.address, fx.addr);
@@ -1011,57 +943,13 @@ async fn a_connect_slower_than_the_connect_timeout_times_out() {
     assert!(started.elapsed() < LATE, "{:?}", started.elapsed());
 }
 
-/// A transport that cannot read workdirs answers `NotFound`, as a server
-/// without the endpoints would.
-#[tokio::test]
-async fn workdir_reads_default_to_not_found() {
-    let query = WorkdirQuery {
-        session: SessionId::new(),
-        path: "src".into(),
-    };
-    assert_eq!(
-        Old.workdir_changes(&query).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(Old.workdir_log(&query).await, Err(TransportError::NotFound));
-    assert_eq!(
-        Old.workdir_list(&query).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(
-        Old.workdir_file(&query).await,
-        Err(TransportError::NotFound)
-    );
-    assert_eq!(
-        Old.workdir_download(&query).await,
-        Err(TransportError::NotFound)
-    );
-    let write = WriteFileRequest {
-        session: query.session,
-        path: "notes.txt".into(),
-        content: ContentHash::of(b"hello\n"),
-        replace: None,
-    };
-    assert_eq!(
-        Old.write_workdir_file(&write).await,
-        Err(TransportError::NotFound)
-    );
-}
-
-/// A transport that cannot read the worktree list answers `NotFound`, as a
-/// server without `GET /v1/worktrees` would.
-#[tokio::test]
-async fn worktrees_defaults_to_not_found() {
-    assert_eq!(Old.worktrees().await, Err(TransportError::NotFound));
-}
-
 /// The three workdir reads against a real server with a paired device,
 /// paths that need escaping in the query included.
 #[tokio::test(flavor = "multi_thread")]
 async fn workdir_reads_reach_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1171,7 +1059,7 @@ async fn workdir_reads_reach_a_real_server() {
 async fn worktrees_reach_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1188,7 +1076,7 @@ async fn worktrees_reach_a_real_server() {
 async fn workdir_download_reaches_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1253,7 +1141,7 @@ async fn workdir_download_reaches_a_real_server() {
 async fn workdir_write_reaches_a_real_server() {
     let fx = Fixture::start().await;
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1357,12 +1245,12 @@ async fn wrong_fingerprint_is_refused_before_the_code_is_sent() {
     let mut wrong = fx.identity.ca_fingerprint().to_hex();
     wrong.replace_range(0..2, if wrong.starts_with("00") { "11" } else { "00" });
 
-    let err = pair(&fx.addr, &code, &wrong, "laptop", &config())
+    let err = pair(&to(&fx.addr, &code, &wrong), "laptop", &config())
         .await
         .unwrap_err();
     assert_eq!(err, PairError::FingerprintMismatch);
 
-    let paired = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     assert_eq!(paired.address, fx.addr);
@@ -1374,13 +1262,13 @@ async fn wrong_fingerprint_is_refused_before_the_code_is_sent() {
 async fn server_certificate_must_cover_the_typed_address() {
     let fx = Fixture::start_with(&["localhost"]).await;
     let code = fx.issue_code().code.to_string();
-    let err = pair(&fx.addr, &code, &fx.fingerprint(), "laptop", &config())
+    let err = pair(&to(&fx.addr, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap_err();
     assert!(matches!(err, PairError::BadServerCertificate(_)), "{err:?}");
 
     let by_name: ServerAddress = format!("localhost:{}", fx.port).parse().unwrap();
-    let paired = pair(&by_name, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&by_name, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     assert_eq!(paired.address, by_name);
@@ -1396,7 +1284,7 @@ async fn a_paired_device_tells_identity_faults_from_transient_ones() {
     let fx = Fixture::start_with(&["localhost"]).await;
     let by_name: ServerAddress = format!("localhost:{}", fx.port).parse().unwrap();
     let code = fx.issue_code().code.to_string();
-    let paired = pair(&by_name, &code, &fx.fingerprint(), "laptop", &config())
+    let paired = pair(&to(&by_name, &code, &fx.fingerprint()), "laptop", &config())
         .await
         .unwrap();
     let identity = paired.credentials;
@@ -1438,13 +1326,13 @@ async fn wrong_code_then_rate_limit() {
     let addr: ServerAddress = format!("localhost:{}", fx.port).parse().unwrap();
     let fp = fx.fingerprint().to_lowercase().replace(':', "");
     for _ in 0..5 {
-        let err = pair(&addr, "ZZZZZ-ZZZZZ", &fp, "laptop", &config())
+        let err = pair(&to(&addr, "ZZZZZ-ZZZZZ", &fp), "laptop", &config())
             .await
             .unwrap_err();
         assert_eq!(err, PairError::CodeRejected);
         assert!(err.to_string().contains("not accepted"), "{err}");
     }
-    let err = pair(&addr, "ZZZZZ-ZZZZZ", &fp, "laptop", &config())
+    let err = pair(&to(&addr, "ZZZZZ-ZZZZZ", &fp), "laptop", &config())
         .await
         .unwrap_err();
     let PairError::RateLimited {
@@ -1461,25 +1349,18 @@ async fn wrong_code_then_rate_limit() {
 #[tokio::test(flavor = "multi_thread")]
 async fn bad_input_is_reported_on_the_pairing_screen() {
     let data = tempfile::tempdir().unwrap();
-    let core = Core::open_detached(data.path()).unwrap();
+    let mut core = Core::open_detached(data.path()).unwrap();
     let seam = core.seam();
     let requests = seam.take_requests().unwrap();
-    // Port 9 (discard) is never contacted: the code is malformed.
+    // Port 9 (discard) is never contacted: the code is malformed, so the
+    // engine is not even asked.
     core.dispatch(Action::Pair {
         address: "127.0.0.1:9".into(),
         code: "ABC".into(),
         fingerprint: "00".repeat(32),
     })
     .unwrap();
-    let Request::Pair {
-        address,
-        code,
-        fingerprint,
-    } = recv(&requests)
-    else {
-        panic!("expected a pair request");
-    };
-    pair_as_engine(&seam, &address, &code, &fingerprint, "laptop").await;
+    assert!(requests.try_recv().is_err(), "nothing asked of the engine");
     let Screen::Pairing(view) = core.screen() else {
         panic!("expected the pairing screen");
     };

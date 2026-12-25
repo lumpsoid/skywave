@@ -192,7 +192,12 @@ class SessionPanel extends StatelessWidget {
             title: const Text('New session here'),
             subtitle: const Text('In the same workdir'),
             onTap: leaving(
-              () => sendSession(SessionIntentCreateLike(sessionId: id)),
+              () => sendSession(
+                SessionIntentCreateLike(
+                  sessionId: id,
+                  newSessionId: frame.nextSessionId,
+                ),
+              ),
             ),
           ),
           ListTile(

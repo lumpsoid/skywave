@@ -2,16 +2,13 @@
 //! screen to [`ApprovalsShown`].
 
 use skywave_pages::pages::approvals::{
-    ApprovalsModules, ApprovalsPage, ApprovalsScreen, Ask, Item, Prompt,
+    ApprovalsModules, ApprovalsPage, ApprovalsScreen, Ask, Item,
 };
 
 use super::forward::PageIntent;
 use super::{Out, Shared};
 use crate::intents;
-use crate::signals::{
-    ApprovalAsk, ApprovalPromptView, ApprovalsIntent, ApprovalsShown, WaitingApprovalView,
-};
-use crate::views::outgoing_view;
+use crate::signals::{ApprovalAsk, ApprovalsIntent, ApprovalsShown, WaitingApprovalView};
 
 impl PageIntent for ApprovalsIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -19,7 +16,8 @@ impl PageIntent for ApprovalsIntent {
             ApprovalsIntent::Open { epoch, .. } => Some(*epoch),
             ApprovalsIntent::Close { .. }
             | ApprovalsIntent::Resolve { .. }
-            | ApprovalsIntent::TrustAndApprove { .. } => None,
+            | ApprovalsIntent::TrustAndApprove { .. }
+            | ApprovalsIntent::LinkNotOpened { .. } => None,
         }
     }
 }
@@ -27,7 +25,7 @@ impl PageIntent for ApprovalsIntent {
 /// Answers one approvals intent with the page's screen, or its failure.
 /// Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut ApprovalsPage,
     intent: ApprovalsIntent,
 ) -> Vec<Out> {
@@ -39,13 +37,17 @@ pub(crate) fn handle(
 }
 
 fn screen(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut ApprovalsPage,
     intent: ApprovalsIntent,
 ) -> Result<Option<ApprovalsScreen>, String> {
-    let modules = modules(shared);
+    let modules = ApprovalsModules {
+        core: &mut shared.core,
+    };
     let answer = match intent {
-        ApprovalsIntent::Open { epoch: _, visit } => return Ok(Some(page.open(visit, modules))),
+        ApprovalsIntent::Open { epoch: _, visit } => {
+            return Ok(Some(page.open(visit, modules.core)));
+        }
         ApprovalsIntent::Close { visit } => {
             page.close(visit);
             return Ok(None);
@@ -56,13 +58,14 @@ fn screen(
             rule,
         } => page.resolve(
             intents::id("approval", &approval_id)?,
-            intents::decision(decision),
+            decision.into(),
             intents::rule(rule)?,
             modules,
         ),
         ApprovalsIntent::TrustAndApprove { approval_id, rules } => {
             page.trust_and_approve(intents::id("approval", &approval_id)?, rules, modules)
         }
+        ApprovalsIntent::LinkNotOpened { reason } => page.link_not_opened(reason),
     };
     answer.map_err(|error| error.to_string())
 }
@@ -70,16 +73,13 @@ fn screen(
 /// The list if the replica's change changed it, for a follow; `None` while
 /// closed.
 pub(crate) fn refresh(shared: &Shared, page: &mut ApprovalsPage) -> Option<Out> {
-    page.synced(modules(shared)).map(shown).map(Out::Approvals)
-}
-
-fn modules(shared: &Shared) -> ApprovalsModules<'_> {
-    ApprovalsModules { core: &shared.core }
+    page.synced(&shared.core).map(shown).map(Out::Approvals)
 }
 
 fn shown(screen: ApprovalsScreen) -> ApprovalsShown {
     ApprovalsShown::List {
         items: screen.items.into_iter().map(item_view).collect(),
+        empty_label: screen.empty_label.map(str::to_owned),
     }
 }
 
@@ -90,33 +90,12 @@ fn item_view(item: Item) -> WaitingApprovalView {
         approval_id: item.approval.0.to_string(),
         ask: match item.ask {
             Ask::Here(prompt) => ApprovalAsk::Here {
-                prompt: Box::new(prompt_view(*prompt)),
+                prompt: Box::new((*prompt).into()),
             },
             Ask::InSession { note } => ApprovalAsk::InSession {
                 note: note.to_owned(),
             },
         },
-    }
-}
-
-fn prompt_view(prompt: Prompt) -> ApprovalPromptView {
-    let (answer_label, answer) = prompt
-        .answer
-        .map(|answer| (answer.label, outgoing_view(&answer.outgoing)))
-        .unzip();
-    ApprovalPromptView {
-        from: prompt.from,
-        tool: prompt.tool,
-        title: prompt.title,
-        preview: prompt.preview,
-        preview_note: prompt.preview_note,
-        input_label: prompt.input_label,
-        lost: prompt.lost.map(str::to_owned),
-        rules: prompt.rules,
-        always_label: prompt.always_label,
-        commands: prompt.commands,
-        answer_label,
-        answer,
     }
 }
 
@@ -197,14 +176,17 @@ mod tests {
     }
 
     fn empty() -> Out {
-        Out::Approvals(ApprovalsShown::List { items: Vec::new() })
+        Out::Approvals(ApprovalsShown::List {
+            items: Vec::new(),
+            empty_label: Some("Nothing waits for you".into()),
+        })
     }
 
     #[test]
     fn it_shows_what_waits_and_follows_what_sync_brings() {
         let (mut synced, session, id) = waiting();
         let outs = answer(&mut synced, OPEN);
-        let [Out::Approvals(ApprovalsShown::List { items })] = &outs[..] else {
+        let [Out::Approvals(ApprovalsShown::List { items, .. })] = &outs[..] else {
             panic!("expected the list, got {outs:?}");
         };
         let [item] = &items[..] else {
@@ -295,5 +277,15 @@ mod tests {
         let approve = resolve(id, DecisionView::Approve, None);
         assert_eq!(answer(&mut synced, approve), []);
         assert_eq!(queued(&synced), []);
+    }
+
+    #[test]
+    fn a_link_that_did_not_open_goes_out_as_failed() {
+        let (mut synced, _, _) = waiting();
+        answer(&mut synced, OPEN);
+        let reason = Some("denied".to_owned());
+        let outs = answer(&mut synced, ApprovalsIntent::LinkNotOpened { reason });
+        let message = "The link did not open on this device: denied. Copy it instead.".into();
+        assert_eq!(outs, [Out::Approvals(ApprovalsShown::Failed { message })]);
     }
 }

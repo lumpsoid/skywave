@@ -622,6 +622,10 @@ async fn prepared(api: &Arc<Api>, device: DeviceId, command: Command) -> Reply {
                 if let Some(joined) = &api.joined_hook {
                     joined();
                 }
+                #[expect(
+                    clippy::expect_used,
+                    reason = "wait_for returns once the reply is Some"
+                )]
                 if let Ok(reply) = waiting.wait_for(Option::is_some).await {
                     return reply.clone().expect("waited for a reply");
                 }
@@ -1839,6 +1843,10 @@ async fn blob(
     resp
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "callers pass ASCII digits and punctuation"
+)]
 fn header_value(text: String) -> HeaderValue {
     HeaderValue::try_from(text).expect("ASCII digits and punctuation")
 }

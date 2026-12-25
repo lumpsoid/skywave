@@ -57,8 +57,10 @@ Android app; the Kotlin head it replaced is gone (D28).
 
 Crates live under `crates/`. Every crate carries the `skywave-` prefix (the
 daemon binary is `skywaved`); a crate named `core` would shadow Rust's
-built-in `core`. Heads depend on `skywave-replica` (and `skywave-present`),
-never on `skywave-proto`. Where a head opens the core it also names
+built-in `core`. Heads depend on `skywave-replica` and `skywave-present`
+(the GUI's hub also on `skywave-pages`), and on `skywave-proto` only for the
+wire types the replica hands on (a page answer's `DirsResult`, the TUI's
+`strip_ansi`) and their tests' events. Where a head opens the core it also names
 `skywave-sync`, to start the engine beside it, and `skywave-replica-https`, to
 hand the engine its connection.
 
@@ -517,8 +519,10 @@ the daemon's appends, which would otherwise stop `serve` (below).
   (`skywave_safety::simple_commands`) as rule candidates. The approval panel
   offers the same candidates for the approval's `shell` command (so a
   subagent's too) as **Trust…**. **Trust and approve** sends one
-  `SetSafetyRule` per kept prefix, then approves: a rule is checked when a
-  call arrives, never against an approval already pending (D61).
+  `SetSafetyRule` per kept prefix, then approves, all queued in one
+  transaction (`Action::TrustAndApprove`), so a refused write stores no rule
+  without its approval: a rule is checked when a call arrives, never against
+  an approval already pending (D61).
 
   Both events carry the `shell` command. A device can then send
   `SafetyCheckFeedback` on such a call: `ShouldApprove` where a person was
@@ -1070,26 +1074,33 @@ D9. The server owns a CA; every device holds a certificate it signed.
 
 ## Client core
 
-`skywave-replica`. `Core::open(data_dir, requests)`, `dispatch(Action)`,
+`skywave-replica`. `Core::open(data_dir, requests, owner)`, `dispatch(Action)`,
 `changes()`, its reads (`screen()`, `link_facts()`, `attention()` and the
-narrower views the GUI's pages use) and `searcher()` (its search blocks, see **Search**
-below). The core runs nothing itself: no runtime, no thread, and it pushes
+narrower views the GUI's pages use) and `search()` with `search_step()` (a
+session a step, see **Search** below). The core runs nothing itself: no runtime, no thread, and it pushes
 nothing. The state machine (`Model`) does no I/O: the network tasks receive
 `Request`s and report results as `SyncReport`s to the replica's owner,
 `SyncInbox` (see **Sync engine**); every report is persisted, and the head
 reads the core again once `Core::changes`, the core's count of changes, moved.
+Work for the owner alone goes to it straight, never through the engine: the
+core sends each `OwnerRequest` (a command was queued or taken back, a step of
+reading or reclaiming this device's storage) to the `owner` sink it was opened
+with, and the owner hands it to `SyncInbox::serve`.
 
 The head runs what goes beside the core, and stops it before
 `Core::close`:
 
-- The sync engine of `skywave-sync`, `SyncEngine::start(start, config,
-  requests, reports, failed)`, on a tokio runtime of its own. `Core::open` returns what it starts
+- The sync engine of `skywave-sync`, `SyncEngine::start(start, connector,
+  config, requests, reports, failed)`, on a tokio runtime of its own. `Core::open` returns what it starts
   from as plain values (`EngineStart`: the data dir, the paired server, the
   blobs to download), and `engine_requests()` makes the queue that carries the
   core's `Request`s to it. The engine holds no handle to the core. The
-  `Connector` in its config is its only way to a server: it builds each
+  `Connector` it is started with is its only way to a server: it builds each
   `Transport` and pairs. The real one is `HttpsConnector`, in
-  `skywave-replica-https`.
+  `skywave-replica-https`, and the only one that ships, so both traits are
+  dispatched statically and every endpoint is required (no default answers);
+  tests use the fakes behind the replica's `fakes` feature (`LinkOnly`,
+  `Offline`).
 - The `SyncInbox`, which writes what the engine reports: the GUI hub's worker
   runs it (see **The worker**), the TUI a thread of its own (`Client`), which
   tells the TUI's loop after each report it wrote (`ClientEvent::Synced`).
@@ -1223,6 +1234,8 @@ no longer decodes rather than failing.
   connection ends (wait, or stop), `engine::outbox` when a send fails (send
   again, give up, or let the log settle it), `engine::upload` when an upload
   or a workdir write is answered (go on from an offset, refuse the file),
+  `engine::staging` when a message's images and files are staged (post it,
+  settle it unposted, or start over) and which draft images to stage,
   `engine::transcription` when a transcription is (upload, ask again, or
   done). The link and the outbox sender
   never touch the replica (D72): they exchange messages (`sync_messages`)
@@ -1235,7 +1248,8 @@ no longer decodes rather than failing.
   at, which it carries itself, and asks for the next batch once the inbox
   has applied the last one and the new cursor in one transaction. The inbox
   hands over the oldest command, claimed on disk first, and the next once
-  the engine is done with it (`engine::outbox::HandOver`), and nothing while
+  the engine is done with it (`engine::outbox::HandOver`) or the core says
+  the outbox changed (`OwnerRequest::OutboxChanged`), and nothing while
   no connection is open: one command in flight, so the server sees commands
   in the order they were made. A command to be sent again is claimed and
   handed over anew. What a page asked for (listings, storage, worktrees,
@@ -1271,7 +1285,10 @@ no longer decodes rather than failing.
   interrupted upload (`skywave-upload-offset`, v37), the PUT resumes there:
   an `OffsetMismatch { have }` answer re-PUTs from `have`, a `HashMismatch` to
   a resumed PUT restarts once from 0, and an offset that keeps moving after 3
-  PUTs is a transport error, retried from the HEAD (D58). A missing,
+  PUTs gives the upload up (`Uploaded::GaveUp`, its own verdict, not a
+  transport error): the message is sent again after a resend's backoff, from
+  the HEAD (D58), a transcription starts over, and a workdir push fails with
+  nothing written. A missing,
   unreadable or too-large local file, or an upload the server refuses as too
   large or a hash mismatch, fails the
   message as
@@ -1750,12 +1767,15 @@ no longer decodes rather than failing.
   missing there is not on this device. Only the latest request's answer is kept;
   offline nothing is asked. Nothing is stored: opening the screen drops
   the last report and asks again. The same asks also read this device's
-  own report (`StorageView::device`, `store::DeviceReader`: the
+  own report (`StorageView::device`, `store::DeviceScan`: the
   replica with its WAL, blob bytes on disk, attachment files, and each
-  session's event and blob bytes), and work offline too. The reader runs on a
-  blocking thread of the engine over the core's one connection, which it holds
-  for one query at a time, 500 events each, so the report is no snapshot of
-  one moment.
+  session's event and blob bytes), and work offline too. The replica's owner
+  reads it in short steps (`Store::device_scan_step`: the totals, then 500
+  events a step), each one an `OwnerRequest::DeviceStorage` the core sends
+  straight to its owner's queue, never through the engine, so what else the
+  owner has to do goes in between and the report is no snapshot of one moment. The scan is
+  kept with the request it answers (`Storage`), and a step of an older
+  request reads nothing. The engine holds no handle to the replica (D72).
   `ReclaimServerSpace` (paired, online) asks `POST /v1/storage/reclaim`
   within `RECLAIM_TIMEOUT` (610 s, above the server's 600 s `VACUUM`) and
   shows `Reclaiming` until its answer; a refresh or a second reclaim asks
@@ -1765,8 +1785,10 @@ no longer decodes rather than failing.
   database's free pages back 256 at a time (`Store::reclaim_step`,
   `PRAGMA incremental_vacuum`), the WAL truncated after the last; then this
   device's report is read again and replaces `StorageView::device`. Each step
-  is one `SyncReport::ReclaimDeviceSpace` to the replica's owner, which asks
-  the engine for the next, so what else the owner has to do goes in between.
+  is one `OwnerRequest::ReclaimDeviceStorage` to the replica's owner, which
+  queues the next on itself the same way (`Core::reclaim_step`), so what else
+  it has to do goes in between. On the GUI the owner is the worker, which
+  hands each step to the storage page, open or not (`StoragePage::reclaim_step`).
   A full `VACUUM` would hold the one connection, and so every page, for
   seconds. A database needs `auto_vacuum = INCREMENTAL` for this: a new one is
   created with it, and one of an older build is rewritten by one `VACUUM` when
@@ -1826,10 +1848,13 @@ no longer decodes rather than failing.
   `archived`, latest message first in both. The GUI folds the archived ones
   behind an "N archived" toggle, collapsed by default. A worktree's tags
   cross as an enum, worded in `gui/lib/labels.dart`. Removal is per worktree
-  card: `remove` names the first removable session (a skywave worktree
-  not yet removed, non-archived before archived), and `RemoveWorktree` for it
-  is sent after a confirm; one the list doesn't offer, or already on its way,
-  changes nothing. `removal_label` is the first removal on its way or
+  card: `remove` names the first removable session
+  (`WorktreeSession::removable`: a skywave worktree not yet removed, with no
+  removal on its way; non-archived before archived), and `RemoveWorktree` for
+  it is sent after a confirm. While any of its sessions' removals is on its
+  way the card offers none, and the session list's row of a session offers
+  Remove worktree by the same method; one the screen doesn't offer changes
+  nothing. `removal_label` is the first removal on its way or
   failed among the worktree's sessions. The main working tree has none, and a
   worktree no session runs in can't be removed from the page. Tapping a session
   line opens it. The card leads with the branch, with the path under
@@ -1918,16 +1943,21 @@ no longer decodes rather than failing.
   It reads the same list through `Core::approvals`, which moves no screen of
   the core and reads the sessions it lacks facts for on each call. An answer
   names its approval, so one that another device answered first changes
-  nothing; Trust… is one intent, which sets the rules and then approves. A
+  nothing; Trust… is one intent, which sets the rules and approves in one write. A
   failed answer shows on the page until the user's next one. Open on an item
   goes to its session, and back from there returns to the page, unless that
   session lay under it.
-- **Search** (`Searcher::search(query, scope)`, D66) finds the hits in every
+- **Search** (`Core::search(query, scope)`, D66) finds the hits in every
   session (`None`) or in one. The core has no screen for it: the GUI's page is
   on the worker (**Search page** below), and the TUI has only its own `/`
-  search of a timeline. Each session's timeline is built under the state lock, one
-  session at a time; matching and reading downloaded outputs happen outside
-  it, so sync is not stalled by a long search. One hit per item, from the main
+  search of a timeline. It returns a `SessionSearch`, which its holder takes a
+  session at a time (`Core::search_step`, `More` until `Done(SessionsFound)`),
+  as with the device report: copying the sessions out to search on another
+  thread would itself read them all on the owner (D72). Each step builds one
+  session's timeline under the state lock; matching and reading downloaded
+  outputs happen outside it. A session that can't be read is skipped with a
+  warning, so a search can't fail. What is kept is
+  `engine::search::Gathering`'s, a pure rule. One hit per item, from the main
   timeline's `Logged` items only (no subagent items, no pending ones); a
   session hit when its name (one the user gave) or workdir matches. At most
   `engine::search::SEARCH_HITS_MAX` (200) item hits, and `more` says the search stopped
@@ -2177,9 +2207,20 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   `LinkRepair`, which changes only with the notice: a ping rebuilds no page. "Browse local data"
   (`DismissRepair`) hides the notice until the link stops anew. The worker sends it again when a request changed what it shows: sync's, or a
   page's own write (`Followers::replica_changed`).
-- **Signals** of no page: `Booted` names the page the app starts on (C6);
-  `PlatformEffect` is a command Dart carries out and forgets
-  (the Android stay-connected service). No failure goes there: each shows on its page (C10). The timeline, its search, the reader, the Shell tab's runs, a run's whole
+- **Signals** of no page (D72 names them): `Booted` names the page the app starts on (C6);
+  `AlertShown` posts or takes down a system notification (Notifications, below), and
+  `BackgroundServiceShown` asks Android's stay-connected service to run or stop
+  (`worker/stay_connected.rs`, from the preferences). Dart carries out each and keeps nothing.
+  No failure goes there: each shows on its page (C10).
+  A page's own effect that fails (a file that does not open or save, the
+  login page or a message's link that does not open) goes
+  back to its page as an intent carrying the system's reason, sent only on
+  a failure (`WorkdirIntent::OpenFailed`/`SaveFailed`,
+  `SessionIntent::OpenFailed`, `SettingsIntent::LoginNotOpened`,
+  `SessionIntent`/`ApprovalsIntent::LinkNotOpened`), and the page answers `Failed` with its
+  sentence (a link's is `pieces::LinkNotOpened`, said alike on both pages). A link's dialog
+  stays open on a failure and shows the page's answer beside its Copy button,
+  and the full-screen reader shows the session page's failure over the message. The timeline, its search, the reader, the Shell tab's runs, a run's whole
   output and the app screen draw from the session page's `SessionShown` (`rows`, `search`, `shell`, `app_screen`, `row_effect`, carried out
   once per `number`) and send `SessionIntent`s; a
   search page hit reaches the page with its next `Open`. The contract is
@@ -2200,8 +2241,8 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
 - **View tabs** (`SessionShown`'s `shown`, a `ShownView`): a row under
   the header, Chat, Shell (while the server runs shell commands, or in
   shell mode) and Screen (where the server drives screens), with
-  Search at its right end in Chat; a lone Chat tab is
-  left out, and a subagent's view has no row: it is `ShownView::Subagent`,
+  Search at its right end in Chat; the core sends no tabs when Chat is
+  the only one (nothing to switch to), and a subagent's view has no row: it is `ShownView::Subagent`,
   with its header. A subagent's view is a route of Dart's,
   `SubagentRoute(sessionId, call)`, over its session's page or the subagent
   it runs under: a row's or a task's Open pushes it, its page's
@@ -2242,13 +2283,17 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   half the height above the composer (its middle scrolls, its head and
   buttons stay): for an approval the call, Show in chat, at most 10
   lines of its preview, Deny and Approve the same size, and "Always allow …"
-  (`SessionApprovalView::always_label`) and Trust… as links under them; for a
+  (`ApprovalPromptView::always`: its label, and whether it grants the one rule or asks which) and Trust… as links under them; for a
   question its options as tiles (one single-select question is answered
   by a tap), Other… for the user's own words, and Decline. Show in chat
   reveals the call expanded and highlights its row until that ask is
   gone. Meanwhile the composer reads "Message for after this turn": a
   message waits for the turn's end, and does not answer the ask. The
-  approvals page has a panel of its own (`gui/lib/approvals/approval_panel.dart`).
+  approvals page lays the same prompt out in a panel of its own
+  (`gui/lib/approvals/approval_panel.dart`): one builder,
+  `skywave_pages::pieces::ApprovalAsk::of`, words both, with one "Always
+  allow" label and rules and commands offered only while this device may
+  answer.
 - **Agent settings**: how the agent treats the next message, in a pill
   under the composer's field (`AgentSettingsView::pill_label`, `ask ·
   Sonnet · high`; `pill_short`, model and effort, on a phone), with a
@@ -2272,7 +2317,14 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   Dart does: `Copy`, `OpenFull` and `ShowCall`, answered with the
   screen's `row_effect` (text to copy, a file to open, a row to scroll to,
   or why nothing was done), numbered so Dart does each once and counts anew
-  after each `Open`. And the search through them (`search`,
+  after each `Open`. What a row's menu and buttons offer beyond its other
+  fields is its `offers` (`RowOffers`: Copy, a `CopyOffer` naming the text or
+  a tool's output, Copy call, Save as snippet, Recreate, `take_back`, a
+  `TakeBack` that is `Message` for Edit queued and Discard or `Dismiss` for
+  a create or switch, and `fold`, a `Fold` saying what a tap does: Expand
+  (with Download in the menu), Collapse, or unfold or fold a run's steps); `offers.rs` checks
+  intents against the same fields, and `row_tile.dart` shows them and
+  decides nothing. And the search through them (`search`,
   marks named by row key), with `StepSearch` and `CloseSearch`; a jump
   expands and unfolds through the page's own rows, and a search page hit
   waits for its item (`open_hit`).
@@ -2412,9 +2464,10 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   (`DownloadBlob`) or, once loaded, opens it (`OpenFull`, or the local file
   for a message still queued).
 - **Microphone** (D69, Android only for now, `gui/lib/session/voice.dart`).
-  `ComposerScreenView::microphone` is set in agent mode when the session view says
-  the server transcribes; Dart shows the mic button then, on Android, while
-  no transcription of the session shows. A tap asks for the microphone
+  `ComposerScreenView::microphone` (`MicrophoneView`) is `Offered` in agent mode when the
+  session view says the server transcribes, `Busy` while a transcription of the session
+  is on its way, else `Off`; on Android Dart shows the mic button when `Offered`, and when
+  `Busy` only to stop a recording it is still making. A tap asks for the microphone
   (`record`'s `hasPermission`; a refusal is a note over the field until the next tap) and records AAC in
   an M4A file in the temporary directory, mono at 16 kHz and 32 kbit/s. A
   bar above the field counts the seconds and has a ✕ that throws the
@@ -2453,9 +2506,14 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   system's default handler (`open_filex`), so the handler follows the
   file's name: an agent's `.html` opens in the browser
   (`gui/lib/workdir/opening.dart`). Only the one file goes; a page's
-  relative CSS, scripts and images do not resolve. The directory pane's push
-  action picks a device file (`pickPushFile`), proposes
-  `<shown dir>/<file name>` in a target dialog, and sends `WorkdirIntentPush`. The pushes panel shows each
+  relative CSS, scripts and images do not resolve. The page takes these
+  effects as one `WorkdirFiles` value (`workdir_files.dart`), the platform's
+  from the navigator and fakes in tests. The directory pane's push
+  action picks a device file and sends `WorkdirIntentPushPicked`; the page
+  answers with a `push_proposal` (`<last dir shown>/<file name>`, numbered so
+  a screen sent again asks nothing), which Dart edits in a target dialog
+  before it sends `WorkdirIntentPush`. An empty path sends nothing: the page
+  proposes the file again with the field's `problem`. The pushes panel shows each
   push's one line of progress or outcome, Cancel while it pushes, Retry when it
   failed or was cancelled, and Replace…
   when the path holds another file: asked first, then pushed again with the
@@ -2466,7 +2524,7 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   the sync engine; beside it, each page's channel is forwarded to the worker.
   A panic in the hub task is caught around its future (`catch_unwind` per
   poll): the core is closed (queued actions applied, no stop-time draft
-  save), Dart gets `HubFailed` with the panic's message and shows the boot
+  save), Dart gets `HubFailed` with a sentence quoting the panic and shows the boot
   failure page with Restart, which sends `Boot` and opens the core afresh
   with a new worker. A panic part way through opening the core closes
   what was built before the slot is released, so Restart does not find the
@@ -2481,21 +2539,27 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   new loop starts with the failed one's holders (off screen, service
   held). Only once per absence: a second failure before the app is back
   on screen stops the service and posts a "Skywave stopped" notification
-  (taken down by the next successful boot), and the Restart page waits.
+  (taken down by the next successful boot; both worded by the alerts
+  concept, `alerts::stopped` and `alerts::restarted`, which the hub
+  sends), and the Restart page waits.
 - **The worker** (D72, `gui/native/hub/src/worker.rs`): one plain thread,
   `skywave-hub-worker`, that owns every page and answers one `Request` at a
   time (`Worker::answer`), then re-sends the screens of the pages the request
   changes (`worker/follow.rs`). The hub sends it `Request::Tick` each minute, for the ages on the list. The
   worker also writes what the link, the outbox, pairing and page answers bring: it owns the core's
-  `SyncInbox`, and each report of the engine is a request (`Request::Sync`).
-  Its queue is made before the core opens, so early reports wait in it; the
-  engine holds the queue weakly, as it outlives the worker. It runs over the
+  `SyncInbox`, and each report of the engine is a request (`Request::Sync`),
+  as is each owner request of the core (`Request::Owner`). Its queue is made
+  before the core opens, so early reports wait in it; the engine and the core
+  hold the queue weakly, as the engine outlives the worker and the worker
+  holds the core. It runs over the
   core's one database connection (`Core::db`), and stops
   before the core closes, since the connection and the inbox's handle to the
   core must be let go of first. The hub task tells it when the app comes on screen or leaves it; leaving,
   and `Request::Stop`, save the session page's draft at once. It wakes itself for what is due without input:
   while nothing is queued its thread waits until `Worker::next_wake` (the session page's draft, once its
-  typing paused), then answers `Request::Wake` with that instant. Its panic is
+  typing paused), then answers `Request::Wake` with that instant. Before it
+  waits, it takes the work `Worker::due_step` names (a step of the search
+  page's search), one step per turn, so anything queued goes first. Its panic is
   caught on its thread and fails the hub like the engine's. Each
   page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`
@@ -2506,6 +2570,24 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   and `Close` also carry its `visit`, a number per opening: Flutter keeps a
   popped page through its exit animation, so a reopened page's `Open` can come
   before the old one's `Close`, which then changes nothing.
+- **Lending the core** (C3): `Core`'s methods that change the model take
+  `&mut self` (`dispatch`, `open_usage_limits`, `refresh_usage_limits`,
+  `read_workdir`, `reread_workdir`, `want_workdir_content`, `pair`); its reads,
+  `request` (it only sends) and `approvals` take `&self`. A page operation that
+  writes takes its `<Page>Modules`, which lends `&mut Core` (and `&mut
+  Preferences` where it writes them), so the signature shows the write; a read
+  takes `&Core` (and `&Preferences`) as plain parameters. The worker lends
+  them from its `Shared` per call. A page that follows a replica change by
+  writing or asking does it in its own `follow`, which the worker calls after
+  the change and before the follows, all from `follow::changed`: the workdir
+  page asks for a file's content, the session page saves the draft it leaves,
+  asks for the downloads its expanded rows need and reads the blob heads and
+  shell outputs they show, the worktrees page asks for the list again after a
+  removal, the storage page for the reports after a blob is deleted or
+  cropped, and the session list's prompt, paired again, lists its directories
+  anew. `request` takes `&self`, so `&Core` alone would not stop a `synced`
+  from asking: none does, and `follow::refresh` takes `&Shared`. `Core` stays
+  `Clone` with a lock inside, for the TUI's inbox thread.
 - **Navigation** (D72): Dart's `RouteStack` (`gui/lib/home/route_stack.dart`)
   holds the app's pages, and `ScreenNavigator` draws them. Dart opens and
   closes every page, a session's among them; the core's place is the TUI's,
@@ -2522,11 +2604,13 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   workdir, crop and subagent pages). Asked for a session whose page is in the
   stack, the pages over it close; otherwise it opens on top. The list goes
   under a session opened before the boot (a notification tapped at start). The session list so stays open for the app's life.
-  Which list it shows (active, archived, all) is a tab, `RouteStack.sessions`;
+  Which list it shows (active, archived, all) is a tab, the session list
+  controller's state, kept while the page is closed (`SessionsPage::show`);
   the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as
-  the TUI does. Back on another tab goes to the active one first. Back closes a page of Dart's, unless the page
+  the TUI does. Back on another tab goes to the active one first (`can_go_back`,
+  `SessionsIntent::Back`). Back closes a page of Dart's, unless the page
   has somewhere to go back to inside (`RouteStack.setBackInside`: the workdir page, from a file to
-  its directory), and leaves the app on the bottom page.
+  its directory; the session list, from another tab), and leaves the app on the bottom page.
   A page under the top one stays built. A session under a page of Dart's stays the core's open one, but is
   not in view: the session page sends `Cover` once covered and `Open` once back on top, and its
   controller tells the core (`Action::CoverSession`), so meanwhile its approvals count as
@@ -2562,8 +2646,10 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   screen while the service held the link only retries, to cut short a
   backoff wait. With Stay connected on (Android only), the hub's worker
   asks Dart to start the service on the toggle, on coming back on screen and
-  after each successful boot, right after `Booted`,
-  and only Kotlin's `running` report sets the service holder; switched
+  after each successful boot, right after `Booted`: the preferences decide
+  each ask (`Preferences::service_on_wake`, and on the toggle the settings
+  page's `StayConnectedAnswer`), and the hub sends it;
+  only Kotlin's `running` report sets the service holder; switched
   off, the service holds until its `stopped` report. Desktop never
   suspends. Every platform saves the
   open session's unsaved draft and marks it read at once on leaving, and
@@ -2575,15 +2661,17 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   tap launched it.
 - **Preferences** (`skywave_pages::preferences`): Stay connected, the
   notification switches (D64) and the session list's layout are this device's
-  own. The worker owns them; they are `preferences.*` rows of the replica's
-  `settings` table, which every reset keeps. The file an older build kept them
+  own. The worker owns them; they are stored under the `preferences`
+  namespace of the replica's settings (`Db::settings`, `Db::put_settings`:
+  rows of its `settings` table that it never reads and every reset keeps),
+  so the pages never name the replica's schema. The file an older build kept them
   in, `<app support>/skywave-gui.json`, is moved in at the first boot and
   removed. The alerts read the notification switches from them.
 - **Notifications** (D64, D72). The `alerts` concept
   (`skywave_pages::alerts`) owns the watchers, the switch check and the ids.
   The worker runs it after every request that changed the replica, sync's or
   its own (it compares `Core::changes` with the count it last saw, and the
-  first request of a worker always looks), with or without a page open, and sends each answer as `AlertShown`, the one
+  first request of a worker always looks), with or without a page open, and sends each answer as `AlertShown`, a
   signal of no page (`worker/alerts.rs`). `AlertShown::Post` carries a
   `NotifyKind` (`Approval`, `Shell`, `Idle`, `Stopped`), and Dart picks its
   channel in `gui/lib/effects/notifications.dart`: `Approval` and `Stopped` on
@@ -2643,8 +2731,12 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   accept, Esc closes.
 - **Search page** (D66). A page on the worker (`skywave_pages::pages::search`,
   `SearchIntent` and `SearchShown`), Dart's `SearchRoute`. The field sends its
-  text 250 ms after typing pauses (`searchAfter`); each search is the engine's
-  `Request::Search`, and only the newest one's answer is kept. It runs again
+  text 250 ms after typing pauses (`searchAfter`); each search replaces the
+  one under way, which the page holds. The worker takes a step of it
+  (`Request::SearchStep`, one session) whenever nothing else is queued, so
+  sync and the other pages wait at most one session's search; the page shows
+  `searching…` until the last step, then its hits. A sync does not restart it.
+  A close or `Request::Stop` drops it. It runs again
   when the page opens, its scope changes or nothing covers it any more. A row
   is the snippet with its marks, the kind, the session and the time:
   `skywave_present::search_hits` words the kind, cuts the snippet round the

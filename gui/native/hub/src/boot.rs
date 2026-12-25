@@ -10,24 +10,24 @@ use std::thread;
 use std::time::Duration;
 
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Core, CoreError, StillInUse, SyncReport};
+use skywave_replica::{Core, CoreError, OwnerRequest, StillInUse, SyncReport};
 use skywave_replica_https::HttpsConnector;
 use skywave_sync::{EngineConfig, InsideRuntime, SyncEngine, engine_requests};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
 
 use crate::signals::{Boot, BootFailed};
-use crate::worker::{Clock, Out, Worker, WorkerThread, sync_reports};
+use crate::worker::{Out, WallClock, Worker, WorkerThread, owner_requests, sync_reports};
 
 /// The core's data dir under the directory Dart sends.
-pub const DATA_DIR: &str = "skywave";
+pub(crate) const DATA_DIR: &str = "skywave";
 
 /// Whether this device has the background service that Stay connected runs
 /// (D21): Android alone does.
 const BACKGROUND_SERVICE: bool = cfg!(target_os = "android");
 
 /// How long shutdown waits for engine work in the middle of a step.
-pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Held by whoever has a core open in this process, until it is closed.
 static CORE_SLOT: Mutex<()> = Mutex::const_new(());
@@ -36,7 +36,7 @@ static CORE_SLOT: Mutex<()> = Mutex::const_new(());
 /// arrives on `failed`. The pages run on `worker`, over the core's one
 /// database connection; it is the replica's one writer, of what the pages do
 /// and of what sync brings. Its panic arrives on `worker_failed`.
-pub struct Running {
+pub(crate) struct Running {
     pub core: Core,
     /// Keeps the replica in step with the server; the hub's lifecycle
     /// suspends and resumes it.
@@ -50,7 +50,7 @@ pub struct Running {
 /// Opens the core in `<boot.dir>/skywave` under the device name Dart sent,
 /// first resetting its replica if Dart asked, starts the sync engine and the
 /// pages' worker over the stored preferences. The error is what Dart shows.
-pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
+pub(crate) async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let failed = |message: String| BootFailed {
         message,
         unreadable: false,
@@ -64,14 +64,16 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let dir = app_dir.join(DATA_DIR);
     let config = EngineConfig {
         device_name: Some(boot.device_name),
-        ..EngineConfig::new(HttpsConnector::default())
+        ..EngineConfig::default()
     };
     let reset = boot.reset_replica;
     tracing::info!(dir = %dir.display(), reset, "opening the core");
-    // The worker's queue comes first: the engine reports to it from the
-    // moment the core opens, and the worker finds those reports waiting.
+    // The worker's queue comes first: the engine reports to it, and the core
+    // asks its owner through it, from the moment the core opens, and the
+    // worker finds those waiting.
     let (queue, requests) = unbounded_channel();
     let reports = sync_reports(&queue);
+    let owner = owner_requests(&queue);
     // Told of the engine's first panic, on its own thread; a send never
     // blocks.
     let (failing, core_failed) = oneshot::channel();
@@ -84,7 +86,14 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
         if reset {
             Core::reset_replica(&dir).map_err(cannot_open)?;
         }
-        open_core(&dir, config, reports, engine_failed)
+        open_core(
+            &dir,
+            HttpsConnector::default(),
+            config,
+            reports,
+            owner,
+            engine_failed,
+        )
     })
     .await;
     let (core, engine) = match opened {
@@ -101,7 +110,7 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     opening.beside.engine = Some(engine);
     let (worker_failed_tx, worker_failed) = oneshot::channel();
     let stored = Preferences::open(core.db(), &app_dir, BACKGROUND_SERVICE);
-    let worker = Worker::new(core.clone(), stored, Clock::WALL);
+    let worker = Worker::new(core.clone(), stored, WallClock::WALL);
     let emit = |out: Out| out.send();
     let worker = WorkerThread::start(worker, queue, requests, emit, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
@@ -128,20 +137,26 @@ pub async fn open(boot: Boot) -> Result<Running, BootFailed> {
     })
 }
 
-/// Opens the core over `dir` and starts its engine, which tells `failed` of a
-/// panic. Fails with what Dart shows.
+/// Opens the core over `dir`, asking its owner through `owner`, and starts
+/// its engine over `connector`, which reports to `reports` and tells
+/// `failed` of a panic.
+/// Fails with what Dart shows.
 fn open_core(
     dir: &Path,
+    connector: HttpsConnector,
     config: EngineConfig,
     reports: impl Fn(SyncReport) + Send + Sync + 'static,
+    owner: impl Fn(OwnerRequest) + Send + Sync + 'static,
     failed: impl FnOnce(String) + Send + 'static,
 ) -> Result<(Core, SyncEngine), BootFailed> {
     let (requests, waiting) = engine_requests();
-    let (core, start) = Core::open(dir, requests).map_err(cannot_open)?;
+    let (core, start) = Core::open(dir, requests, owner).map_err(cannot_open)?;
     let engine =
-        SyncEngine::start(start, config, waiting, reports, failed).map_err(|err| BootFailed {
-            message: format!("Cannot start the sync engine: {err}"),
-            unreadable: false,
+        SyncEngine::start(start, connector, config, waiting, reports, failed).map_err(|err| {
+            BootFailed {
+                message: format!("Cannot start the sync engine: {err}"),
+                unreadable: false,
+            }
         })?;
     Ok((core, engine))
 }
@@ -184,7 +199,7 @@ impl Running {
     /// stops the engine and closes the core, on a plain
     /// thread: `SyncEngine::shutdown` refuses runtime threads. Blocks the caller until
     /// done; failures are logged.
-    pub fn close(self) {
+    pub(crate) fn close(self) {
         let Running {
             core,
             engine,
@@ -232,7 +247,7 @@ fn log_closed(closed: Result<(), CloseError>) {
 
 /// Why closing the core failed.
 #[derive(Debug)]
-pub enum CloseError {
+pub(crate) enum CloseError {
     /// No thread could be started to close it on; everything was dropped
     /// instead, which stops the engine in the background.
     Spawn(std::io::Error),
@@ -294,8 +309,15 @@ pub(crate) mod tests {
     async fn shutdown_from_a_runtime_thread_closes_the_core() {
         let dir = tempfile::tempdir().unwrap();
         let open = || {
-            let config = EngineConfig::new(HttpsConnector::default());
-            let (core, engine) = open_core(dir.path(), config, |_| {}, |_| {}).unwrap();
+            let (core, engine) = open_core(
+                dir.path(),
+                HttpsConnector::default(),
+                EngineConfig::default(),
+                |_| {},
+                |_| {},
+                |_| {},
+            )
+            .unwrap();
             let beside = Beside {
                 engine: Some(engine),
                 ..Beside::default()
@@ -348,7 +370,7 @@ pub(crate) mod tests {
             worker,
             ..
         } = running;
-        worker.send(Request::Sync(SyncReport::OutboxChanged));
+        worker.send(Request::Owner(OwnerRequest::OutboxChanged));
         let beside = Beside {
             worker: Some(worker),
             engine: Some(engine),
@@ -422,7 +444,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join(DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join(skywave_replica::store::DB_FILE), b"not sqlite").unwrap();
+        std::fs::write(data.join(skywave_replica::DB_FILE), b"not sqlite").unwrap();
         let err = open(boot_in(dir.path(), false)).await.err().unwrap();
         assert!(err.unreadable, "{err:?}");
         // A retry alone fails the same way.

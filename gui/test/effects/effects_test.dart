@@ -8,14 +8,11 @@ import '../fakes.dart';
 void main() {
   test('each effect reaches its sink method, and nothing is kept', () {
     final sink = FakeEffectSink();
-    EffectsListener(sink)
-      ..apply(const PlatformEffectBackgroundService(run: true))
-      ..apply(const PlatformEffectBackgroundService(run: false));
+    BackgroundServiceListener(sink)
+      ..apply(const BackgroundServiceShown(run: true))
+      ..apply(const BackgroundServiceShown(run: false));
 
-    expect(sink.done, [
-      'background: run',
-      'background: stop',
-    ]);
+    expect(sink.done, ['background: run', 'background: stop']);
   });
 
   test('each alert reaches its sink method, and nothing is kept', () {

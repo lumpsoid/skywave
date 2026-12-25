@@ -9,6 +9,13 @@
 //! Waits are bounded and driven by the core's snapshots; nothing relies on a
 //! fixed sleep.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -170,7 +177,7 @@ impl Tui {
             ..config()
         };
         let (sent, beside) = std::sync::mpsc::channel();
-        let client = Client::open(dir.path(), config, sent).unwrap();
+        let client = Client::open(dir.path(), https(), config, sent).unwrap();
         // On a thread of its own, as in `run`; it ends with the client.
         let (tx, events) = mpsc::unbounded_channel();
         std::thread::spawn(move || {
@@ -213,7 +220,7 @@ impl Tui {
     /// A key press; its action goes to the core, as the event loop does.
     fn key_event(&mut self, key: KeyEvent) {
         self.refresh();
-        skywave_tui::handle_key(&mut self.app, self.client.core(), key);
+        skywave_tui::handle_key(&mut self.app, self.client.core_mut(), key);
         self.refresh();
     }
 
@@ -312,12 +319,17 @@ fn config() -> EngineConfig {
         },
         jitter: Jitter::random(),
         device_name: Some("tui test".into()),
-        ..EngineConfig::new(HttpsConnector::new(TransportConfig {
-            connect_timeout: SOON,
-            request_timeout: SOON,
-            ..TransportConfig::default()
-        }))
+        ..EngineConfig::default()
     }
+}
+
+/// The real way to a server, with short timeouts.
+fn https() -> HttpsConnector {
+    HttpsConnector::new(TransportConfig {
+        connect_timeout: SOON,
+        request_timeout: SOON,
+        ..TransportConfig::default()
+    })
 }
 
 fn ctrl(c: char) -> KeyEvent {

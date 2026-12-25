@@ -4,6 +4,7 @@ use skywave_proto::{
 use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Seam, Seq};
 
 use super::*;
+use crate::pieces::AlwaysAllow;
 
 /// A paired, online core with no engine, on its session list, and the page
 /// closed.
@@ -82,11 +83,16 @@ impl Fixture {
     }
 
     fn call<T>(&mut self, op: impl FnOnce(&mut ApprovalsPage, ApprovalsModules<'_>) -> T) -> T {
-        op(&mut self.page, ApprovalsModules { core: &self.core })
+        op(
+            &mut self.page,
+            ApprovalsModules {
+                core: &mut self.core,
+            },
+        )
     }
 
     fn open(&mut self) -> ApprovalsScreen {
-        self.call(|page, modules| page.open(1, modules))
+        self.page.open(1, &self.core)
     }
 
     /// What this device queued, in order.
@@ -103,7 +109,7 @@ fn waiting(screen: &ApprovalsScreen) -> Vec<ApprovalId> {
     screen.items.iter().map(|item| item.approval).collect()
 }
 
-fn here(item: &Item) -> &Prompt {
+fn here(item: &Item) -> &ApprovalAsk {
     match &item.ask {
         Ask::Here(prompt) => prompt,
         other => panic!("expected a prompt, got {other:?}"),
@@ -121,22 +127,32 @@ fn it_lists_every_session_s_approvals_oldest_first_and_follows_the_log() {
     let mut f = Fixture::new();
     let [older, newer] = two_ids();
     let (a, b) = (f.session("/srv/a"), f.session("/srv/b"));
+    let nothing = f.open();
+    assert_eq!(nothing.empty_label, Some("Nothing waits for you"));
     f.asks(a, newer, "git status");
     let shown = f.open();
     assert_eq!(waiting(&shown), [newer]);
+    assert_eq!(shown.empty_label, None);
     let prompt = here(&shown.items[0]);
     assert_eq!(prompt.title, "$ git status");
     assert_eq!(prompt.commands, [["git", "status"]]);
-    assert_eq!(prompt.rules.len(), 1);
-    assert!(prompt.always_label.is_some());
+    // The label and the answers the session page's Now strip offers.
+    assert!(prompt.can_answer);
+    assert_eq!(prompt.rules, ["Bash(git:*) (project)"]);
+    assert_eq!(
+        prompt.always.as_ref().map(AlwaysAllow::label),
+        Some("Always allow Bash(git:*) (project)")
+    );
     assert_eq!(prompt.answer, None);
-    assert_eq!(f.call(|page, modules| page.synced(modules)), None);
+    assert_eq!(f.page.synced(&f.core), None);
 
     f.asks(b, older, "make\nmake test");
-    let shown = f.call(|page, modules| page.synced(modules)).unwrap();
+    let shown = f.page.synced(&f.core).unwrap();
     assert_eq!(waiting(&shown), [older, newer]);
     assert_eq!(shown.items[0].session, b);
-    assert_eq!(here(&shown.items[0]).preview, ["make test"]);
+    let preview = here(&shown.items[0]).preview.clone().unwrap();
+    let lines: Vec<&str> = preview.lines.iter().map(|line| &*line.text).collect();
+    assert_eq!(lines, ["make test"]);
 }
 
 #[test]
@@ -213,6 +229,34 @@ fn trusting_queues_each_rule_then_approves() {
 }
 
 #[test]
+fn a_refused_approval_saves_none_of_its_rules() {
+    let mut f = Fixture::new();
+    let session = f.session("/srv/a");
+    let id = ApprovalId::new();
+    f.asks(session, id, "git status");
+    let shown = f.open();
+    // The rule's write would succeed on its own; only the approval's fails.
+    f.core
+        .db()
+        .run_sql(
+            "CREATE TEMP TRIGGER refuse_approval BEFORE INSERT ON outbox
+             WHEN NEW.command LIKE '%\"type\":\"resolve_approval\"%'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    let rules = vec![vec!["git".to_owned()]];
+    let failed = f.call(|page, modules| page.trust_and_approve(id, rules, modules));
+    assert_eq!(
+        failed,
+        Err(ApprovalsPageError::NotSaved {
+            session: shown.items[0].session_title.clone()
+        })
+    );
+    assert_eq!(f.queued(), []);
+    assert_eq!(f.open(), shown);
+}
+
+#[test]
 fn an_answer_that_can_not_be_saved_says_so_and_still_waits() {
     let mut f = Fixture::new();
     let session = f.session("/srv/a");
@@ -236,13 +280,25 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     let session = f.session("/srv/a");
     let id = ApprovalId::new();
     f.open();
-    f.call(|page, modules| page.open(2, modules));
+    f.page.open(2, &f.core);
     f.page.close(1);
     f.asks(session, id, "git status");
-    assert!(f.call(|page, modules| page.synced(modules)).is_some());
+    assert!(f.page.synced(&f.core).is_some());
 
     f.page.close(2);
     let answer = f.call(|page, modules| page.resolve(id, Decision::Deny, None, modules));
     assert_eq!(answer, Ok(None));
     assert_eq!(f.queued(), []);
+}
+
+#[test]
+fn a_link_that_did_not_open_says_why_while_open() {
+    let mut f = Fixture::new();
+    f.open();
+    assert_eq!(
+        f.page.link_not_opened(None),
+        Err(LinkNotOpened::NoApp.into())
+    );
+    f.page.close(1);
+    assert_eq!(f.page.link_not_opened(Some("denied".into())), Ok(None));
 }

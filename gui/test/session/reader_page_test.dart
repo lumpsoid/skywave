@@ -1,9 +1,11 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/reader_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
+import '../fakes.dart';
 import 'rows.dart';
 
 List<TimelineRow> holding(List<TimelineRow> rows) => rows;
@@ -49,11 +51,13 @@ double timelineOffset(WidgetTester tester) =>
     tester.state<ScrollableState>(timelineScrollable()).position.pixels;
 
 /// Opens the reader on the row keyed `s:1` of the session page [shown]
-/// from a button, recording what it sends in [sent].
+/// from a button, recording what it sends in [sent]; [links] carries the
+/// page's failure.
 Future<void> pumpOpenReader(
   WidgetTester tester, {
   required ValueNotifier<SessionShownPage?> shown,
   required List<SessionIntent> sent,
+  LinkFailures? links,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -65,6 +69,7 @@ Future<void> pumpOpenReader(
               shown: shown,
               rowKey: 's:1',
               sendSession: sent.add,
+              links: links ?? silentLinks(),
             ),
             child: const Text('open'),
           ),
@@ -247,6 +252,36 @@ void main() {
       sent.last,
       const SessionIntentCopy(sessionId: 's1', key: 's:1', what: CopyWhat.main),
     );
+  });
+
+  testWidgets('the page\'s failure shows over the message it covers', (
+    tester,
+  ) async {
+    final timeline = holding([
+      anyRow(
+        's:1',
+        RowKind.agentMessage,
+        'hello',
+        author: 'agent',
+        readable: true,
+        markdown: [paragraphBlock('hello')],
+      ),
+    ]);
+    final failure = ValueNotifier<String?>(null);
+    await pumpOpenReader(
+      tester,
+      shown: ValueNotifier(FakeSession(rows: timeline).page()),
+      sent: <SessionIntent>[],
+      links: LinkFailures(report: (_) {}, failure: failure),
+    );
+    const message = 'The link did not open on this device: denied.';
+    expect(find.text(message), findsNothing);
+    failure.value = message;
+    await tester.pump();
+    expect(find.text(message), findsOneWidget);
+    failure.value = null;
+    await tester.pump();
+    expect(find.text(message), findsNothing);
   });
 
   testWidgets('a long message shows its start until the hub sends it whole', (

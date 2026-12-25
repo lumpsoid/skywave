@@ -39,10 +39,9 @@ pub enum WorktreesPageError {
     RemovalNotSaved { title: String },
 }
 
-/// The shared modules a worktrees operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a worktrees operation writes, lent for one call.
 pub struct WorktreesModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The worktrees page.
@@ -87,11 +86,11 @@ enum Status {
 
 impl WorktreesPage {
     /// Opens the page for `visit` with no list, and asks for one.
-    pub fn open(&mut self, visit: u32, modules: WorktreesModules<'_>) -> WorktreesScreen {
-        let sessions = modules.core.worktree_sessions();
+    pub fn open(&mut self, visit: u32, core: &Core) -> WorktreesScreen {
+        let sessions = core.worktree_sessions();
         let opened = Opened {
             visit,
-            status: ask(&mut self.last_req, modules.core),
+            status: ask(&mut self.last_req, core),
             list: None,
             gone: removed(&sessions),
         };
@@ -111,22 +110,22 @@ impl WorktreesPage {
 
     /// Asks for the list again, keeping the one shown until the answer.
     /// While one is asked for already, nothing changes. `None` while closed.
-    pub fn refresh(&mut self, modules: WorktreesModules<'_>) -> Option<WorktreesScreen> {
+    pub fn refresh(&mut self, core: &Core) -> Option<WorktreesScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
         };
         match opened.status {
             Status::Asked { .. } => {}
             Status::Fresh | Status::Offline | Status::Failed(_) => {
-                opened.status = ask(&mut self.last_req, modules.core);
+                opened.status = ask(&mut self.last_req, core);
             }
         }
-        Some(opened.screen(&modules.core.worktree_sessions()))
+        Some(opened.screen(&core.worktree_sessions()))
     }
 
     /// Queues the removal of `session`'s worktree, stored before this returns.
-    /// A tap on one the screen does not offer, or whose removal is on its way,
-    /// changes nothing. `None` while closed.
+    /// A tap on one the screen does not offer (none, gone, or a removal on its
+    /// way) changes nothing. `None` while closed.
     pub fn remove(
         &mut self,
         session: SessionId,
@@ -140,12 +139,6 @@ impl WorktreesPage {
         let Some(offered) = screen.offered(session) else {
             return Ok(Some(screen));
         };
-        if sessions
-            .iter()
-            .any(|s| s.id == session && s.removal_on_its_way())
-        {
-            return Ok(Some(screen));
-        }
         let removal = Action::RemoveWorktree {
             session_id: session,
         };
@@ -165,7 +158,7 @@ impl WorktreesPage {
         &mut self,
         req: u64,
         result: Result<WorktreeList, TransportError>,
-        modules: WorktreesModules<'_>,
+        core: &Core,
     ) -> Option<WorktreesScreen> {
         let State::Open(opened) = &mut self.state else {
             return None;
@@ -183,24 +176,30 @@ impl WorktreesPage {
                 }
             };
         }
-        Some(opened.screen(&modules.core.worktree_sessions()))
+        Some(opened.screen(&core.worktree_sessions()))
     }
 
-    /// The screen after the replica changed. A worktree removed since the
-    /// last look, by any device, asks for the list again, even while one is
-    /// asked for: that answer may be from before the removal. `None` while
-    /// closed.
-    pub fn synced(&mut self, modules: WorktreesModules<'_>) -> Option<WorktreesScreen> {
+    /// Follows the replica's change: a worktree removed since the last look,
+    /// by any device, asks for the list again, even while one is asked for:
+    /// that answer may be from before the removal. Nothing while closed.
+    pub fn follow(&mut self, core: &Core) {
         let State::Open(opened) = &mut self.state else {
-            return None;
+            return;
         };
-        let sessions = modules.core.worktree_sessions();
-        let gone = removed(&sessions);
+        let gone = removed(&core.worktree_sessions());
         if !gone.is_subset(&opened.gone) {
-            opened.status = ask(&mut self.last_req, modules.core);
+            opened.status = ask(&mut self.last_req, core);
         }
         opened.gone = gone;
-        Some(opened.screen(&sessions))
+    }
+
+    /// The screen after the replica changed, as [`WorktreesPage::follow`]
+    /// left the page. `None` while closed. Asks for nothing.
+    pub fn synced(&self, core: &Core) -> Option<WorktreesScreen> {
+        let State::Open(opened) = &self.state else {
+            return None;
+        };
+        Some(opened.screen(&core.worktree_sessions()))
     }
 }
 
@@ -342,19 +341,23 @@ mod tests {
         }
 
         fn open(&mut self) -> WorktreesScreen {
-            self.page.open(1, WorktreesModules { core: &self.core })
+            self.page.open(1, &self.core)
         }
 
         fn refresh(&mut self) -> Option<WorktreesScreen> {
-            self.page.refresh(WorktreesModules { core: &self.core })
+            self.page.refresh(&self.core)
         }
 
         fn remove(
             &mut self,
             session: SessionId,
         ) -> Result<Option<WorktreesScreen>, WorktreesPageError> {
-            self.page
-                .remove(session, WorktreesModules { core: &self.core })
+            self.page.remove(
+                session,
+                WorktreesModules {
+                    core: &mut self.core,
+                },
+            )
         }
 
         fn listed(
@@ -362,12 +365,14 @@ mod tests {
             req: u64,
             result: Result<WorktreeList, TransportError>,
         ) -> Option<WorktreesScreen> {
-            self.page
-                .listed(req, result, WorktreesModules { core: &self.core })
+            self.page.listed(req, result, &self.core)
         }
 
+        /// What the worker does after the replica changed: the page follows
+        /// the change, then answers with its screen.
         fn synced(&mut self) -> Option<WorktreesScreen> {
-            self.page.synced(WorktreesModules { core: &self.core })
+            self.page.follow(&self.core);
+            self.page.synced(&self.core)
         }
 
         /// Opens the page and answers it with the worktrees at `paths`.
@@ -533,7 +538,7 @@ mod tests {
     fn a_close_of_an_earlier_visit_leaves_the_page_open() {
         let mut f = Fixture::new();
         f.open();
-        f.page.open(2, WorktreesModules { core: &f.core });
+        f.page.open(2, &f.core);
         f.page.close(1);
         assert!(f.refresh().is_some());
         f.page.close(2);
@@ -550,7 +555,7 @@ mod tests {
         let screen = f.remove(session).unwrap().unwrap();
         let row = &screen.repos[0].worktrees[0];
         assert_eq!(row.removal.as_deref(), Some("queued"));
-        assert!(row.remove.is_some(), "the button stays");
+        assert_eq!(row.remove, None, "no Remove while one is on its way");
         assert_eq!(f.removals(), 1);
 
         assert_eq!(f.remove(session), Ok(Some(screen)), "a second tap");
@@ -634,6 +639,23 @@ mod tests {
         let screen = f.synced().unwrap();
         assert_eq!(f.asked().len(), 1);
         assert_eq!(screen.repos[0].worktrees[0].remove, None);
+    }
+
+    #[test]
+    fn a_synced_screen_asks_for_nothing_and_the_follow_asks() {
+        let mut f = Fixture::new();
+        let session = f.session_in("feat-x");
+        f.open_listing(&[FEAT_X]);
+        f.log(
+            session,
+            EventKind::WorktreeRemoved {
+                by: DeviceId::new(),
+            },
+        );
+        assert!(f.page.synced(&f.core).is_some());
+        assert!(f.asked().is_empty());
+        f.page.follow(&f.core);
+        assert_eq!(f.asked().len(), 1);
     }
 
     #[test]

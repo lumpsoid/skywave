@@ -8,7 +8,7 @@ use skywave_present::app_screen::{
     action_label, capture_note, default_device, device_label, stale, state_label, waiting,
 };
 use skywave_replica::{
-    AppCapture, AppScreenView, BlobState, CommandId, ScreenDevice, ScreenRequest, SessionId,
+    AppCapture, AppScreenView, BlobState, CommandId, ScreenDevice, ScreenRequest,
 };
 
 /// Most requests the app screen lists, the newest last.
@@ -79,25 +79,17 @@ pub struct ScreenRequestRow {
 /// device the user picked, and the revision of the field text is typed in.
 #[derive(Debug)]
 pub(super) struct ScreenPicks {
-    session: SessionId,
     device: Option<String>,
     text_rev: u32,
 }
 
 impl ScreenPicks {
-    /// Session `session`'s app screen, no device picked, its field at
-    /// `text_rev`.
-    pub(super) fn new(session: SessionId, text_rev: u32) -> Self {
+    /// An app screen with no device picked, its field at `text_rev`.
+    pub(super) fn new(text_rev: u32) -> Self {
         Self {
-            session,
             device: None,
             text_rev,
         }
-    }
-
-    /// The session they are of.
-    pub(super) fn session(&self) -> SessionId {
-        self.session
     }
 
     /// The revision of the field text is typed in.

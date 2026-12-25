@@ -5,7 +5,7 @@ use std::time::Duration;
 
 /// What a check's failure means.
 #[derive(Debug, Clone, Copy)]
-pub enum Kind {
+pub(crate) enum Kind {
     /// Behaviour the adapter relies on: a failure means the upgrade breaks
     /// skywaved.
     Contract,
@@ -16,7 +16,7 @@ pub enum Kind {
 
 /// One check: `Ok` holds, `Err` says what was seen instead.
 #[derive(Debug)]
-pub struct Check {
+pub(crate) struct Check {
     pub name: String,
     pub kind: Kind,
     pub outcome: Result<(), String>,
@@ -24,10 +24,10 @@ pub struct Check {
 
 /// The checks of one scenario, in the order they ran.
 #[derive(Debug, Default)]
-pub struct Checks(pub Vec<Check>);
+pub(crate) struct Checks(pub Vec<Check>);
 
 impl Checks {
-    pub fn contract(&mut self, name: &str, outcome: Result<(), String>) {
+    pub(crate) fn contract(&mut self, name: &str, outcome: Result<(), String>) {
         self.0.push(Check {
             name: name.to_owned(),
             kind: Kind::Contract,
@@ -35,7 +35,7 @@ impl Checks {
         });
     }
 
-    pub fn watch(&mut self, name: &str, revisit: &'static str, outcome: Result<(), String>) {
+    pub(crate) fn watch(&mut self, name: &str, revisit: &'static str, outcome: Result<(), String>) {
         self.0.push(Check {
             name: name.to_owned(),
             kind: Kind::Watch { revisit },
@@ -45,13 +45,13 @@ impl Checks {
 }
 
 /// `Ok` when `holds`, else `Err` with `seen`.
-pub fn ensure(holds: bool, seen: impl FnOnce() -> String) -> Result<(), String> {
+pub(crate) fn ensure(holds: bool, seen: impl FnOnce() -> String) -> Result<(), String> {
     if holds { Ok(()) } else { Err(seen()) }
 }
 
 /// Why a scenario ended before its last step.
 #[derive(Debug)]
-pub enum Stop {
+pub(crate) enum Stop {
     /// A signal it waited for never came: the CLI broke a contract.
     Stalled(String),
     /// The model did not do what the prompt asked, so the scenario proves
@@ -61,7 +61,7 @@ pub enum Stop {
 
 /// How a scenario came out, worst first.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Status {
+pub(crate) enum Status {
     Broken,
     Inconclusive,
     NewlyAvailable,
@@ -81,7 +81,7 @@ impl Status {
 
 /// What one scenario found.
 #[derive(Debug)]
-pub struct ScenarioReport {
+pub(crate) struct ScenarioReport {
     pub name: &'static str,
     pub checks: Checks,
     pub stop: Option<Stop>,
@@ -91,7 +91,7 @@ pub struct ScenarioReport {
 }
 
 impl ScenarioReport {
-    pub fn status(&self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         let failed = |contract: bool| {
             self.checks
                 .0
@@ -111,7 +111,7 @@ impl ScenarioReport {
 
     /// Prints the scenario's line and, below it, every check that did not
     /// hold (every check when `verbose`).
-    pub fn print(&self, verbose: bool) {
+    pub(crate) fn print(&self, verbose: bool) {
         println!(
             "{:<34} {:<16} {:>6.1}s",
             self.name,
@@ -147,7 +147,7 @@ impl ScenarioReport {
 }
 
 /// Prints the totals; whether any scenario is broken.
-pub fn summary(reports: &[ScenarioReport]) -> bool {
+pub(crate) fn summary(reports: &[ScenarioReport]) -> bool {
     let count = |status: Status| reports.iter().filter(|r| r.status() == status).count();
     let broken = count(Status::Broken);
     println!(

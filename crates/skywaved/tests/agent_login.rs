@@ -5,6 +5,13 @@
 //! `login`. Waits are on fifos the fake makes, gates and bounded file
 //! waits.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::os::unix::fs::OpenOptionsExt;

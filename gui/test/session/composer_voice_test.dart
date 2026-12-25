@@ -13,7 +13,7 @@ final _originalRecorder = makeRecorder;
 
 ComposerScreenView _draft({
   int rev = 1,
-  bool microphone = true,
+  MicrophoneView microphone = MicrophoneView.offered,
   ComposerTranscription? transcription,
 }) => composerWith(
   rev: rev,
@@ -99,6 +99,7 @@ void main() {
           onDetails: () {},
           onWorkdir: () {},
           onCrop: (_) {},
+          openText: (_) async {},
         ),
       ),
     );
@@ -159,7 +160,7 @@ void main() {
   testOnAndroid(
     'the microphone shows only where the hub and platform offer it',
     (tester) async {
-      await pump(tester, _draft(microphone: false));
+      await pump(tester, _draft(microphone: MicrophoneView.off));
       expect(find.byKey(const Key('microphone')), findsNothing);
 
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
@@ -173,12 +174,33 @@ void main() {
     },
   );
 
+  testOnAndroid('while busy the microphone shows only to stop the recording '
+      'under way here', (tester) async {
+    final session = await pump(tester, _draft());
+    await tester.tap(find.byKey(const Key('microphone')));
+    await tester.pump();
+    session.show(
+      composer: _draft(
+        microphone: MicrophoneView.busy,
+        transcription: const ComposerTranscription(),
+      ),
+    );
+    await tester.pump();
+    expect(find.byTooltip('Stop and transcribe'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop and transcribe'));
+    await tester.pump();
+    expect(find.byKey(const Key('microphone')), findsNothing);
+  });
+
   testOnAndroid('a transcription under way shows, and ✕ gives it up', (
     tester,
   ) async {
     final sent = await pump(
       tester,
-      _draft(transcription: const ComposerTranscription()),
+      _draft(
+        microphone: MicrophoneView.busy,
+        transcription: const ComposerTranscription(),
+      ),
     );
     expect(find.text('Transcribing…'), findsOneWidget);
     expect(find.byKey(const Key('microphone')), findsNothing);
@@ -193,6 +215,7 @@ void main() {
     final sent = await pump(
       tester,
       _draft(
+        microphone: MicrophoneView.busy,
         transcription: const ComposerTranscription(
           failure: 'the recording is too long',
         ),

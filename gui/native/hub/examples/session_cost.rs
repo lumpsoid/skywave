@@ -42,7 +42,7 @@ fn main() {
 
 fn measure(length: usize) {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::open_detached(dir.path()).unwrap();
+    let mut core = Core::open_detached(dir.path()).unwrap();
     let seam = core.seam();
     let credentials = PairedCredentials {
         device_id: DeviceId::new(),
@@ -72,9 +72,9 @@ fn measure(length: usize) {
         log.apply(chunk.to_vec());
     }
 
-    let mut page = SessionPage::default();
-    let modules = SessionModules { core: &core };
+    let mut page = SessionPage::new(SessionId::new());
     core.dispatch(Action::OpenSession(session)).unwrap();
+    let modules = SessionModules { core: &mut core };
     let opened = page.open(1, session, Instant::now(), modules);
     let SessionShow::Screen(screen) = &opened else {
         panic!("the session is held");
@@ -86,7 +86,9 @@ fn measure(length: usize) {
     for n in length..length + TIMED {
         log.apply(vec![turns.event(n)]);
         let started = Instant::now();
-        let screen = page.synced(Instant::now(), modules).unwrap();
+        // What the worker does after each change: the follow, then the screen.
+        page.follow(Instant::now(), SessionModules { core: &mut core });
+        let screen = page.synced(&core).unwrap();
         synced.push(started.elapsed());
         let started = Instant::now();
         let shown = hub::shown_bytes(screen).unwrap();

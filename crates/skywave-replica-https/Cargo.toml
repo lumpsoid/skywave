@@ -29,8 +29,13 @@ zstd.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+# The tests play the engine and read the store through `fakes`.
+skywave-replica = { workspace = true, features = ["fakes"] }
 skywaved = { path = "../skywaved" }
 skywave-testkit = { path = "../skywave-testkit" }
 chrono.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

@@ -25,7 +25,6 @@ use skywave_proto::{
 
 use crate::attachment::Attached;
 use crate::engine::downloads::{BlobFacts, BlobQueueChange};
-use crate::engine::search::SessionsFound;
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobLease, BlobRecord, BlobRefusal, BlobStatus, CropSource, OutboxFile,
@@ -33,7 +32,7 @@ use crate::model::{
 };
 use crate::pairing::{PairError, Paired};
 use crate::transport::TransportError;
-use crate::view::{BlobId, CommandId, DeviceStorage, PairedLink, Seq};
+use crate::view::{BlobId, CommandId, PairedLink, Seq};
 use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
 /// One connection attempt of the link.
@@ -60,22 +59,12 @@ pub enum SyncReport {
     /// `number` is a fresh one, so a report the stopped link still sent is
     /// older and dropped.
     LinkStopped { number: u64 },
-    /// The user queued a command or took one back.
-    OutboxChanged,
     /// What came of the core's request `req`, for the page that asked. It
     /// belongs to no connection, and is dropped unless the page still waits
     /// for `req`.
     Answer { req: u64, answer: PageAnswer },
     /// What came of a [`Request::Pair`](crate::Request::Pair).
     Pairing(Result<Paired, PairError>),
-    /// The user wants the free pages of this device's database back on its
-    /// disk ([`Request::ReclaimDeviceStorage`]). The owner gives a few back,
-    /// then asks for the next step, or after the last one for the storage
-    /// report `req` waits on ([`Request::DeviceStorage`]).
-    ///
-    /// [`Request::ReclaimDeviceStorage`]: crate::Request::ReclaimDeviceStorage
-    /// [`Request::DeviceStorage`]: crate::Request::DeviceStorage
-    ReclaimDeviceSpace { req: u64 },
     /// The blob downloader asks for `ask`, on behalf of a server's downloads:
     /// `replica` is that server's epoch ([`LinkServer::replica`]), whose
     /// replica alone is written. Answered with [`Request::Blob`] `number`.
@@ -148,8 +137,6 @@ pub enum PageAnswer {
     Storage(Result<StorageReport, TransportError>),
     /// To [`Request::ReclaimStorage`](crate::Request::ReclaimStorage).
     StorageReclaimed(Result<StorageReport, TransportError>),
-    /// To [`Request::DeviceStorage`](crate::Request::DeviceStorage).
-    DeviceStorage(Result<DeviceStorage, String>),
     /// To [`Request::Worktrees`](crate::Request::Worktrees).
     Worktrees(Result<WorktreeList, TransportError>),
     /// To [`Request::UsageLimits`](crate::Request::UsageLimits).
@@ -177,8 +164,6 @@ pub enum PageAnswer {
     /// To [`Request::ReadLines`](crate::Request::ReadLines): each line's text
     /// ([`LineIndex::texts`]).
     LinesRead(Result<Vec<String>, String>),
-    /// To [`Request::Search`](crate::Request::Search).
-    Searched(Result<SessionsFound, String>),
     /// To [`Request::PrepareAttachment`](crate::Request::PrepareAttachment).
     AttachmentPrepared(Result<Attached, String>),
 }
@@ -226,6 +211,21 @@ pub enum SendOutcome {
     Unsent,
 }
 
+impl SendOutcome {
+    /// Whether the command is over by what the server or the device said of
+    /// it, which counts as progress for the link's backoff. One the log is
+    /// to settle is not: the pull that settles it is progress of its own.
+    pub fn settles(&self) -> bool {
+        match self {
+            SendOutcome::Answered(_)
+            | SendOutcome::AttachmentRefused(_)
+            | SendOutcome::FileExists { .. }
+            | SendOutcome::Undeliverable => true,
+            SendOutcome::ReplyLost { .. } | SendOutcome::Unsent => false,
+        }
+    }
+}
+
 /// What the replica's owner answers a connection of the link, or asks of it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinkOrder {
@@ -250,4 +250,28 @@ pub enum LinkOrder {
     TakeBack(CommandId),
     /// The replica could not be read or written: end the connection.
     Failed { message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_command_over_by_what_was_said_of_it_settles() {
+        let accepted = CommandResult::Accepted { seq: Seq(4) };
+        for outcome in [
+            SendOutcome::Answered(accepted),
+            SendOutcome::AttachmentRefused(AttachmentRefusal::Missing),
+            SendOutcome::FileExists {
+                position: 0,
+                existing: ContentHash::of(b"other"),
+            },
+            SendOutcome::Undeliverable,
+        ] {
+            assert!(outcome.settles(), "{outcome:?}");
+        }
+        for outcome in [SendOutcome::ReplyLost { head: Seq(9) }, SendOutcome::Unsent] {
+            assert!(!outcome.settles(), "{outcome:?}");
+        }
+    }
 }

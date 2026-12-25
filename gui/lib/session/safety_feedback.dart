@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 /// The note for a safety check feedback, trimmed (`''` for none), or `null`
@@ -34,10 +35,7 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(switch (widget.judgment) {
-        SafetyJudgmentView.shouldApprove => 'Should have been approved',
-        SafetyJudgmentView.shouldAsk => 'Should have asked',
-      }),
+      title: Text(safetyJudgmentLabel(widget.judgment)),
       content: SizedBox(
         width: 420,
         child: TextField(

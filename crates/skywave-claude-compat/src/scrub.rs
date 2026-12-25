@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 /// `get_settings` answer cut to its `applied` settings, and every
 /// `get_usage` answer to `rate_limits_available`, `rate_limits.limits` and
 /// `behaviors` (the plan, spend and per-product shares go).
-pub fn scrub(records: &[Value], home: &str) -> Vec<Value> {
+pub(crate) fn scrub(records: &[Value], home: &str) -> Vec<Value> {
     let asked = |subtype: &str| -> HashSet<&str> {
         records
             .iter()

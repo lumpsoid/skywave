@@ -2,20 +2,22 @@
 //! screen to [`SessionsShown`].
 
 use skywave_pages::pages::sessions::{
-    Creating, DeleteFrom, Directories, Directory, Group, NewSession, Note, OutsideConversation,
-    OutsideConversations, Row, RowState, SessionsModules, SessionsPage, SessionsPageError,
-    SessionsScreen,
+    Creating, DeleteFrom, DeleteOffer, Directories, Directory, Group, NewSession, Note,
+    OutsideConversation, OutsideConversations, Row, RowState, SessionsModules, SessionsPage,
+    SessionsPageError, SessionsScreen,
 };
+use skywave_pages::preferences::Preferences;
 use skywave_proto::{ConversationsResult, DirsResult};
-use skywave_replica::{ListKind, SessionId, TransportError};
+use skywave_replica::{Core, ListKind, SessionId, TransportError};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
 use crate::intents;
 use crate::signals::{
     AgentState, CandidateView, CompletionPopup, ConversationRowView, ConversationsView,
-    CreatePrompt, CreatePromptIntent, CreatingView, DeleteFromView, ListKindView, NewSessionView,
-    NoteView, SessionGroupView, SessionRowView, SessionsIntent, SessionsShown, count,
+    CreatePrompt, CreatePromptIntent, CreatingView, DeleteFromView, DeleteOfferView, ListKindView,
+    NewSessionView, NoteView, SessionGroupView, SessionRowView, SessionsIntent, SessionsShown,
+    count,
 };
 
 impl PageIntent for SessionsIntent {
@@ -24,6 +26,7 @@ impl PageIntent for SessionsIntent {
             SessionsIntent::Open { epoch, .. } => Some(*epoch),
             SessionsIntent::Close { .. }
             | SessionsIntent::Show { .. }
+            | SessionsIntent::Back
             | SessionsIntent::SetPlain { .. }
             | SessionsIntent::SetArchived { .. }
             | SessionsIntent::Rename { .. }
@@ -53,62 +56,60 @@ pub(crate) fn handle(
         page.close(visit);
         return Vec::new();
     }
-    if let SessionsIntent::SetPlain { on } = intent {
-        let Shared {
-            core, preferences, ..
-        } = shared;
-        return answer(clock.run(|now| page.set_plain(on, core, preferences, now)))
-            .into_iter()
-            .collect();
-    }
-    let modules = modules(shared);
-    let screen = clock.run(|now| operate(page, intent, modules, now));
+    let screen = clock.run(|now| operate(page, intent, shared, now));
     answer(screen).into_iter().collect()
 }
 
 fn operate(
     page: &mut SessionsPage,
     intent: SessionsIntent,
-    modules: SessionsModules<'_>,
+    shared: &mut Shared,
     now: i64,
 ) -> Result<Option<SessionsScreen>, String> {
     let session = |id: String| intents::id("session", &id);
+    let (core, preferences) = (&shared.core, &shared.preferences);
     let answered = match intent {
-        SessionsIntent::Open {
-            epoch: _,
-            visit,
-            list,
-        } => Ok(Some(page.open(visit, list.into(), modules, now))),
-        // `handle` took both.
-        SessionsIntent::Close { .. } | SessionsIntent::SetPlain { .. } => Ok(None),
-        SessionsIntent::Show { list } => Ok(page.show(list.into(), modules, now)),
+        SessionsIntent::Open { epoch: _, visit } => {
+            Ok(Some(page.open(visit, core, preferences, now)))
+        }
+        // `handle` took it.
+        SessionsIntent::Close { .. } => Ok(None),
+        SessionsIntent::Show { list } => Ok(page.show(list.into(), core, preferences, now)),
+        SessionsIntent::Back => Ok(page.back(core, preferences, now)),
+        SessionsIntent::SetPlain { on } => page.set_plain(on, modules(shared), now),
         SessionsIntent::SetArchived {
             session_id,
             archived,
-        } => page.set_archived(session(session_id)?, archived, modules, now),
+        } => page.set_archived(session(session_id)?, archived, modules(shared), now),
         SessionsIntent::Rename { session_id, name } => {
-            page.rename(session(session_id)?, name, modules, now)
+            page.rename(session(session_id)?, name, modules(shared), now)
         }
         SessionsIntent::Delete { session_id, from } => {
-            page.delete(session(session_id)?, from.into(), modules, now)
+            page.delete(session(session_id)?, from.into(), modules(shared), now)
         }
         SessionsIntent::RemoveWorktree { session_id } => {
-            page.remove_worktree(session(session_id)?, modules, now)
+            page.remove_worktree(session(session_id)?, modules(shared), now)
         }
-        SessionsIntent::CreateLike { session_id } => {
-            page.create_like(session(session_id)?, SessionId::new(), modules, now)
+        SessionsIntent::CreateLike {
+            session_id,
+            new_session_id,
+        } => {
+            let new = session(new_session_id)?;
+            let fresh = SessionId::new();
+            page.create_like(session(session_id)?, new, fresh, modules(shared), now)
         }
         SessionsIntent::Dismiss { command_id } => {
-            page.dismiss(intents::id("command", &command_id)?, modules, now)
+            page.dismiss(intents::id("command", &command_id)?, modules(shared), now)
         }
-        SessionsIntent::CreateOpen => Ok(page.start_new(modules, now)),
-        SessionsIntent::Create { intent } => prompt(page, intent, modules, now),
-        SessionsIntent::CreateClose => Ok(page.close_new(modules, now)),
-        SessionsIntent::ConversationsOpen => Ok(page.list_conversations(modules, now)),
+        SessionsIntent::CreateOpen => Ok(page.start_new(core, preferences, now)),
+        SessionsIntent::Create { intent } => prompt(page, intent, shared, now),
+        SessionsIntent::CreateClose => Ok(page.close_new(core, preferences, now)),
+        SessionsIntent::ConversationsOpen => Ok(page.list_conversations(core, preferences, now)),
         SessionsIntent::ConversationPick { conversation_id } => {
-            page.continue_conversation(&conversation_id, SessionId::new(), modules, now)
+            let new = SessionId::new();
+            page.continue_conversation(&conversation_id, new, modules(shared), now)
         }
-        SessionsIntent::ConversationsClose => Ok(page.close_conversations(modules, now)),
+        SessionsIntent::ConversationsClose => Ok(page.close_conversations(core, preferences, now)),
     };
     answered.map_err(|error| error.to_string())
 }
@@ -116,24 +117,27 @@ fn operate(
 fn prompt(
     page: &mut SessionsPage,
     intent: CreatePromptIntent,
-    modules: SessionsModules<'_>,
+    shared: &mut Shared,
     now: i64,
 ) -> Result<Option<SessionsScreen>, SessionsPageError> {
+    let (core, preferences) = (&shared.core, &shared.preferences);
     match intent {
         CreatePromptIntent::WorkdirTyped { rev, workdir } => {
-            Ok(page.workdir_typed(rev, &workdir, modules, now))
+            Ok(page.workdir_typed(rev, &workdir, core, preferences, now))
         }
         CreatePromptIntent::ConversationTyped { rev, conversation } => {
-            Ok(page.conversation_typed(rev, &conversation, modules, now))
+            Ok(page.conversation_typed(rev, &conversation, core, preferences, now))
         }
         CreatePromptIntent::WorktreeTyped { rev, worktree } => {
-            Ok(page.worktree_typed(rev, &worktree, modules, now))
+            Ok(page.worktree_typed(rev, &worktree, core, preferences, now))
         }
-        CreatePromptIntent::Complete => Ok(page.complete_workdir(modules, now)),
-        CreatePromptIntent::Move { up } => Ok(page.move_highlight(up, modules, now)),
-        CreatePromptIntent::Enter { path } => Ok(page.enter_directory(&path, modules, now)),
-        CreatePromptIntent::Accept => page.accept(SessionId::new(), modules, now),
-        CreatePromptIntent::Cancel => Ok(page.cancel_new(modules, now)),
+        CreatePromptIntent::Complete => Ok(page.complete_workdir(core, preferences, now)),
+        CreatePromptIntent::Move { up } => Ok(page.move_highlight(up, core, preferences, now)),
+        CreatePromptIntent::Enter { path } => {
+            Ok(page.enter_directory(&path, core, preferences, now))
+        }
+        CreatePromptIntent::Accept => page.accept(SessionId::new(), modules(shared), now),
+        CreatePromptIntent::Cancel => Ok(page.cancel_new(core, preferences, now)),
     }
 }
 
@@ -146,8 +150,8 @@ pub(crate) fn directories_listed(
     result: Result<DirsResult, TransportError>,
     clock: Clock,
 ) -> Vec<Out> {
-    listed(shared, page, clock, |page, modules, now| {
-        page.directories_listed(req, result, modules, now)
+    listed(shared, page, clock, |page, core, preferences, now| {
+        page.directories_listed(req, result, core, preferences, now)
     })
 }
 
@@ -160,8 +164,8 @@ pub(crate) fn conversations_listed(
     result: Result<ConversationsResult, TransportError>,
     clock: Clock,
 ) -> Vec<Out> {
-    listed(shared, page, clock, |page, modules, now| {
-        page.conversations_listed(req, result, modules, now)
+    listed(shared, page, clock, |page, core, preferences, now| {
+        page.conversations_listed(req, result, core, preferences, now)
     })
 }
 
@@ -169,27 +173,33 @@ fn listed(
     shared: &Shared,
     page: &mut SessionsPage,
     clock: Clock,
-    take: impl FnOnce(&mut SessionsPage, SessionsModules<'_>, i64) -> Option<SessionsScreen>,
+    take: impl FnOnce(&mut SessionsPage, &Core, &Preferences, i64) -> Option<SessionsScreen>,
 ) -> Vec<Out> {
-    let modules = modules(shared);
-    let screen = clock.run(|now| Ok::<_, SessionsPageError>(take(page, modules, now)));
+    let screen = clock
+        .run(|now| Ok::<_, SessionsPageError>(take(page, &shared.core, &shared.preferences, now)));
     answer(screen).into_iter().collect()
 }
 
+/// Has the page follow the replica's change: an open prompt, paired again,
+/// lists its directories anew. Before the follows.
+pub(crate) fn follow(shared: &Shared, page: &mut SessionsPage) {
+    page.follow(&shared.core);
+}
+
 /// The list if the replica's change, or the time passed, changed it. `None`
-/// while closed.
+/// while closed. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut SessionsPage, clock: Clock) -> Option<Out> {
     if !page.is_open() {
         return None;
     }
-    let modules = modules(shared);
-    answer(clock.run(|now| Ok::<_, SessionsPageError>(page.synced(modules, now))))
+    let (core, preferences) = (&shared.core, &shared.preferences);
+    answer(clock.run(|now| Ok::<_, SessionsPageError>(page.synced(core, preferences, now))))
 }
 
-fn modules(shared: &Shared) -> SessionsModules<'_> {
+fn modules(shared: &mut Shared) -> SessionsModules<'_> {
     SessionsModules {
-        core: &shared.core,
-        preferences: &shared.preferences,
+        core: &mut shared.core,
+        preferences: &mut shared.preferences,
     }
 }
 
@@ -204,6 +214,7 @@ fn answer(screen: Result<Option<SessionsScreen>, String>) -> Option<Out> {
 fn shown(screen: SessionsScreen) -> SessionsShown {
     SessionsShown::List {
         list: screen.list.into(),
+        can_go_back: screen.can_go_back,
         plain: screen.plain,
         rows: screen.rows.into_iter().map(row_view).collect(),
         groups: screen.groups.into_iter().map(group_view).collect(),
@@ -213,6 +224,7 @@ fn shown(screen: SessionsScreen) -> SessionsShown {
         marks_archived: screen.marks_archived,
         new_session: screen.new_session.map(new_session_view),
         opened_id: screen.opened.map(|id| id.0.to_string()),
+        next_session_id: screen.next_session.0.to_string(),
     }
 }
 
@@ -223,6 +235,7 @@ fn new_session_view(new: NewSession) -> NewSessionView {
             input_rev: new.rev,
             workdir_problem: new.workdir_problem,
             popup: new.directories.map(popup_view),
+            status_line: new.status_line,
             conversation: new.conversation,
             worktree: new.worktree,
         },
@@ -241,7 +254,6 @@ fn popup_view(directories: Directories) -> CompletionPopup {
         selected: directories.highlighted.map(count),
         stale: directories.stale,
         loading: directories.loading,
-        status_label: directories.status,
         empty_label: directories.empty,
     }
 }
@@ -268,10 +280,12 @@ fn row_view(row: Row) -> SessionRowView {
         title: row.title,
         rename_initial: row.rename_initial,
         rename: row.rename.map(note_view),
+        rename_spoken: row.rename_spoken,
         workdir: row.workdir,
         workdir_name: row.workdir_name,
         branch: row.branch,
         state: row.state.into(),
+        marks_state: row.marks_state,
         error: row.error,
         unread: u32::try_from(row.unread).unwrap_or(u32::MAX),
         approvals_label: row.approvals,
@@ -280,9 +294,7 @@ fn row_view(row: Row) -> SessionRowView {
         last_activity_label: row.last_activity,
         importing_label: row.importing,
         archived: row.archived,
-        deletable: row.deletable,
-        deletable_everywhere: row.deletable_everywhere,
-        delete_blocked_label: row.delete_blocked,
+        delete: row.delete.into(),
         removable: row.removable,
         worktree_removed: row.worktree_removed,
     }
@@ -345,6 +357,16 @@ impl From<ListKind> for ListKindView {
     }
 }
 
+impl From<DeleteOffer> for DeleteOfferView {
+    fn from(offer: DeleteOffer) -> DeleteOfferView {
+        match offer {
+            DeleteOffer::None => DeleteOfferView::None,
+            DeleteOffer::Blocked { reason } => DeleteOfferView::Blocked { reason },
+            DeleteOffer::Offered { everywhere } => DeleteOfferView::Offered { everywhere },
+        }
+    }
+}
+
 impl From<DeleteFromView> for DeleteFrom {
     fn from(from: DeleteFromView) -> DeleteFrom {
         match from {
@@ -370,11 +392,7 @@ mod tests {
     use super::super::tests::{Synced, hello, linked, next_request};
     use super::*;
 
-    const OPEN: SessionsIntent = SessionsIntent::Open {
-        epoch: 0,
-        visit: 1,
-        list: ListKindView::Active,
-    };
+    const OPEN: SessionsIntent = SessionsIntent::Open { epoch: 0, visit: 1 };
 
     /// The session's event `kind`, logged at `seq`, when the test clock
     /// started counting, as the link brings it.
@@ -430,6 +448,26 @@ mod tests {
         }
     }
 
+    /// The id the list that went out offers New session here.
+    fn next_session_id(outs: &[Out]) -> String {
+        match outs {
+            [
+                Out::Sessions(SessionsShown::List {
+                    next_session_id, ..
+                }),
+            ] => next_session_id.clone(),
+            other => panic!("expected the list, got {other:?}"),
+        }
+    }
+
+    /// A row's New session here, as Dart sends it from the list `outs`.
+    fn create_like(session: SessionId, outs: &[Out]) -> SessionsIntent {
+        SessionsIntent::CreateLike {
+            session_id: session.0.to_string(),
+            new_session_id: next_session_id(outs),
+        }
+    }
+
     /// The commands waiting to be sent, oldest first.
     fn queued(synced: &Synced) -> Vec<CommandKind> {
         let outbox = synced.replica.core.seam().pending_outbox().unwrap();
@@ -447,10 +485,12 @@ mod tests {
             last_activity_label: row(&outs).last_activity_label.clone(),
             rename_initial: String::new(),
             rename: None,
+            rename_spoken: None,
             workdir: Some("/srv/app.worktrees/feat-x".into()),
             workdir_name: Some("feat-x".into()),
             branch: Some("feat-x".into()),
             state: AgentState::Idle,
+            marks_state: false,
             error: None,
             unread: 0,
             approvals_label: None,
@@ -458,14 +498,13 @@ mod tests {
             cost_label: None,
             importing_label: None,
             archived: false,
-            deletable: false,
-            deletable_everywhere: false,
-            delete_blocked_label: None,
+            delete: DeleteOfferView::None,
             removable: true,
             worktree_removed: false,
         };
         let shown = SessionsShown::List {
             list: ListKindView::Active,
+            can_go_back: false,
             plain: false,
             rows: vec![row],
             groups: vec![SessionGroupView {
@@ -479,7 +518,9 @@ mod tests {
             marks_archived: false,
             new_session: None,
             opened_id: None,
+            next_session_id: next_session_id(&outs),
         };
+        let next = next_session_id(&outs);
         assert_eq!(outs, [Out::Sessions(shown)]);
 
         let archived = SessionsIntent::Show {
@@ -487,6 +528,7 @@ mod tests {
         };
         let shown = SessionsShown::List {
             list: ListKindView::Archived,
+            can_go_back: true,
             plain: false,
             rows: Vec::new(),
             groups: Vec::new(),
@@ -496,8 +538,20 @@ mod tests {
             marks_archived: false,
             new_session: None,
             opened_id: None,
+            next_session_id: next,
         };
         assert_eq!(sessions(&mut synced, archived), [Out::Sessions(shown)]);
+
+        let back = sessions(&mut synced, SessionsIntent::Back);
+        let [
+            Out::Sessions(SessionsShown::List {
+                list, can_go_back, ..
+            }),
+        ] = back.as_slice()
+        else {
+            panic!("{back:?}");
+        };
+        assert_eq!((*list, *can_go_back), (ListKindView::Active, false));
     }
 
     #[test]
@@ -512,10 +566,12 @@ mod tests {
         };
         let outs = sessions(&mut synced, rename);
         assert!(!row(&outs).rename.as_ref().unwrap().failed);
-        let like = SessionsIntent::CreateLike {
-            session_id: session_id(),
-        };
-        assert_eq!(creating(&sessions(&mut synced, like)).len(), 1);
+        let like = create_like(session, &outs);
+        let created = sessions(&mut synced, like.clone());
+        assert_eq!(creating(&created).len(), 1);
+        assert_ne!(next_session_id(&created), next_session_id(&outs));
+        // A second tap of the same list starts none.
+        sessions(&mut synced, like);
         let remove = SessionsIntent::RemoveWorktree {
             session_id: session_id(),
         };
@@ -568,11 +624,8 @@ mod tests {
     #[test]
     fn a_refused_creation_is_dismissed() {
         let (mut synced, session) = synced();
-        sessions(&mut synced, OPEN);
-        let like = SessionsIntent::CreateLike {
-            session_id: session.0.to_string(),
-        };
-        sessions(&mut synced, like);
+        let outs = sessions(&mut synced, OPEN);
+        sessions(&mut synced, create_like(session, &outs));
         let seam = synced.replica.core.seam();
         let id = seam.pending_outbox().unwrap()[0].command.id;
         seam.command_sending(id).unwrap();

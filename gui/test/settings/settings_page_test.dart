@@ -154,7 +154,6 @@ void main() {
       ),
     );
     for (final text in [
-      "A tool's blob downloads when you expand it.",
       'srv:7443',
       'dev-1',
       'AB:CD',
@@ -169,6 +168,13 @@ void main() {
     // The picker says what details are and what each choice costs; a
     // closed picker sends nothing.
     final policy = find.byKey(const Key('blob-policy'));
+    expect(
+      find.descendant(
+        of: policy,
+        matching: find.textContaining('When opened · Saves data'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(policy);
     await tester.pumpAndSettle();
     expect(find.textContaining('full input and output'), findsOneWidget);
@@ -322,13 +328,6 @@ void main() {
       scrollable: pageScrollable(),
     );
     expect(find.text('Trusted commands'), findsOneWidget);
-    expect(
-      find.text(
-        'In every session with the safety check on, these run without '
-        'asking.',
-      ),
-      findsOneWidget,
-    );
     expect(find.text('git commit'), findsOneWidget);
     expect(find.text('cargo test'), findsOneWidget);
     expect(find.text('adding'), findsOneWidget);
@@ -408,14 +407,11 @@ void main() {
     ]);
   });
 
-  testWidgets('no safety rules says what they do and where to add one', (
+  testWidgets('the trusted commands show the note Rust sends above them', (
     tester,
   ) async {
-    const hint =
-        'None yet. In every session with the safety check on, a trusted '
-        'command runs without asking. To trust one, pick "Trust command…" in '
-        'a shell command\'s menu, or "Trust…" on its approval.';
-    await pump(tester, settingsShown());
+    const hint = 'None yet. To trust one, pick "Trust command…".';
+    await pump(tester, settingsShown(rulesNote: hint));
     await tester.scrollUntilVisible(
       find.text(hint),
       200,

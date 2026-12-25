@@ -44,3 +44,42 @@ String usageGroupingLabel(UsageGroupingView grouping) => switch (grouping) {
   UsageGroupingView.workdir => 'By directory',
   UsageGroupingView.model => 'By model',
 };
+
+/// Which sessions the session list shows, as its tab says it.
+String listKindLabel(ListKindView list) => switch (list) {
+  ListKindView.active => 'Active',
+  ListKindView.archived => 'Archived',
+  ListKindView.all => 'All',
+};
+
+/// The approvals panel's short button for approving always: the rule it
+/// grants is the line above it.
+String alwaysRuleLabel(AlwaysRule rule) => switch (rule) {
+  AlwaysRule.one => 'Always allow',
+  AlwaysRule.pick => 'Always allow…',
+};
+
+/// When tool details download, as settings names it.
+String blobPolicyLabel(BlobPolicyView policy) => switch (policy) {
+  BlobPolicyView.onDemand => 'When opened',
+  BlobPolicyView.eager => 'Right away',
+};
+
+/// What a download policy costs, under its name.
+String blobPolicyDetail(BlobPolicyView policy) => switch (policy) {
+  BlobPolicyView.onDemand =>
+    'Saves data and space; opening one needs a connection the first time',
+  BlobPolicyView.eager => 'Ready offline; uses more data and disk',
+};
+
+/// What the user says the safety check got wrong, as its feedback asks it.
+String safetyJudgmentLabel(SafetyJudgmentView judgment) => switch (judgment) {
+  SafetyJudgmentView.shouldApprove => 'Should have been approved',
+  SafetyJudgmentView.shouldAsk => 'Should have asked',
+};
+
+/// A row menu's Copy, by what it takes.
+String copyOfferLabel(CopyOffer copy) => switch (copy) {
+  CopyOffer.text => 'Copy',
+  CopyOffer.output => 'Copy output',
+};

@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 use super::StoreError;
 use super::migrations::{Stamp, migrate};
+use super::schema::{KEY, SETTINGS, VALUE};
 
 /// File name of the database inside the core's data directory.
 pub const DB_FILE: &str = "core.db";
@@ -20,18 +21,6 @@ pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// clone and locks it for one query or one transaction, never longer.
 #[derive(Debug, Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
-
-/// A [`Db`] that does not keep the connection open.
-#[derive(Debug, Clone)]
-pub(super) struct WeakDb(Weak<Mutex<Connection>>);
-
-impl WeakDb {
-    /// The database, unless its last [`Db`] is gone. Hold it for one query: a
-    /// store that closes meanwhile stays open as long.
-    pub(super) fn upgrade(&self) -> Option<Db> {
-        self.0.upgrade().map(Db)
-    }
-}
 
 impl Db {
     /// Opens (creating if needed) the database in `data_dir` and migrates it
@@ -51,12 +40,8 @@ impl Db {
         Ok(db)
     }
 
-    /// A handle that does not keep the connection open.
-    pub(super) fn downgrade(&self) -> WeakDb {
-        WeakDb(Arc::downgrade(&self.0))
-    }
-
     /// A database that lives only in memory, migrated: for tests.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn open_in_memory() -> Result<Db, StoreError> {
         Db::migrated(Connection::open_in_memory()?)
     }
@@ -71,8 +56,42 @@ impl Db {
     /// the guard must not call anything that locks again. A thread that
     /// panicked with the guard rolled its transaction back, so its poison is
     /// ignored.
-    pub fn lock(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The values stored under `namespace` with [`Db::put_settings`], each
+    /// by its key without the namespace. The replica never reads them, and
+    /// every reset of it keeps them: they are this device's own.
+    pub fn settings(&self, namespace: &str) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!("SELECT {KEY}, {VALUE} FROM {SETTINGS}"))?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (key, value) = row?;
+            if let Some(key) = in_namespace(namespace, &key) {
+                found.push((key.to_owned(), value));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Stores each `(key, value)` of `values` under `namespace`, replacing
+    /// what was stored there, in one transaction: all of them or none.
+    pub fn put_settings(&self, namespace: &str, values: &[(&str, &str)]) -> Result<(), StoreError> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        for (key, value) in values {
+            tx.execute(
+                &format!(
+                    "INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES (?1, ?2)
+                     ON CONFLICT ({KEY}) DO UPDATE SET {VALUE} = excluded.{VALUE}"
+                ),
+                params![format!("{namespace}.{key}"), value],
+            )?;
+        }
+        Ok(tx.commit()?)
     }
 
     /// Makes every later write fail, so a test can prove what a refused write
@@ -81,14 +100,32 @@ impl Db {
     pub fn refuse_writes(&self) -> Result<(), StoreError> {
         Ok(self.lock().pragma_update(None, "query_only", true)?)
     }
+
+    /// Lets writes through again after [`Db::refuse_writes`].
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn allow_writes(&self) -> Result<(), StoreError> {
+        Ok(self.lock().pragma_update(None, "query_only", false)?)
+    }
+
+    /// Runs `sql`, one or more statements, on the connection: for a test
+    /// that needs the database in a state no operation leaves it in (a
+    /// trigger that refuses one write, free pages, a newer schema).
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn run_sql(&self, sql: &str) -> Result<(), StoreError> {
+        Ok(self.lock().execute_batch(sql)?)
+    }
+}
+
+/// `key` without `namespace` and the dot after it; `None` for a key outside
+/// it.
+fn in_namespace<'a>(namespace: &str, key: &'a str) -> Option<&'a str> {
+    key.strip_prefix(namespace)?.strip_prefix('.')
 }
 
 /// Opens the database in `data_dir`, creating both if needed, unmigrated.
 pub(super) fn connect(data_dir: &Path) -> Result<Connection, StoreError> {
-    fs::create_dir_all(data_dir).map_err(|source| StoreError::DataDir {
-        path: data_dir.to_path_buf(),
-        source,
-    })?;
+    fs::create_dir_all(data_dir)
+        .map_err(|error| StoreError::data_dir(data_dir.to_path_buf(), &error))?;
     let conn = Connection::open(data_dir.join(DB_FILE))?;
     // rusqlite's default too; stated so it does not depend on that.
     conn.busy_timeout(BUSY_TIMEOUT)?;
@@ -152,6 +189,37 @@ mod tests {
                 .is_err()
         );
         assert_eq!(cursor(&db), 0);
+    }
+
+    #[test]
+    fn settings_stay_in_their_namespace() {
+        let db = Db::open_in_memory().unwrap();
+        db.put_settings("prefs", &[("a", "1"), ("b", "2")]).unwrap();
+        db.put_settings("prefsx", &[("a", "3")]).unwrap();
+        db.put_settings("prefs", &[("a", "4")]).unwrap();
+
+        let mut prefs = db.settings("prefs").unwrap();
+        prefs.sort();
+        assert_eq!(
+            prefs,
+            [
+                ("a".to_owned(), "4".to_owned()),
+                ("b".to_owned(), "2".to_owned())
+            ]
+        );
+        assert_eq!(
+            db.settings("prefsx").unwrap(),
+            [("a".to_owned(), "3".to_owned())]
+        );
+        assert!(db.settings("other").unwrap().is_empty());
+    }
+
+    #[test]
+    fn refused_settings_store_none() {
+        let db = Db::open_in_memory().unwrap();
+        db.refuse_writes().unwrap();
+        assert!(db.put_settings("prefs", &[("a", "1")]).is_err());
+        assert!(db.settings("prefs").unwrap().is_empty());
     }
 
     #[test]

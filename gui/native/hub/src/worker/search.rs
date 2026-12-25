@@ -6,13 +6,12 @@ use std::convert::Infallible;
 use skywave_pages::pages::search::{Hit, SearchModules, SearchPage, SearchScreen};
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::byte_ranges_to_utf16;
-use skywave_replica::engine::search::SessionsFound;
 
 use super::forward::PageIntent;
-use super::session::rows::key_string;
 use super::{Clock, Out, Shared};
 use crate::intents;
 use crate::signals::{SearchHitRow, SearchIntent, SearchScopeView, SearchShown, Utf16Range};
+use crate::views::key_string;
 
 impl PageIntent for SearchIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -61,20 +60,12 @@ pub(crate) fn handle(
     }
 }
 
-/// Takes the engine's answer to search `req`.
-pub(crate) fn searched(
-    shared: &Shared,
-    page: &mut SearchPage,
-    req: u64,
-    result: Result<SessionsFound, String>,
-    clock: Clock,
-) -> Option<Out> {
-    if !page.is_open() {
-        return None;
-    }
-    answer(at(clock, |now| {
-        page.searched(req, result, modules(shared), now)
-    }))
+/// Searches the next session of the page's search; after the last, the page
+/// with its hits. Nothing while closed or before the last step.
+pub(crate) fn step(shared: &Shared, page: &mut SearchPage, clock: Clock) -> Option<Out> {
+    page.step(modules(shared));
+    // The step is taken even when the clock can't be read, so it ends.
+    refresh(shared, page, clock)
 }
 
 /// The page if the replica's change, or the time passed, changed it. `None`
@@ -136,15 +127,12 @@ fn hit_row(hit: Hit) -> SearchHitRow {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_proto::{Event, EventBatch, EventKind};
-    use skywave_replica::{
-        ContextId, DeviceId, LinkReport, PageAnswer, Request as CoreRequest, Seq, SessionId,
-        SyncReport,
-    };
+    use skywave_replica::{ContextId, DeviceId, LinkReport, Seq, SessionId};
 
     use super::super::tests::{Replica, Synced, hello, linked};
-    use super::super::{ClockError, Request};
+    use super::super::{ClockError, Request, WallClock};
     use super::*;
-    use crate::signals::{ListKindView, SessionsIntent, Utf16Range};
+    use crate::signals::{SessionsIntent, Utf16Range};
 
     fn open(session_id: Option<String>, query: &str) -> SearchIntent {
         SearchIntent::Open {
@@ -195,22 +183,15 @@ mod tests {
         (synced, session)
     }
 
-    /// The engine's answer to the one search asked for since the last look.
-    fn found(synced: &Synced) -> Request {
-        let asked: Vec<_> = synced
-            .requests
-            .try_iter()
-            .filter(|request| matches!(request, CoreRequest::Search { .. }))
-            .collect();
-        let [CoreRequest::Search { req, query, scope }] = &asked[..] else {
-            panic!("expected one search, got {asked:?}");
-        };
-        let searcher = synced.replica.core.searcher();
-        let result = searcher.search(query, *scope).unwrap();
-        Request::Sync(SyncReport::Answer {
-            req: *req,
-            answer: PageAnswer::Searched(Ok(result)),
-        })
+    /// Takes the search's steps, as the worker's thread does while nothing is
+    /// queued: what the last one answered with. Only the last answers.
+    fn found(synced: &mut Synced) -> Vec<Out> {
+        let mut outs = Vec::new();
+        while let Some(step) = synced.worker.due_step() {
+            assert_eq!(outs, [], "a step before the last answered");
+            outs = synced.worker.answer(step);
+        }
+        outs
     }
 
     fn hits(outs: &[Out]) -> (Option<&str>, &[SearchHitRow]) {
@@ -221,13 +202,12 @@ mod tests {
     }
 
     #[test]
-    fn a_search_shows_its_hits_once_the_engine_answers() {
+    fn a_search_shows_its_hits_once_its_last_step_is_taken() {
         let (mut synced, session) = told();
         let outs = answer(&mut synced, open(None, "fox"));
         assert_eq!(hits(&outs), (Some("searching…"), &[][..]));
 
-        let answered = found(&synced);
-        let outs = synced.worker.answer(answered);
+        let outs = found(&mut synced);
         let (status, rows) = hits(&outs);
         assert_eq!(status, Some("1 match"));
         let [row] = rows else {
@@ -251,17 +231,23 @@ mod tests {
         let typed = SearchIntent::Search {
             query: "cat".into(),
         };
-        let stale = found(&synced);
         assert_eq!(hits(&answer(&mut synced, typed)).0, Some("searching…"));
-        assert_eq!(synced.worker.answer(stale), [], "to an older search");
-        let answered = found(&synced);
-        assert_eq!(hits(&synced.worker.answer(answered)).0, Some("no matches"));
+        assert_eq!(hits(&found(&mut synced)).0, Some("no matches"));
 
         let outs = answer(&mut synced, SearchIntent::SearchEverywhere);
         let [Out::Search(SearchShown::Hits { scope: None, .. })] = &outs[..] else {
             panic!("expected no scope, got {outs:?}");
         };
-        found(&synced);
+        assert_eq!(hits(&found(&mut synced)).0, Some("no matches"));
+    }
+
+    #[test]
+    fn stop_drops_the_search_under_way() {
+        let (mut synced, _) = told();
+        answer(&mut synced, open(None, "fox"));
+        assert!(synced.worker.due_step().is_some());
+        synced.worker.answer(Request::Stop);
+        assert!(synced.worker.due_step().is_none());
     }
 
     #[test]
@@ -269,11 +255,7 @@ mod tests {
         let (mut synced, session) = told();
         let id = session.0.to_string();
         answer(&mut synced, open(Some(id.clone()), ""));
-        let list = SessionsIntent::Open {
-            epoch: 0,
-            visit: 1,
-            list: ListKindView::Active,
-        };
+        let list = SessionsIntent::Open { epoch: 0, visit: 1 };
         synced.worker.answer(Request::Sessions(list));
         let rename = SessionsIntent::Rename {
             session_id: id,
@@ -309,12 +291,11 @@ mod tests {
         assert_eq!(outs, [Out::Search(SearchShown::Failed { message })]);
 
         answer(&mut synced, open(None, "fox"));
-        let late = found(&synced);
         assert_eq!(answer(&mut synced, SearchIntent::Close { visit: 1 }), []);
+        assert!(synced.worker.due_step().is_none(), "the close dropped it");
         assert_eq!(answer(&mut synced, SearchIntent::SearchEverywhere), []);
-        assert_eq!(synced.worker.answer(late), []);
 
-        let mut worker = Replica::new().worker(Clock(|| Err(ClockError)));
+        let mut worker = Replica::new().worker(WallClock(|| Err(ClockError)));
         let message = ClockError.to_string();
         assert_eq!(
             worker.answer(Request::Search(open(None, ""))),

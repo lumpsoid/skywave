@@ -54,14 +54,14 @@ pub(crate) fn handle(
             page.open = false;
             Ok(())
         }
-        ProbeIntent::Add => raise(&shared.db),
+        ProbeIntent::Add => raise(&shared.core.db()),
         ProbeIntent::Panic => panic!("a page blew up"),
     };
     if !page.open {
         return Vec::new();
     }
     let shown = changed.and_then(|()| {
-        clock.run(|at| tally(&shared.db).map(|count| ProbeShown::Count { count, at }))
+        clock.run(|at| tally(&shared.core.db()).map(|count| ProbeShown::Count { count, at }))
     });
     vec![Out::Probe(
         shown.unwrap_or_else(|message| ProbeShown::Failed { message }),
@@ -92,24 +92,24 @@ pub(crate) fn handle_echo(shared: &Shared, page: &mut EchoPage, intent: EchoInte
 
 /// The echo page's screen as it stands, for a follow; `None` while closed.
 pub(crate) fn refresh_echo(shared: &Shared, page: &mut EchoPage) -> Option<Out> {
-    let count = page.open.then(|| tally(&shared.db))?.ok()?;
+    let count = page.open.then(|| tally(&shared.core.db()))?.ok()?;
     Some(Out::Echo(EchoShown { count }))
 }
 
-/// The table is the connection's own (`TEMP`): another connection to the
-/// same file sees none.
-const TABLE: &str = "CREATE TEMP TABLE IF NOT EXISTS probe (n INTEGER)";
+/// The tally lives in the replica's settings, under this namespace.
+const NAMESPACE: &str = "probe";
 
 fn raise(db: &Db) -> Result<(), String> {
-    db.lock()
-        .execute_batch(&format!("{TABLE}; INSERT INTO probe VALUES (1);"))
+    let next = (tally(db)? + 1).to_string();
+    db.put_settings(NAMESPACE, &[("tally", &next)])
         .map_err(|err| err.to_string())
 }
 
-/// How often the tally was raised over `db`'s connection.
+/// How often the tally was raised over `db`.
 pub(crate) fn tally(db: &Db) -> Result<u32, String> {
-    let conn = db.lock();
-    conn.execute_batch(TABLE).map_err(|err| err.to_string())?;
-    conn.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))
-        .map_err(|err| err.to_string())
+    let stored = db.settings(NAMESPACE).map_err(|err| err.to_string())?;
+    Ok(stored
+        .iter()
+        .find_map(|(key, value)| (key == "tally").then(|| value.parse().unwrap_or(0)))
+        .unwrap_or(0))
 }

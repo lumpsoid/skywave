@@ -12,15 +12,15 @@ Future<String?> askSnippetName(BuildContext context) => showDialog<String>(
 /// Lists the snippets as `snippets` holds them now: a tap puts one into
 /// the composer at its cursor (`onInserted` follows), the pencil edits
 /// one, the bin deletes one; each by `send`, so a failure shows on the
-/// session page. While the composer holds text, the first
-/// entry saves it as a snippet. In `shell` mode they are the saved
+/// session page. While Rust says [canSave], the first entry saves what
+/// the composer holds as a snippet. In `shell` mode they are the saved
 /// commands (the hub sends only those), and a long press runs one at
 /// once, leaving the composer as it is.
 Future<void> pickSnippet(
   BuildContext context, {
   required String sessionId,
   required ValueNotifier<List<SnippetView>> snippets,
-  required bool composerBlank,
+  required bool canSave,
   required void Function(SessionIntent intent) send,
   required VoidCallback onInserted,
   bool shell = false,
@@ -31,7 +31,7 @@ Future<void> pickSnippet(
     isScrollControlled: true,
     builder: (sheet) => _SnippetSheet(
       snippets: snippets,
-      canSave: !composerBlank,
+      canSave: canSave,
       shell: shell,
       sessionId: sessionId,
       send: send,

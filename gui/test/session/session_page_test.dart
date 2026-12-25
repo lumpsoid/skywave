@@ -84,7 +84,7 @@ void main() {
         'on its way',
         author: 'you',
         own: true,
-        discardable: true,
+        takeBack: const TakeBackMessage(commandId: 'c1'),
         commandId: 'c1',
         outgoing: const OutgoingView(
           state: OutgoingState.queued,
@@ -236,7 +236,8 @@ void main() {
         RowKind.agentSetting,
         'mode → plan',
         own: true,
-        discardable: true,
+        copy: false,
+        takeBack: const TakeBackDismiss(commandId: 'c3'),
         commandId: 'c3',
         outgoing: const OutgoingView(
           state: OutgoingState.failed,
@@ -285,7 +286,9 @@ void main() {
           state: OutgoingState.failed,
           label: 'failed: refused',
         ),
-        discardable: true,
+        copy: false,
+        takeBack: const TakeBackDismiss(commandId: 'c9'),
+        recreate: true,
         commandId: 'c9',
       ),
     ]);
@@ -300,6 +303,15 @@ void main() {
       const SessionIntentStartRecreate(sessionId: 's1'),
       const SessionIntentDiscard(sessionId: 's1', commandId: 'c9'),
     ]);
+
+    // Its menu offers what the row carries: Dismiss, never Edit queued.
+    await tester.longPress(
+      find.text('not created · refused', findRichText: true),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dismiss'), findsNWidgets(2));
+    expect(find.text('Edit queued'), findsNothing);
+    expect(find.text('Discard'), findsNothing);
   });
 
   testWidgets('the recreate prompt sends its intents and picks no '
@@ -311,6 +323,7 @@ void main() {
         inputRev: 7,
         conversation: '',
         worktree: '',
+        statusLine: 'Enter create',
       ),
     );
     await pumpSession(tester, sessionId: 's1', session: session);
@@ -353,7 +366,8 @@ void main() {
           state: OutgoingState.queued,
           label: 'queued',
         ),
-        discardable: true,
+        copy: false,
+        takeBack: const TakeBackDismiss(commandId: 'c8'),
         commandId: 'c8',
       ),
     ]);
@@ -530,6 +544,7 @@ void main() {
         RowKind.tool,
         '',
         tool: shellFacts('cat a'),
+        copyCall: true,
         expandable: true,
       ),
       anyRow(
@@ -626,6 +641,7 @@ void main() {
           RowKind.tool,
           '',
           tool: shellFacts('cat b'),
+          copyCall: true,
           expandable: true,
         ),
         anyRow(
@@ -745,6 +761,7 @@ void main() {
         RowKind.tool,
         '',
         tool: shellFacts('cat b'),
+        copyCall: true,
         expandable: true,
       ),
     ]);
@@ -981,7 +998,13 @@ void main() {
       tester,
       sessionId: 's1',
       timeline: holding([
-        anyRow('s:1', RowKind.userMessage, 'run the tests', author: 'you'),
+        anyRow(
+          's:1',
+          RowKind.userMessage,
+          'run the tests',
+          author: 'you',
+          snippet: true,
+        ),
         anyRow('s:2', RowKind.agentMessage, 'done', author: 'agent'),
       ]),
     );
@@ -1098,7 +1121,21 @@ void main() {
       const SessionIntentInsertSnippet(sessionId: 's1', snippetId: 'a'),
     );
 
+    // Rust, not the field's text, offers to save what is written.
     await tester.enterText(find.byType(TextField), 'ship it');
+    session.show(
+      composer: composerWith(
+        snippets: const [
+          SnippetView(
+            snippetId: 'a',
+            label: 'run every test',
+            text: 'run every test',
+          ),
+        ],
+        canSaveSnippet: true,
+      ),
+    );
+    await tester.pump();
     await tester.tap(find.byKey(const Key('composer-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('composer-snippets')));
@@ -1149,9 +1186,11 @@ void main() {
       Set<int> picked = const {},
       String own = '',
       int rev = 0,
+      bool showText = true,
     }) => QuestionPartView(
       header: 'Bread',
       text: text,
+      showText: showText,
       multiSelect: multi,
       options: [
         QuestionChoiceView(
@@ -1171,12 +1210,14 @@ void main() {
 
     AskView asks(
       List<QuestionPartView> parts, {
+      String title = 'Questions',
       bool oneTap = false,
       bool canSend = false,
       GivenAnswerView? answer,
     }) => AskViewQuestion(
       question: SessionQuestionView(
         questionId: 'q1',
+        title: title,
         parts: parts,
         oneTap: oneTap,
         canAnswer: answer == null,
@@ -1185,8 +1226,14 @@ void main() {
       ),
     );
 
-    AskView oneTap({bool canSend = false}) =>
-        asks([part('Which bread?')], oneTap: true, canSend: canSend);
+    /// One question, which heads the strip, so its part leaves its text out.
+    AskView oneTap({bool canSend = false, GivenAnswerView? answer}) => asks(
+      [part('Which bread?', showText: false)],
+      title: 'Which bread?',
+      oneTap: true,
+      canSend: canSend,
+      answer: answer,
+    );
 
     SessionIntent pick(int part, int option, {bool on = true}) =>
         SessionIntentPick(
@@ -1266,6 +1313,7 @@ void main() {
       tester,
     ) async {
       final session = await pumpAsk(tester, oneTap());
+      expect(find.text('Which bread?'), findsOneWidget, reason: 'once: title');
       expect(ownField, findsNothing);
       await tapIn(tester, find.text('Other…'));
       expect(sendButton(tester).onPressed, isNull, reason: 'Rust says when');
@@ -1286,6 +1334,8 @@ void main() {
         ]),
       );
       expect(find.text('Barley'), findsOneWidget, reason: 'as Rust kept it');
+      expect(find.text('Questions'), findsOneWidget, reason: 'Rust\'s title');
+      expect(find.text('Which toppings?'), findsOneWidget);
       await tapIn(tester, find.text('Spelt').last);
       await tapIn(tester, find.text('Rye').last);
       expect(session.asked, [pick(1, 1, on: false), pick(1, 0)]);
@@ -1319,7 +1369,7 @@ void main() {
         await showAsk(
           tester,
           session,
-          asks([part('Which bread?')], oneTap: true, answer: answer),
+          oneTap(answer: answer),
         );
         expect(find.text(answer.label), findsOneWidget);
         expect(find.text('Send'), findsNothing);
@@ -1556,7 +1606,7 @@ void main() {
       expect(tester.getCenter(find.text('Deny')).dy, row);
     });
 
-    SessionApprovalView withPreview(int count) => approvalWith(
+    ApprovalPromptView withPreview(int count) => approvalWith(
       title: r'$ ./deploy.sh',
       preview: lines([for (var i = 1; i <= count; i++) 'line $i']),
     );
@@ -1768,7 +1818,7 @@ void main() {
     testWidgets('an input the server lost is said up front', (tester) async {
       const lost =
           'the server could not store the full input: you are seeing a summary';
-      SessionApprovalView withLost(String? said) =>
+      ApprovalPromptView withLost(String? said) =>
           approvalWith(title: 'a.txt', lost: said);
       final session = asking(withLost(lost));
       await pumpSession(
@@ -1792,7 +1842,7 @@ void main() {
       tester,
     ) async {
       const asked = "approval input: differs from the call's · 2.0 KiB";
-      SessionApprovalView withAsked(String? said) =>
+      ApprovalPromptView withAsked(String? said) =>
           approvalWith(title: r'$ make', askedLabel: said);
       final session = asking(withAsked(asked));
       await pumpSession(
@@ -2131,7 +2181,7 @@ void main() {
       partialLabel: '3 outputs not downloaded',
       currentKey: 's:1',
       hits: [
-        SearchHit(
+        TimelineHit(
           key: 's:1',
           // '👋 w': 👋 is two UTF-16 units at 6..8.
           text: [Utf16Range(start: 6, end: 10)],
@@ -2637,7 +2687,8 @@ void main() {
       expect(find.byType(NowStripView), findsOneWidget);
     });
 
-    testWidgets('a lone Chat tab is left out, but Search stays', (
+    testWidgets('no tabs from Rust (Chat alone) leave no tab row, but '
+        'Search stays', (
       tester,
     ) async {
       await pumpSession(tester, sessionId: 's1', timeline: holding([]));
@@ -2809,12 +2860,18 @@ void main() {
         tester,
         contextsWith(
           rows: [
-            contextRow('c1', 'start · fix the test', canMove: true),
+            contextRow(
+              'c1',
+              'start · fix the test',
+              movement: const ContextMoveViewOffered(),
+            ),
             contextRow(
               'c2',
               'velvet walrus',
               current: true,
-              moveRefusal: "can't move yet: it needs an answered turn",
+              movement: const ContextMoveViewRefused(
+                reason: "can't move yet: it needs an answered turn",
+              ),
             ),
           ],
         ),
@@ -2854,8 +2911,10 @@ void main() {
             contextRow(
               'c1',
               'start',
-              movedTo: 's2',
-              movedLabel: 'moved → “forked”',
+              movement: const ContextMoveViewMoved(
+                sessionId: 's2',
+                label: 'moved → “forked”',
+              ),
             ),
             contextRow('c2', 'velvet walrus', current: true),
           ],
@@ -3326,7 +3385,7 @@ void main() {
     await tapInPanel(tester, 'New session here');
     expect(session.asked, const [
       SessionIntentSetArchived(sessionId: 's1', archived: true),
-      SessionIntentCreateLike(sessionId: 's1'),
+      SessionIntentCreateLike(sessionId: 's1', newSessionId: 'n1'),
     ]);
     expect(find.text(failure), findsNothing);
   });
@@ -3350,6 +3409,7 @@ void main() {
           onDetails: () {},
           onWorkdir: () {},
           onCrop: (_) {},
+          openText: (_) async {},
         ),
       ),
     );
@@ -3678,7 +3738,10 @@ void main() {
       expect(find.text('Safety check'), findsNothing);
 
       for (final (label, intent) in const [
-        ('New session here', SessionIntentCreateLike(sessionId: 's1')),
+        (
+          'New session here',
+          SessionIntentCreateLike(sessionId: 's1', newSessionId: 'n1'),
+        ),
         ('Stop agent', SessionIntentStopAgent(sessionId: 's1')),
       ]) {
         await tapInPanel(tester, label);
@@ -3908,6 +3971,7 @@ void main() {
             onDetails: () {},
             onWorkdir: () {},
             onCrop: (_) {},
+            openText: (_) async {},
           ),
         ),
       );
@@ -4109,6 +4173,7 @@ void main() {
                 onDetails: () {},
                 onWorkdir: () {},
                 onCrop: (_) {},
+                openText: (_) async {},
               ),
             ),
           ),
@@ -4247,6 +4312,7 @@ void main() {
               onDetails: () {},
               onWorkdir: () {},
               onCrop: (_) {},
+              openText: (_) async {},
             ),
           ),
         );
@@ -4436,6 +4502,7 @@ void main() {
             onDetails: () {},
             onWorkdir: () {},
             onCrop: (_) {},
+            openText: (_) async {},
           ),
         ),
       );
@@ -4663,8 +4730,7 @@ void main() {
               'c2',
               'walrus',
               current: true,
-              canMove: true,
-              moveWarning: warning,
+              movement: ContextMoveViewOffered(warning: warning),
             ),
           ],
         ),
@@ -5422,6 +5488,35 @@ void main() {
       session.epoch.value++;
       await tester.pumpAndSettle();
       expect(copied, ['hello', 'hello']);
+    });
+
+    testWidgets('a file that does not open goes to Rust with the reason', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      final session = await pumpSession(
+        tester,
+        sessionId: 's1',
+        timeline: [anyRow('s:1', RowKind.agentMessage, 'hello')],
+        openText: (source) async {
+          opened.add(source);
+          throw Exception('no viewer');
+        },
+      );
+      session.rowEffect = const RowEffectView(
+        number: 1,
+        key: 's:1',
+        kind: RowEffectKindOpen(path: '/data/blobs/b'),
+      );
+      session.show();
+      await tester.pumpAndSettle();
+      expect(opened, ['/data/blobs/b']);
+      expect(session.asked, [
+        const SessionIntentOpenFailed(
+          sessionId: 's1',
+          reason: 'Exception: no viewer',
+        ),
+      ]);
     });
 
     testWidgets('a note shows by its row and asks nothing of Dart', (

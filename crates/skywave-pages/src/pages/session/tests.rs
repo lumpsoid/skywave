@@ -8,6 +8,7 @@ use skywave_replica::{
 };
 
 use super::*;
+use crate::pieces::{AlwaysAllow, BlobTargetView};
 
 impl SessionShow {
     /// The screen, for a test whose session is held.
@@ -52,7 +53,7 @@ impl Fixture {
             seam,
             me,
             session,
-            page: SessionPage::default(),
+            page: SessionPage::new(SessionId::new()),
         };
         fixture.create(session);
         fixture
@@ -96,6 +97,12 @@ impl Fixture {
     /// The server's `hello`; `views` says whether it runs shell commands and
     /// drives screens.
     fn hello_offering(&self, bypass: bool, views: bool) {
+        self.hello_with(bypass, views, false);
+    }
+
+    /// The server's `hello`, as [`Fixture::hello_offering`]; `transcribe`
+    /// says whether it transcribes recordings.
+    fn hello_with(&self, bypass: bool, views: bool, transcribe: bool) {
         self.seam
             .hello_received(&skywave_proto::HelloResponse {
                 protocol_version: skywave_proto::PROTOCOL_VERSION,
@@ -114,7 +121,7 @@ impl Fixture {
                 login_expires: None,
                 agent_login_offered: false,
                 agent_logged_out: false,
-                transcribe: false,
+                transcribe,
             })
             .unwrap();
     }
@@ -149,7 +156,12 @@ impl Fixture {
     }
 
     fn call<T>(&mut self, op: impl FnOnce(&mut SessionPage, SessionModules<'_>) -> T) -> T {
-        op(&mut self.page, SessionModules { core: &self.core })
+        op(
+            &mut self.page,
+            SessionModules {
+                core: &mut self.core,
+            },
+        )
     }
 
     fn open(&mut self) -> SessionScreen {
@@ -158,9 +170,16 @@ impl Fixture {
             .screen()
     }
 
+    /// The page follows the replica's change, as the hub has it do after one.
+    fn follow(&mut self) {
+        self.call(|page, modules| page.follow(Instant::now(), modules));
+    }
+
+    /// The screen after the replica changed: the follow, then the screen, as
+    /// the hub sends it.
     fn synced(&mut self) -> Option<SessionScreen> {
-        self.call(|page, modules| page.synced(Instant::now(), modules))
-            .map(SessionShow::screen)
+        self.follow();
+        self.page.synced(&self.core).map(SessionShow::screen)
     }
 
     fn set_mode(&mut self, mode: PermissionMode) -> SessionScreen {
@@ -505,7 +524,8 @@ fn a_session_deleted_from_this_device_is_gone_once() {
             session_id: session,
         })
         .unwrap();
-    let gone = f.call(|page, modules| page.synced(Instant::now(), modules));
+    f.follow();
+    let gone = f.page.synced(&f.core);
     assert_eq!(gone, Some(SessionShow::Gone(session)));
     assert_eq!(f.synced(), None, "said once");
 }
@@ -548,51 +568,49 @@ fn a_late_close_changes_nothing_and_a_closed_page_answers_nothing() {
     assert_eq!(f.queued(), []);
 }
 
-/// Whether the replica shows its open session covered by a page of Dart's.
-fn covered(core: &Core) -> bool {
-    match core.screen() {
-        skywave_replica::Screen::Session(view) => view.covered,
-        other => panic!("not on a session: {other:?}"),
-    }
-}
-
-/// Whether the replica shows a session, of any page.
-fn on_a_session(core: &Core) -> bool {
-    matches!(core.screen(), skywave_replica::Screen::Session(_))
+/// Whether the replica has the session in view: open, and no page of Dart's
+/// over it. Its pending approval (logged by the test) then waits nowhere
+/// else.
+fn in_view(core: &Core) -> bool {
+    core.link_facts().elsewhere.is_none()
 }
 
 #[test]
 fn an_open_puts_the_replica_on_the_session_and_a_close_takes_it_off() {
     let mut f = Fixture::new();
     let session = f.session;
-    assert!(!on_a_session(&f.core));
+    f.asks_to_run(None, "ls");
+    assert!(!in_view(&f.core));
     f.open();
-    assert!(!covered(&f.core));
+    assert!(in_view(&f.core));
 
     f.call(|page, modules| page.close(1, Instant::now(), modules));
-    assert!(!on_a_session(&f.core));
+    assert!(!in_view(&f.core));
     f.call(|page, modules| page.open(2, session, Instant::now(), modules));
-    assert!(!covered(&f.core));
+    assert!(in_view(&f.core));
 }
 
 #[test]
 fn a_cover_puts_the_session_out_of_view_until_the_next_open_or_its_close() {
     let mut f = Fixture::new();
     let session = f.session;
+    f.asks_to_run(None, "ls");
     f.on_screen();
     f.call(|page, modules| page.cover(1, Instant::now(), modules));
-    assert!(covered(&f.core));
+    assert!(!in_view(&f.core));
 
     f.call(|page, modules| page.open(2, session, Instant::now(), modules));
-    assert!(!covered(&f.core));
+    assert!(in_view(&f.core));
     f.call(|page, modules| page.cover(1, Instant::now(), modules));
     f.call(|page, modules| page.close(1, Instant::now(), modules));
-    assert!(!covered(&f.core), "late");
+    assert!(in_view(&f.core), "late");
 
-    // Gone while covered: its visit's close takes the replica off.
+    // Gone while covered: its visit's close takes the replica off, so
+    // taking the cover away still leaves the session out of view.
     f.call(|page, modules| page.cover(2, Instant::now(), modules));
     f.call(|page, modules| page.close(2, Instant::now(), modules));
-    assert!(!on_a_session(&f.core));
+    f.core.dispatch(Action::CoverSession(None)).unwrap();
+    assert!(!in_view(&f.core));
 }
 
 #[test]
@@ -615,6 +633,21 @@ fn back_from_a_cover_the_app_screen_shows_again() {
         .call(|page, modules| page.open(4, session, Instant::now(), modules))
         .screen();
     assert_eq!(again.app_screen, None);
+}
+
+#[test]
+fn a_covered_visit_closed_reopens_on_the_timeline() {
+    let mut f = Fixture::new();
+    let session = f.session;
+    f.on_app_screen();
+    f.call(|page, modules| page.cover(1, Instant::now(), modules));
+    f.call(|page, modules| page.close(1, Instant::now(), modules));
+
+    let again = f
+        .call(|page, modules| page.open(2, session, Instant::now(), modules))
+        .screen();
+    assert_eq!(again.app_screen, None);
+    assert_eq!(tabs_of(&again.shown).0, ViewKind::Chat);
 }
 
 fn task(id: &str, parent: Option<&str>, ambient: bool) -> BackgroundTask {
@@ -685,15 +718,25 @@ fn a_new_session_starts_in_the_same_workdir_and_a_second_tap_starts_none() {
     let mut f = Fixture::new();
     let session = f.session;
     f.core.dispatch(Action::OpenSession(session)).unwrap();
-    assert!(f.open().frame.can_create_here);
-    let new = SessionId::new();
+    let screen = f.open();
+    assert!(screen.frame.can_create_here);
+    // Two taps of one screen send its id twice.
+    let new = screen.frame.next_session;
+    let mut offered = Vec::new();
     for _ in 0..2 {
+        let fresh = SessionId::new();
         let shown = f
-            .call(|page, modules| page.create_like(session, new, Instant::now(), modules))
+            .call(|page, modules| page.create_like(session, new, fresh, Instant::now(), modules))
             .unwrap()
             .unwrap();
         assert_eq!(shown.opened, Some(new), "named for the head to open");
+        offered.push((fresh, shown.frame.next_session));
     }
+    let [(first_fresh, first), (_, second)] = offered[..] else {
+        panic!("two answers");
+    };
+    assert_eq!(first, first_fresh, "the next tap starts another");
+    assert_eq!(second, first, "the late tap took none");
     assert!(matches!(
         &f.queued()[..],
         [CommandKind::CreateSession { session_id, workdir, .. }]
@@ -706,10 +749,13 @@ fn a_new_session_starts_in_the_same_workdir_and_a_second_tap_starts_none() {
 fn a_new_session_that_could_not_be_queued_names_none() {
     let mut f = Fixture::new();
     let session = f.session;
-    assert_eq!(f.on_screen().opened, None);
+    let screen = f.on_screen();
+    assert_eq!(screen.opened, None);
     f.core.db().refuse_writes().unwrap();
-    let new = SessionId::new();
-    let refused = f.call(|page, modules| page.create_like(session, new, Instant::now(), modules));
+    let new = screen.frame.next_session;
+    let refused = f.call(|page, modules| {
+        page.create_like(session, new, SessionId::new(), Instant::now(), modules)
+    });
     assert_eq!(
         refused,
         Err(SessionPageError::NotCreated {
@@ -717,6 +763,11 @@ fn a_new_session_that_could_not_be_queued_names_none() {
         })
     );
     assert_eq!(f.synced().and_then(|shown| shown.opened), None);
+    assert_eq!(
+        f.open().frame.next_session,
+        new,
+        "a tap again sends the same id"
+    );
 }
 
 #[test]
@@ -1174,8 +1225,11 @@ fn an_approval_shows_its_call_and_a_few_lines_of_it() {
         skywave_present::sections::LineStyle::Added
     );
     assert_eq!(preview.note.as_deref(), Some("… +2 lines"));
-    let always = ask.always_label.unwrap();
-    assert!(always.starts_with("Always allow Bash(git:*) ("), "{always}");
+    // The label the approvals page shows too.
+    assert_eq!(
+        ask.always.as_ref().map(AlwaysAllow::label),
+        Some("Always allow Bash(git:*) (this session)")
+    );
 }
 
 #[test]
@@ -1194,7 +1248,7 @@ fn an_approval_is_answered_once() {
         let ask = approval_of(&screen);
         assert!(!ask.can_answer);
         assert_eq!((ask.rules.len(), ask.commands.len()), (0, 0));
-        assert_eq!(ask.always_label, None);
+        assert_eq!(ask.always, None);
         assert!(ask.answer.unwrap().label.starts_with("you approved"));
     }
     let answer = CommandKind::ResolveApproval {
@@ -1463,15 +1517,18 @@ fn a_context_moves_once_its_agent_answered_and_a_queued_move_can_be_discarded() 
     let start = f.start();
     let row = f.move_context(start).rows.remove(0);
     assert_eq!(f.queued(), [], "no turn answered yet");
-    assert!(!row.can_move);
-    assert!(row.move_refusal.unwrap().starts_with("can't move yet"));
+    assert!(
+        matches!(&row.movement, ContextMove::Refused { reason } if reason.starts_with("can't move yet")),
+        "{row:?}"
+    );
 
     f.state_is(skywave_proto::SessionState::AgentWorking);
     f.says("done");
     let row = f.synced().unwrap().contexts.rows.remove(0);
-    assert!(row.can_move);
-    assert_eq!(row.move_refusal, None);
-    assert!(row.move_warning.is_some(), "it ends the task");
+    assert!(
+        matches!(row.movement, ContextMove::Offered { warning: Some(_) }),
+        "it ends the task: {row:?}"
+    );
 
     let moved = f.move_context(start);
     f.move_context(start);
@@ -1487,8 +1544,11 @@ fn a_context_moves_once_its_agent_answered_and_a_queued_move_can_be_discarded() 
         "{queued:?}"
     );
     let row = &moved.rows[0];
-    assert!(row.can_discard_move && !row.can_move);
-    assert_eq!(row.move_warning, None, "no longer the current one");
+    assert!(row.can_discard_move);
+    assert!(
+        matches!(&row.movement, ContextMove::Refused { reason } if reason.contains("on its way")),
+        "{row:?}"
+    );
 
     let session = f.session;
     let kept = f
@@ -1510,10 +1570,14 @@ fn a_moved_context_names_where_it_went_and_takes_no_messages() {
     let mut shown = f.synced().unwrap();
     assert_eq!(shown.opened, None, "another device moved it");
     let row = shown.contexts.rows.remove(0);
-    assert_eq!(row.moved_to, Some(new));
-    assert_eq!(row.moved_label.as_deref(), Some("moved → “work”"));
-    assert!(!row.can_move && !row.can_switch);
-    assert_eq!(row.move_refusal, None, "moved says so in its label");
+    assert_eq!(
+        row.movement,
+        ContextMove::Moved {
+            to: new,
+            label: "moved → “work”".into(),
+        }
+    );
+    assert!(!row.can_switch);
 }
 
 impl Fixture {
@@ -1531,7 +1595,10 @@ fn a_context_this_page_moved_names_its_new_session_once_logged() {
     f.on_screen();
     f.turn_answered();
     let (session, start) = (f.session, f.start());
-    assert!(f.synced().unwrap().contexts.rows[0].can_move);
+    assert!(matches!(
+        f.synced().unwrap().contexts.rows[0].movement,
+        ContextMove::Offered { .. }
+    ));
     let moved = f.call(|page, modules| page.move_context(session, start, modules));
     assert_eq!(moved.unwrap().unwrap().opened, None, "not logged yet");
 
@@ -1624,10 +1691,11 @@ fn subagent_of(shown: Shown) -> ShownSubagent {
 fn the_tabs_are_what_the_server_offers() {
     use ViewKind::{Chat, Screen, Shell};
     let mut f = Fixture::new();
-    assert_eq!(tabs_of(&f.on_screen().shown), (Chat, vec![Chat]));
+    // A lone Chat tab is not offered: there is nothing to switch to.
+    assert_eq!(tabs_of(&f.on_screen().shown), (Chat, vec![]));
     for view in [Shell, Screen] {
         let shown = f.show_view(view).unwrap().unwrap().shown;
-        assert_eq!(tabs_of(&shown), (Chat, vec![Chat]), "not offered");
+        assert_eq!(tabs_of(&shown), (Chat, vec![]), "not offered");
     }
     f.hello_offering(false, true);
     let all = vec![Chat, Shell, Screen];
@@ -1640,7 +1708,7 @@ fn the_tabs_are_what_the_server_offers() {
     let shown = f.synced().unwrap().shown;
     assert_eq!(tabs_of(&shown), (Shell, vec![Chat, Shell]));
     let shown = f.show_view(Chat).unwrap().unwrap().shown;
-    assert_eq!(tabs_of(&shown), (Chat, vec![Chat]));
+    assert_eq!(tabs_of(&shown), (Chat, vec![]));
 }
 
 #[test]
@@ -1751,7 +1819,7 @@ fn from_disk(name: &str) -> AttachSource {
 }
 
 fn image(tag: u8, size: u64) -> Attached {
-    Attached::Image(skywave_replica::model::AttachedImage {
+    Attached::Image(skywave_replica::AttachedImage {
         sha256: ContentHash::of(&[tag]),
         media_type: skywave_replica::ImageType::Png,
         size,
@@ -1761,7 +1829,7 @@ fn image(tag: u8, size: u64) -> Attached {
 }
 
 fn file(name: &str) -> Attached {
-    Attached::File(skywave_replica::model::AttachedFile {
+    Attached::File(skywave_replica::AttachedFile {
         sha256: ContentHash::of(name.as_bytes()),
         name: name.into(),
         size: 2048,
@@ -1998,16 +2066,22 @@ fn a_draft_is_saved_once_typing_pauses_or_at_once_while_away() {
     f.type_in(rev, "draft", false, now);
     assert_eq!(f.saved_draft(), None, "not while typing");
     let due = f
-        .call(|page, modules| page.next_wake(now, modules))
+        .call(|page, modules| page.next_wake(now, modules.core))
         .unwrap();
     assert_eq!(due, now + skywave_present::policy::DRAFT_SAVE_AFTER);
     f.call(|page, modules| page.save_due(due, modules));
     assert_eq!(f.saved_draft().as_deref(), Some("draft"));
-    assert_eq!(f.call(|page, modules| page.next_wake(now, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(now, modules.core)),
+        None
+    );
 
     f.type_in(rev, "draft, away", true, now);
     assert_eq!(f.saved_draft().as_deref(), Some("draft, away"));
-    assert_eq!(f.call(|page, modules| page.next_wake(now, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(now, modules.core)),
+        None
+    );
 }
 
 #[test]
@@ -2135,13 +2209,15 @@ impl Fixture {
 #[test]
 fn a_new_session_here_keeps_the_draft_typed_just_before() {
     let mut f = Fixture::new();
-    let rev = f.on_screen().composer.rev;
-    f.type_in(rev, "unsent", false, Instant::now());
+    let screen = f.on_screen();
+    f.type_in(screen.composer.rev, "unsent", false, Instant::now());
     assert_eq!(f.saved_draft(), None, "still within the debounce");
     let session = f.session;
-    let new = SessionId::new();
-    f.call(|page, modules| page.create_like(session, new, Instant::now(), modules))
-        .unwrap();
+    let new = screen.frame.next_session;
+    f.call(|page, modules| {
+        page.create_like(session, new, SessionId::new(), Instant::now(), modules)
+    })
+    .unwrap();
     let view = f.core.session_composer(session).unwrap();
     assert_eq!(
         view.draft.map(|draft| draft.text).as_deref(),
@@ -2192,21 +2268,21 @@ fn a_mode_switch_saves_what_was_typed_under_the_old_mode_and_shows_the_other() {
     f.type_in(rev, "half a message", false, Instant::now());
     let shell = f.show_view(ViewKind::Shell).unwrap().unwrap().composer;
     assert_eq!((shell.mode, shell.text.as_str()), (ComposerMode::Shell, ""));
-    let drafts = |f: &Fixture| match f.core.screen() {
-        skywave_replica::Screen::Session(view) => (
-            view.draft.map(|draft| draft.text),
-            view.shell_draft.map(|draft| draft.text),
-        ),
-        other => panic!("not on the session: {other:?}"),
+    // The replica's draft of the mode shown.
+    let draft = |f: &Fixture| {
+        let composer = f.core.session_composer(f.session).unwrap();
+        composer.draft.map(|draft| draft.text)
     };
-    assert_eq!(drafts(&f).0.as_deref(), Some("half a message"));
     f.type_in(shell.rev, "make", false, Instant::now());
     let chat = f.show_view(ViewKind::Chat).unwrap().unwrap().composer;
     assert_eq!(
         (chat.mode, chat.text.as_str()),
         (ComposerMode::Agent, "half a message")
     );
-    assert_eq!(drafts(&f).1.as_deref(), Some("make"));
+    assert_eq!(draft(&f).as_deref(), Some("half a message"));
+    let shell = f.show_view(ViewKind::Shell).unwrap().unwrap().composer;
+    assert_eq!(shell.text, "make");
+    assert_eq!(draft(&f).as_deref(), Some("make"));
 }
 
 #[test]
@@ -2275,6 +2351,9 @@ fn a_snippet_is_saved_from_the_composer_and_put_in_at_the_cursor() {
     });
     let labels: Vec<_> = shown.snippets.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(labels, ["commit this", "tests"]);
+    assert!(shown.can_save_snippet);
+    f.type_in(rev, "  ", false, Instant::now());
+    assert!(!f.shown_composer().can_save_snippet, "blank");
 
     let tests = shown.snippets[1].id;
     f.type_at(rev, "😀: now", 2);
@@ -2371,7 +2450,11 @@ fn a_saved_shell_command_lists_in_shell_mode_and_runs_as_it_is() {
 fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
     let mut f = Fixture::new();
     let requests = f.seam.take_requests().unwrap();
-    let rev = f.on_screen().composer.rev;
+    assert_eq!(f.on_screen().composer.microphone, Microphone::Off);
+    f.hello_with(false, false, true);
+    let offered = f.synced().unwrap().composer;
+    assert_eq!(offered.microphone, Microphone::Offered);
+    let rev = offered.rev;
     let recording = f._dir.path().join("recording.m4a");
     std::fs::write(&recording, b"audio").unwrap();
     let path = recording.clone();
@@ -2379,6 +2462,7 @@ fn a_transcript_goes_in_at_the_cursor_once_and_ends_its_transcription() {
         page.transcribe(session, path, Instant::now(), modules)
     });
     assert_eq!(shown.transcription, Some(Transcription { failure: None }));
+    assert_eq!(shown.microphone, Microphone::Busy, "none starts");
     let req = requests
         .try_iter()
         .find_map(|request| match request {
@@ -2571,6 +2655,56 @@ fn an_expanded_item_downloads_what_it_needs_and_stays_so_over_a_subagents_view()
         .unwrap()
         .rows;
     assert!(!row_of(&rows, "cargo test").unwrap().expanded);
+}
+
+#[test]
+fn a_synced_screen_asks_for_nothing_and_the_follow_asks() {
+    let mut f = Fixture::new();
+    let requests = f.seam.take_requests().unwrap();
+    f.on_screen();
+    let blob = |id, title: &str| {
+        Some(skywave_proto::Full::Blob(skywave_proto::BlobRef {
+            id,
+            size: 4096,
+            sha256: ContentHash::of(title.as_bytes()),
+        }))
+    };
+    let (body, output, call) = (BlobId::new(), BlobId::new(), CallId::new());
+    f.log(EventKind::ToolCall(ToolCall {
+        call: Some(call),
+        parent: None,
+        name: "Bash".into(),
+        display: ToolDisplay {
+            kind: ToolKind::Shell,
+            title: "cargo test".into(),
+            detail: None,
+            body: Some(skywave_proto::Body {
+                format: skywave_proto::BodyFormat::Text,
+                preview: "line 1\n".into(),
+                lines: 400,
+                full: blob(body, "body"),
+            }),
+        },
+        input: None,
+    }));
+    let run = run_of(&f.rows());
+    let seq = seq_of(row_of(&f.unfold(run, true), "cargo test").unwrap());
+    f.expand(seq).unwrap();
+    assert_eq!(downloads(&requests), vec![body]);
+
+    // Its output comes while it is expanded.
+    f.log(EventKind::ToolResult(skywave_proto::ToolResult {
+        call: Some(call),
+        is_error: false,
+        status: Some("exit 0".into()),
+        preview: "ok\n".into(),
+        lines: 400,
+        output: blob(output, "output"),
+    }));
+    assert!(f.page.synced(&f.core).is_some());
+    assert_eq!(downloads(&requests), Vec::new(), "the screen only reads");
+    f.follow();
+    assert_eq!(downloads(&requests), vec![output], "the follow asks");
 }
 
 #[test]
@@ -2933,8 +3067,8 @@ fn a_message_on_its_way_is_taken_back_only_by_its_own_id() {
         .iter()
         .find(|row| row.kind == RowKind::PendingMessage)
         .unwrap();
-    assert!(pending.discardable);
     let command = pending.command_id.unwrap();
+    assert_eq!(pending.offers.take_back, Some(TakeBack::Message(command)));
 
     f.discard(CommandId::new());
     assert_eq!(f.messages(), ["hi"]);
@@ -3263,6 +3397,32 @@ fn open_full_opens_a_downloaded_blob_and_says_when_it_is_not_here() {
         })
     );
     assert_eq!(f.open_full(BlobId::new()), None, "shown nowhere");
+
+    let failed = |session| f.page.open_failed(session, "no viewer".into());
+    assert_eq!(
+        failed(f.session).unwrap_err().to_string(),
+        "The file did not open on this device: no viewer"
+    );
+    assert_eq!(failed(SessionId::new()), Ok(None), "another session");
+}
+
+#[test]
+fn a_link_that_did_not_open_says_why_while_its_session_shows() {
+    let mut f = Fixture::new();
+    f.on_screen();
+    let failed = |session, reason| f.page.link_not_opened(session, reason);
+    assert_eq!(
+        failed(f.session, Some("denied".into())),
+        Err(LinkNotOpened::Refused {
+            reason: "denied".into()
+        }
+        .into())
+    );
+    assert_eq!(
+        failed(f.session, None).unwrap_err().to_string(),
+        "The link did not open: no app on this device opens it. Copy it instead."
+    );
+    assert_eq!(failed(SessionId::new(), None), Ok(None), "another session");
 }
 
 #[test]
@@ -3978,6 +4138,28 @@ fn recreate_opens_only_on_a_refused_create() {
 }
 
 #[test]
+fn a_refused_create_s_row_offers_dismiss_and_recreate_and_never_edit() {
+    let mut f = Fixture::new();
+    f.refused_create();
+    let screen = f.open();
+    let row = screen
+        .rows
+        .iter()
+        .find(|row| row.kind == RowKind::Creating)
+        .unwrap();
+    let command = row.command_id.unwrap();
+    let expected = RowOffers {
+        take_back: Some(TakeBack::Dismiss(command)),
+        recreate: true,
+        ..RowOffers::default()
+    };
+    assert_eq!(row.offers, expected);
+    // A create has no message for Edit queued to take back.
+    assert!(!offers::edit_queued(&screen, command));
+    assert!(offers::discard(&screen, command));
+}
+
+#[test]
 fn an_edit_of_an_older_recreate_fill_changes_nothing() {
     let mut f = Fixture::new();
     f.refused_create();
@@ -4068,17 +4250,20 @@ fn the_session_is_read_while_its_newest_row_is_on_screen() {
 
     f.following(true);
     assert_eq!(
-        f.call(|page, modules| page.next_wake(t0, modules)),
+        f.call(|page, modules| page.next_wake(t0, modules.core)),
         Some(t0)
     );
     assert!(f.mark_due(t0), "the first mark at once");
     assert_eq!(f.unread(), 0);
-    assert_eq!(f.call(|page, modules| page.next_wake(t0, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(t0, modules.core)),
+        None
+    );
 
     // More comes in: the next mark waits out the throttle.
     f.says("two");
     let every = skywave_present::policy::READ_MARK_EVERY;
-    let due = f.call(|page, modules| page.next_wake(t0, modules));
+    let due = f.call(|page, modules| page.next_wake(t0, modules.core));
     assert_eq!(due, Some(t0 + every));
     assert!(!f.mark_due(t0 + every / 2));
     assert_eq!(f.unread(), 1);
@@ -4089,7 +4274,10 @@ fn the_session_is_read_while_its_newest_row_is_on_screen() {
     f.following(false);
     f.says("three");
     assert!(!f.mark_due(t0 + every * 3));
-    assert_eq!(f.call(|page, modules| page.next_wake(t0, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(t0, modules.core)),
+        None
+    );
     assert_eq!(f.unread(), 1);
 }
 
@@ -4129,7 +4317,10 @@ fn nothing_is_read_from_a_subagents_view_another_tab_or_under_a_cover() {
     f.call(|page, modules| page.cover(3, Instant::now(), modules));
     f.says("under a page of the head's");
     assert!(!f.mark_due(t3), "covered");
-    assert_eq!(f.call(|page, modules| page.next_wake(t3, modules)), None);
+    assert_eq!(
+        f.call(|page, modules| page.next_wake(t3, modules.core)),
+        None
+    );
     assert_eq!(f.unread(), 1);
 }
 

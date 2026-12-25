@@ -43,15 +43,16 @@ pub struct ComposerScreen {
     pub to_label: Option<&'static str>,
     /// In shell mode, the prompt at the start of the field.
     pub prompt: Option<ShellPrompt>,
-    /// The microphone may show (D69): agent mode, and the server transcribes
-    /// recordings.
-    pub microphone: bool,
+    /// Whether the microphone shows (D69).
+    pub microphone: Microphone,
     /// The session's recording on its way to text; `None` without one, and
     /// once its words are in `text`.
     pub transcription: Option<Transcription>,
     /// This device's snippets of the mode's kind, the most recently used or
     /// saved first.
     pub snippets: Vec<SnippetRow>,
+    /// What is written can be kept as a snippet: it is not blank.
+    pub can_save_snippet: bool,
     /// Send does something: there is something to send, and nothing it must
     /// wait for.
     pub can_send: bool,
@@ -59,6 +60,19 @@ pub struct ComposerScreen {
     pub send_note: Option<String>,
     /// The draft could not be saved on this device; it is tried again.
     pub unsaved_note: Option<&'static str>,
+}
+
+/// Whether the composer's microphone shows (D69). A recording runs on the
+/// head, which alone knows whether one is under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Microphone {
+    /// Not offered: shell mode, or a server that does not transcribe.
+    Off,
+    /// A recording may start.
+    Offered,
+    /// A recording of this session is on its way to text: none starts, and
+    /// the microphone shows only to stop one the head is still recording.
+    Busy,
 }
 
 /// What the user typed: the field's whole text and the cursor, in the field
@@ -190,7 +204,7 @@ impl Composer {
     }
 
     /// The save of the draft as it stands, when [`DraftSaver::save`] says so.
-    fn save(&mut self, now: Instant, force: bool, core: &Core) {
+    fn save(&mut self, now: Instant, force: bool, core: &mut Core) {
         let when = match self.mode {
             ComposerMode::Agent => RunWhen::Always,
             ComposerMode::Shell => self.when,
@@ -228,12 +242,24 @@ impl Composer {
             })
     }
 
+    /// What is written can be kept as a snippet: it is not blank.
+    fn savable(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+
     fn screen(&self, view: &SessionComposerView, attachments: Sendable) -> ComposerScreen {
         let shell = self.shell();
         let refusal = if shell {
             self.text.trim().is_empty().then_some(Refusal::Nothing)
         } else {
             send_refusal(&self.text, attachments)
+        };
+        let transcription = match &view.transcription {
+            Some(TranscriptionState::Transcribing) => Some(Transcription { failure: None }),
+            Some(TranscriptionState::Failed(reason)) => Some(Transcription {
+                failure: Some(reason.clone()),
+            }),
+            Some(TranscriptionState::Ready(_)) | None => None,
         };
         ComposerScreen {
             mode: self.mode,
@@ -257,15 +283,16 @@ impl Composer {
                     sigil: prompt.sigil,
                 }
             }),
-            microphone: !shell && view.transcribe_offered,
-            transcription: match &view.transcription {
-                Some(TranscriptionState::Transcribing) => Some(Transcription { failure: None }),
-                Some(TranscriptionState::Failed(reason)) => Some(Transcription {
-                    failure: Some(reason.clone()),
-                }),
-                Some(TranscriptionState::Ready(_)) | None => None,
+            microphone: if shell || !view.transcribe_offered {
+                Microphone::Off
+            } else if transcription.is_some() {
+                Microphone::Busy
+            } else {
+                Microphone::Offered
             },
+            transcription,
             snippets: view.snippets.iter().map(snippet_row).collect(),
+            can_save_snippet: self.savable(),
             can_send: refusal.is_none(),
             send_note: refusal.and_then(Refusal::note),
             unsaved_note: self
@@ -434,8 +461,8 @@ impl SessionPage {
         modules: SessionModules<'_>,
     ) -> Option<SessionScreen> {
         let DraftEdit { rev, text, cursor } = edit;
-        self.follow_composer(now, modules);
-        let composer = self.open_composer(session, modules)?;
+        self.follow_composer(now, modules.core);
+        let composer = self.open_composer(session, modules.core)?;
         if composer.rev != rev {
             return None;
         }
@@ -456,7 +483,7 @@ impl SessionPage {
         if away {
             composer.save(now, true, modules.core);
         }
-        self.composer_changed(session, modules)
+        self.composer_changed(session, modules.core)
     }
 
     /// Sends the message, or runs the shell command, written in the field
@@ -471,10 +498,10 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
-        let sendable = self.sendable(session, modules);
+        self.follow_composer(now, modules.core);
+        let sendable = self.sendable(session, modules.core);
         let action = self
-            .open_composer(session, modules)
+            .open_composer(session, modules.core)
             .filter(|composer| composer.rev == rev)
             .and_then(|composer| composer.sending(sendable));
         if let Some(action) = action {
@@ -496,7 +523,7 @@ impl SessionPage {
             }
             self.preparations.clear_refusals(session);
         }
-        self.run(session, modules, || None)
+        self.run(session, modules.core, |_| None)
     }
 
     /// Shows the next older (`older`) or newer earlier message, or in shell
@@ -510,9 +537,9 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         let next_rev = self.revs + 1;
-        if let Some(composer) = self.open_composer(session, modules) {
+        if let Some(composer) = self.open_composer(session, modules.core) {
             let stash = (composer.text.clone(), composer.cursor);
             let mode = composer.mode;
             let next = if older {
@@ -540,7 +567,7 @@ impl SessionPage {
                 self.revs = next_rev;
             }
         }
-        self.run(session, modules, || None)
+        self.run(session, modules.core, |_| None)
     }
 
     /// Opens the shell history picker on its newest match. Only in shell mode.
@@ -550,15 +577,15 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         if let Some(composer) = self
-            .open_composer(session, modules)
+            .open_composer(session, modules.core)
             .filter(|composer| composer.shell())
         {
             composer.history.end();
             composer.history_search = Some(0);
         }
-        self.run(session, modules, || None)
+        self.run(session, modules.core, |_| None)
     }
 
     /// Moves the open picker's selection a row down the matches (`older`) or
@@ -570,9 +597,9 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         let commands = modules.core.session_composer(session);
-        if let Some(composer) = self.open_composer(session, modules)
+        if let Some(composer) = self.open_composer(session, modules.core)
             && let Some(selected) = composer.history_search
             && let Some(view) = commands
         {
@@ -583,7 +610,7 @@ impl SessionPage {
                 selected.saturating_sub(1)
             });
         }
-        self.run(session, modules, || None)
+        self.run(session, modules.core, |_| None)
     }
 
     /// Puts row `row` of the open picker (its selected row for `None`) into
@@ -596,10 +623,10 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         let next_rev = self.revs + 1;
         let commands = modules.core.session_composer(session);
-        if let Some(composer) = self.open_composer(session, modules)
+        if let Some(composer) = self.open_composer(session, modules.core)
             && let Some(selected) = composer.history_search.take()
             && let Some(view) = commands
         {
@@ -612,7 +639,7 @@ impl SessionPage {
                 self.revs = next_rev;
             }
         }
-        self.run(session, modules, || None)
+        self.run(session, modules.core, |_| None)
     }
 
     /// Closes the shell history picker.
@@ -622,11 +649,11 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
-        if let Some(composer) = self.open_composer(session, modules) {
+        self.follow_composer(now, modules.core);
+        if let Some(composer) = self.open_composer(session, modules.core) {
             composer.history_search = None;
         }
-        self.run(session, modules, || None)
+        self.run(session, modules.core, |_| None)
     }
 
     /// Steps the condition the shell command being written runs on: always →
@@ -638,15 +665,15 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         if let Some(composer) = self
-            .open_composer(session, modules)
+            .open_composer(session, modules.core)
             .filter(|composer| composer.shell())
         {
             composer.when = next_when(composer.when);
             composer.saver.edited(now);
         }
-        self.run(session, modules, || None)
+        self.run(session, modules.core, |_| None)
     }
 
     /// Puts snippet `snippet` in at the cursor, and marks it used; both are
@@ -658,11 +685,11 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         let next_rev = self.revs + 1;
-        let found = self.snippet(session, snippet, modules);
+        let found = self.snippet(session, snippet, modules.core);
         let mut used = false;
-        if let Some(composer) = self.open_composer(session, modules)
+        if let Some(composer) = self.open_composer(session, modules.core)
             && let Some(found) = found
         {
             let (text, cursor) = insert(&composer.text, composer.cursor, &found.text);
@@ -673,7 +700,7 @@ impl SessionPage {
             self.revs = next_rev;
             used = true;
         }
-        self.run(session, modules, || {
+        self.run(session, modules.core, |_| {
             used.then_some((Action::UseSnippet(snippet), SessionPageError::NotSaved))
         })
     }
@@ -688,11 +715,11 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         let found = self
-            .snippet(session, snippet, modules)
-            .filter(|_| self.composer_mode(session, modules) == Some(ComposerMode::Shell));
-        let answer = self.run_all(session, modules, || {
+            .snippet(session, snippet, modules.core)
+            .filter(|_| self.composer_mode(session, modules.core) == Some(ComposerMode::Shell));
+        let answer = self.run_all(session, modules.core, |_| {
             let found = found?;
             let run = Action::RunShell {
                 session_id: session,
@@ -706,7 +733,7 @@ impl SessionPage {
         });
         // The enqueue dropped the core's shell draft, which the field still
         // shows: it is unsaved again.
-        if let Some(composer) = self.open_composer(session, modules) {
+        if let Some(composer) = self.open_composer(session, modules.core) {
             composer.saver.edited(now);
             composer.save(now, true, modules.core);
         }
@@ -722,16 +749,16 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         let saved = self
-            .open_composer(session, modules)
-            .filter(|composer| !composer.text.trim().is_empty())
+            .open_composer(session, modules.core)
+            .filter(|composer| composer.savable())
             .map(|composer| Action::SaveSnippet {
                 name,
                 text: composer.text.clone(),
                 kind: composer.mode,
             });
-        self.run(session, modules, || {
+        self.run(session, modules.core, |_| {
             saved.map(|action| (action, SessionPageError::SnippetNotSaved))
         })
     }
@@ -748,9 +775,9 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
-        let found = self.snippet(session, snippet, modules);
-        self.run(session, modules, || {
+        self.follow_composer(now, modules.core);
+        let found = self.snippet(session, snippet, modules.core);
+        self.run(session, modules.core, |_| {
             found?;
             let edit = Action::EditSnippet {
                 id: snippet,
@@ -770,9 +797,9 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
-        let found = self.snippet(session, snippet, modules);
-        self.run(session, modules, || {
+        self.follow_composer(now, modules.core);
+        let found = self.snippet(session, snippet, modules.core);
+        self.run(session, modules.core, |_| {
             found?;
             Some((
                 Action::DeleteSnippet(snippet),
@@ -791,14 +818,14 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
+        self.follow_composer(now, modules.core);
         if !self.is_open_on(session) {
             if let Err(error) = std::fs::remove_file(&recording) {
                 tracing::warn!(%error, "a recording could not be removed");
             }
-            return self.run(session, modules, || None);
+            return self.run(session, modules.core, |_| None);
         }
-        self.run(session, modules, || {
+        self.run(session, modules.core, |_| {
             let action = Action::Transcribe {
                 session_id: session,
                 recording,
@@ -814,10 +841,10 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
-        self.run(session, modules, || {
+        self.follow_composer(now, modules.core);
+        self.run(session, modules.core, |core| {
             let failed = matches!(
-                modules.core.session_composer(session)?.transcription,
+                core.session_composer(session)?.transcription,
                 Some(TranscriptionState::Failed(_))
             );
             let action = Action::RetryTranscription {
@@ -834,9 +861,9 @@ impl SessionPage {
         now: Instant,
         modules: SessionModules<'_>,
     ) -> Answer {
-        self.follow_composer(now, modules);
-        self.run(session, modules, || {
-            modules.core.session_composer(session)?.transcription?;
+        self.follow_composer(now, modules.core);
+        self.run(session, modules.core, |core| {
+            core.session_composer(session)?.transcription?;
             let action = Action::EndTranscription {
                 session_id: session,
             };
@@ -854,9 +881,9 @@ impl SessionPage {
 
     /// Saves the draft at once: the page leaves it, the app goes away, or the
     /// hub stops.
-    pub(super) fn save_now(&mut self, now: Instant, modules: SessionModules<'_>) {
+    pub(super) fn save_now(&mut self, now: Instant, core: &mut Core) {
         if let Some(composer) = &mut self.composer {
-            composer.save(now, true, modules.core);
+            composer.save(now, true, core);
         }
     }
 
@@ -871,12 +898,12 @@ impl SessionPage {
     /// a draft the core rewrote is taken as it is; a transcript that is ready
     /// goes in at the cursor, saved before its end is dispatched. Unsaved typing
     /// stays when nothing changed.
-    pub(super) fn follow_composer(&mut self, now: Instant, modules: SessionModules<'_>) {
+    pub(super) fn follow_composer(&mut self, now: Instant, core: &mut Core) {
         let State::Open { session, .. } = &self.state else {
             return;
         };
         let session = *session;
-        let Some(view) = modules.core.session_composer(session) else {
+        let Some(view) = core.session_composer(session) else {
             return;
         };
         if !self
@@ -888,7 +915,7 @@ impl SessionPage {
                 && (old.session != session || old.mode != view.mode)
             {
                 // What was typed is the old session's, or the old mode's.
-                old.save(now, true, modules.core);
+                old.save(now, true, core);
             }
             let kept = self
                 .composer
@@ -915,11 +942,11 @@ impl SessionPage {
                 composer.history.end();
                 composer.transcript_taken = true;
                 self.revs = next_rev;
-                composer.save(now, true, modules.core);
+                composer.save(now, true, core);
                 let end = Action::EndTranscription {
                     session_id: session,
                 };
-                if let Err(error) = modules.core.dispatch(end) {
+                if let Err(error) = core.dispatch(end) {
                     // The words are in; the core offers them again.
                     tracing::warn!(session = %session.0, %error, "transcription not ended");
                 }
@@ -947,46 +974,31 @@ impl SessionPage {
 
     /// The composer, while the page is open on `session` and the composer
     /// follows the core's draft of it.
-    fn open_composer(
-        &mut self,
-        session: SessionId,
-        modules: SessionModules<'_>,
-    ) -> Option<&mut Composer> {
+    fn open_composer(&mut self, session: SessionId, core: &Core) -> Option<&mut Composer> {
         if !self.is_open_on(session) {
             return None;
         }
-        let view = modules.core.session_composer(session)?;
+        let view = core.session_composer(session)?;
         self.composer
             .as_mut()
             .filter(|composer| composer.follows(session, &view))
     }
 
     /// The mode of `session`'s composer, while the page is open on it.
-    fn composer_mode(
-        &self,
-        session: SessionId,
-        modules: SessionModules<'_>,
-    ) -> Option<ComposerMode> {
+    fn composer_mode(&self, session: SessionId, core: &Core) -> Option<ComposerMode> {
         self.is_open_on(session)
-            .then(|| modules.core.session_composer(session))
+            .then(|| core.session_composer(session))
             .flatten()
             .map(|view| view.mode)
     }
 
     /// Snippet `snippet` of the composer's kind, while the page is open on
     /// `session`.
-    fn snippet(
-        &self,
-        session: SessionId,
-        snippet: SnippetId,
-        modules: SessionModules<'_>,
-    ) -> Option<Snippet> {
+    fn snippet(&self, session: SessionId, snippet: SnippetId, core: &Core) -> Option<Snippet> {
         if !self.is_open_on(session) {
             return None;
         }
-        modules
-            .core
-            .session_composer(session)?
+        core.session_composer(session)?
             .snippets
             .into_iter()
             .find(|found| found.id == snippet)
@@ -995,13 +1007,9 @@ impl SessionPage {
     /// The composer's part of the last screen made anew, the rest kept; the
     /// screen only when it changed beyond the field's text and cursor, which
     /// are the user's while they type.
-    fn composer_changed(
-        &mut self,
-        session: SessionId,
-        modules: SessionModules<'_>,
-    ) -> Option<SessionScreen> {
-        let sendable = self.sendable(session, modules);
-        let view = modules.core.session_composer(session)?;
+    fn composer_changed(&mut self, session: SessionId, core: &Core) -> Option<SessionScreen> {
+        let sendable = self.sendable(session, core);
+        let view = core.session_composer(session)?;
         let composer = composer_screen(
             session,
             self.composer.as_ref(),
@@ -1024,8 +1032,8 @@ impl SessionPage {
     }
 
     /// What `session`'s next message carries besides its text.
-    fn sendable(&self, session: SessionId, modules: SessionModules<'_>) -> Sendable {
-        let held = modules.core.draft_attachments(session).unwrap_or_default();
+    fn sendable(&self, session: SessionId, core: &Core) -> Sendable {
+        let held = core.draft_attachments(session).unwrap_or_default();
         Sendable {
             any: !held.images.is_empty() || !held.files.is_empty(),
             preparing: self.preparations.count(session),

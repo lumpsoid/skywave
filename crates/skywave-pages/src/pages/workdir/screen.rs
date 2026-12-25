@@ -3,7 +3,7 @@
 //! server's text, so each goes through [`clean_line`]; a `path` an intent sends
 //! back stays as the server named it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -16,15 +16,16 @@ use skywave_present::workdir::{
     list_truncated, list_wording, log_capped, log_label, log_wording, sorted_entries, taken_label,
 };
 use skywave_proto::{LogResult, WriteFileResult};
-use skywave_replica::engine::upload::UploadRefusal;
-use skywave_replica::workdir::PushOutcome;
+use skywave_replica::PushOutcome;
+use skywave_replica::UploadRefusal;
 use skywave_replica::{
     BlobId, BlobState, BlobView, ChangedFile, ChangesResult, ContentHash, EntryKind, FileBody,
     FileChange, FileResult, LinkTarget, ListResult, PushState, SessionId, WorkdirBody,
     WorkdirDownload, WorkdirFetch, WorkdirPane, WorkdirPush, WorkdirView,
 };
 
-use super::{OpenFile, Text};
+use super::{OpenFile, PushProposal, Text, file_name};
+use crate::pieces::BlobFacts;
 
 /// What the page shows of its session's workdir.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,28 +38,42 @@ pub struct WorkdirScreen {
     pub last_dir: String,
     /// Back stays on the page; elsewhere it closes it.
     pub can_go_back: bool,
+    /// Up is offered: a directory with one above it, which back shows.
+    pub can_go_up: bool,
     /// What the pane shows and when it was read: `main @ 1a2b3c4 · taken
     /// 14:02:11`, `M src/a.rs  +1 −2`.
     pub header: String,
     /// Where the pane's read stands, unless it is idle.
     pub fetch: Option<Fetch>,
-    /// What the pane says instead of its rows or content.
-    pub wording: Option<String>,
+    pub body: PaneBody,
     /// Said under the rows: more than were listed.
     pub note: Option<String>,
-    pub changes: Vec<ChangeRow>,
-    /// Newest first.
-    pub commits: Vec<CommitRow>,
-    /// Directories first.
-    pub entries: Vec<EntryRow>,
-    /// The diff or file shown, when it has a blob.
-    pub content: Option<Content>,
     /// The files asked for download, sorted by path, on every pane.
     pub downloads: Vec<DownloadRow>,
     /// The device files pushed, sorted by path, on every pane.
     pub pushes: Vec<PushRow>,
     /// The file the user's last intent opened.
     pub opened: Option<OpenFile>,
+    /// Where the file the user's last intent picked would land.
+    pub push_proposal: Option<PushProposal>,
+}
+
+/// What the pane shows under its header: the rows of its kind, the diff or
+/// file, or what it says instead. One at a time, as one pane shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PaneBody {
+    /// Nothing yet: the fetch label says it is loading, or the blob of a
+    /// diff or file is not known.
+    Nothing,
+    /// What the pane says instead of its rows or content.
+    Said(String),
+    Changes(Vec<ChangeRow>),
+    /// Newest first.
+    Commits(Vec<CommitRow>),
+    /// Directories first.
+    Entries(Vec<EntryRow>),
+    /// The diff or file shown.
+    Content(Box<Content>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +118,9 @@ pub struct EntryRow {
 /// The diff or file shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
-    pub blob: BlobView,
+    pub blob: BlobFacts,
+    /// The file on this device, once downloaded.
+    pub local_path: Option<PathBuf>,
     /// Its text, or why it could not be read; `None` until it is here.
     pub text: Option<Result<Arc<Text>, String>>,
 }
@@ -112,13 +129,45 @@ pub struct Content {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadRow {
     pub path: String,
+    /// The file's name, which the head opens and saves it under.
+    pub name: String,
     pub label: String,
+    pub blob: Option<BlobFacts>,
+    pub stage: DownloadStage,
+}
+
+/// Where a download stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadStage {
+    /// Not asked yet, or a blob not downloaded: its facts say whether it can
+    /// be.
+    Waiting,
+    /// Asked, or downloading: it can be cancelled.
+    Running,
     /// It can be tried again.
-    pub failed: bool,
-    pub blob: Option<BlobView>,
+    Failed,
+    /// On this device, at this path.
+    Here(PathBuf),
+}
+
+impl DownloadStage {
+    /// The download can be cancelled: it is asked for or under way.
+    pub fn can_cancel(&self) -> bool {
+        matches!(self, DownloadStage::Running)
+    }
+
+    /// The download failed, and can be tried again.
+    pub fn failed(&self) -> bool {
+        matches!(self, DownloadStage::Failed)
+    }
+
     /// The file, once on this device.
-    pub file: Option<PathBuf>,
-    pub can_cancel: bool,
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            DownloadStage::Here(path) => Some(path),
+            DownloadStage::Waiting | DownloadStage::Running | DownloadStage::Failed => None,
+        }
+    }
 }
 
 /// A device file pushed into the workdir.
@@ -126,6 +175,8 @@ pub struct DownloadRow {
 pub struct PushRow {
     pub path: String,
     pub source: PathBuf,
+    /// The device file's name.
+    pub name: String,
     pub label: String,
     pub stage: PushStage,
 }
@@ -139,6 +190,26 @@ pub enum PushStage {
     Exists(ContentHash),
     /// It can be tried again.
     Failed,
+}
+
+impl PushStage {
+    /// The push can be cancelled: it is still sending.
+    pub fn can_cancel(self) -> bool {
+        matches!(self, PushStage::Sending)
+    }
+
+    /// The push failed, and can be tried again.
+    pub fn failed(self) -> bool {
+        matches!(self, PushStage::Failed)
+    }
+
+    /// The hash of the file already at the path, to replace it with.
+    pub fn existing(self) -> Option<ContentHash> {
+        match self {
+            PushStage::Exists(there) => Some(there),
+            PushStage::Sending | PushStage::Done | PushStage::Failed => None,
+        }
+    }
 }
 
 /// The pane back leads to from `pane`; `None` where back leaves the page.
@@ -177,7 +248,7 @@ pub(super) fn shows_blob(view: &WorkdirView, blob: BlobId) -> bool {
 pub(super) fn screen(
     view: &WorkdirView,
     text: Option<Result<Arc<Text>, String>>,
-    opened: Option<OpenFile>,
+    (opened, push_proposal): (Option<OpenFile>, Option<PushProposal>),
     now: DateTime<Utc>,
 ) -> WorkdirScreen {
     let mut screen = WorkdirScreen {
@@ -187,73 +258,146 @@ pub(super) fn screen(
         pane: view.pane.clone(),
         last_dir: view.last_dir.clone(),
         can_go_back: up(&view.pane).is_some(),
+        can_go_up: matches!(view.pane, WorkdirPane::Dir { .. }) && up(&view.pane).is_some(),
         header: header(view, now),
         fetch: fetch_label(&view.fetch).map(|label| Fetch {
             label: clean_line(&label),
             failed: matches!(view.fetch, WorkdirFetch::Failed(_)),
         }),
-        wording: None,
+        body: PaneBody::Nothing,
         note: None,
-        changes: Vec::new(),
-        commits: Vec::new(),
-        entries: Vec::new(),
-        content: None,
         downloads: view.downloads.iter().map(download_row).collect(),
         pushes: view.pushes.iter().map(push_row).collect(),
         opened,
+        push_proposal,
     };
-    match &view.body {
+    let content = || match shown_blob(view) {
+        Some(blob) => PaneBody::Content(Box::new(Content {
+            blob: BlobFacts::of(blob),
+            local_path: match &blob.state {
+                BlobState::Available { path } => Some(path.clone()),
+                BlobState::NotDownloaded { .. }
+                | BlobState::Requested { .. }
+                | BlobState::Downloading { .. }
+                | BlobState::Failed { .. } => None,
+            },
+            text,
+        })),
+        None => PaneBody::Nothing,
+    };
+    // Each wording is `None` exactly when there are rows or content to show.
+    let (said, body) = match &view.body {
         // The fetch label says it is loading.
-        WorkdirBody::Nothing => {
-            screen.wording = (view.fetch != WorkdirFetch::Loading).then(|| NOT_FETCHED.to_owned());
-        }
+        WorkdirBody::Nothing => (
+            (view.fetch != WorkdirFetch::Loading).then(|| NOT_FETCHED.to_owned()),
+            PaneBody::Nothing,
+        ),
         WorkdirBody::Changes(result) => {
-            screen.wording = changes_wording(result);
-            if let ChangesResult::Changes(set) = result {
-                screen.note = changes_capped(set);
-                screen.changes = set.files.iter().map(change_row).collect();
-            }
+            let rows = match result {
+                ChangesResult::Changes(set) => {
+                    screen.note = changes_capped(set);
+                    PaneBody::Changes(set.files.iter().map(change_row).collect())
+                }
+                ChangesResult::NotGit
+                | ChangesResult::Failed { .. }
+                | ChangesResult::UnknownSession
+                | ChangesResult::WorkdirGone => PaneBody::Nothing,
+            };
+            (changes_wording(result), rows)
         }
         WorkdirBody::Log(result) => {
-            screen.wording = log_wording(result);
-            if let LogResult::Log(log) = result {
-                screen.note = log_capped(log);
-                screen.commits = log
-                    .commits
-                    .iter()
-                    .map(|commit| CommitRow {
-                        short: clean_line(&commit.short),
-                        subject: clean_line(&commit.subject),
-                        author: clean_line(&commit.author),
-                        age: commit_time_label(commit, now),
-                    })
-                    .collect();
-            }
+            let rows = match result {
+                LogResult::Log(log) => {
+                    screen.note = log_capped(log);
+                    PaneBody::Commits(
+                        log.commits
+                            .iter()
+                            .map(|commit| CommitRow {
+                                short: clean_line(&commit.short),
+                                subject: clean_line(&commit.subject),
+                                author: clean_line(&commit.author),
+                                age: commit_time_label(commit, now),
+                            })
+                            .collect(),
+                    )
+                }
+                LogResult::NotGit
+                | LogResult::Failed { .. }
+                | LogResult::UnknownSession
+                | LogResult::WorkdirGone => PaneBody::Nothing,
+            };
+            (log_wording(result), rows)
         }
         WorkdirBody::Dir(result) => {
-            screen.wording = list_wording(result);
             screen.note = list_truncated(result);
-            if let ListResult::Listed { path, entries, .. } = result {
-                screen.entries = sorted_entries(entries)
-                    .into_iter()
-                    .map(|entry| EntryRow {
-                        name: clean_line(&entry_name(entry)),
-                        detail: entry_detail(entry),
-                        opens: opens(&entry.kind, join(path, &entry.name)),
-                    })
-                    .collect();
-            }
+            let rows = match result {
+                ListResult::Listed { path, entries, .. } => PaneBody::Entries(
+                    sorted_entries(entries)
+                        .into_iter()
+                        .map(|entry| EntryRow {
+                            name: clean_line(&entry_name(entry)),
+                            detail: entry_detail(entry),
+                            opens: opens(&entry.kind, join(path, &entry.name)),
+                        })
+                        .collect(),
+                ),
+                ListResult::NotADirectory
+                | ListResult::UnknownSession
+                | ListResult::WorkdirGone
+                | ListResult::NotAllowed
+                | ListResult::NotFound => PaneBody::Nothing,
+            };
+            (list_wording(result), rows)
         }
-        WorkdirBody::Diff { file, .. } => screen.wording = diff_wording(file.as_ref()),
-        WorkdirBody::File { result, .. } => screen.wording = file_wording(result),
-    }
-    if screen.wording.is_none() {
-        screen.content = shown_blob(view).map(|blob| Content {
-            blob: blob.clone(),
-            text,
-        });
-    }
+        WorkdirBody::Diff { file, .. } => (diff_wording(file.as_ref()), content()),
+        WorkdirBody::File { result, .. } => (file_wording(result), content()),
+    };
+    screen.body = said.map_or(body, PaneBody::Said);
     screen
+}
+
+/// What tests read of the body, whichever it is.
+#[cfg(test)]
+impl WorkdirScreen {
+    pub(super) fn wording(&self) -> Option<&str> {
+        if let PaneBody::Said(said) = &self.body {
+            Some(said)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn changes(&self) -> &[ChangeRow] {
+        if let PaneBody::Changes(rows) = &self.body {
+            rows
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn commits(&self) -> &[CommitRow] {
+        if let PaneBody::Commits(rows) = &self.body {
+            rows
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn entries(&self) -> &[EntryRow] {
+        if let PaneBody::Entries(rows) = &self.body {
+            rows
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn content(&self) -> Option<&Content> {
+        if let PaneBody::Content(content) = &self.body {
+            Some(content)
+        } else {
+            None
+        }
+    }
 }
 
 fn opens(kind: &EntryKind, path: String) -> WorkdirPane {
@@ -356,32 +500,36 @@ fn change_row(file: &ChangedFile) -> ChangeRow {
 fn download_row(download: &WorkdirDownload) -> DownloadRow {
     let mut row = DownloadRow {
         path: download.path.clone(),
+        name: download
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
         label: String::new(),
-        failed: false,
         blob: None,
-        file: None,
-        can_cancel: false,
+        stage: DownloadStage::Waiting,
     };
     let label = match (&download.fetch, &download.result, &download.blob) {
         (WorkdirFetch::Loading, _, _) => {
-            row.can_cancel = true;
+            row.stage = DownloadStage::Running;
             "Asking the server\u{2026}".to_owned()
         }
         (WorkdirFetch::Failed(reason), _, _) => {
-            row.failed = true;
+            row.stage = DownloadStage::Failed;
             format!("Download failed: {reason}")
         }
         (WorkdirFetch::Idle, None, _) => "Not asked yet.".to_owned(),
         (WorkdirFetch::Idle, Some(_), Some(blob)) => {
-            match &blob.state {
-                BlobState::Available { path } => row.file = Some(path.clone()),
-                BlobState::Failed { .. } => row.failed = true,
+            row.stage = match &blob.state {
+                BlobState::Available { path } => DownloadStage::Here(path.clone()),
+                BlobState::Failed { .. } => DownloadStage::Failed,
                 BlobState::Requested { .. } | BlobState::Downloading { .. } => {
-                    row.can_cancel = true;
+                    DownloadStage::Running
                 }
-                BlobState::NotDownloaded { .. } => {}
-            }
-            row.blob = Some(blob.clone());
+                BlobState::NotDownloaded { .. } => DownloadStage::Waiting,
+            };
+            row.blob = Some(BlobFacts::of(blob));
             let state = download_state(&blob.state);
             match change_note(blob) {
                 Some(note) => format!("{state} \u{b7} {note}"),
@@ -389,7 +537,7 @@ fn download_row(download: &WorkdirDownload) -> DownloadRow {
             }
         }
         (WorkdirFetch::Idle, Some(result), None) => {
-            row.failed = true;
+            row.stage = DownloadStage::Failed;
             match result {
                 FileResult::File {
                     content: FileBody::TooLarge,
@@ -420,6 +568,10 @@ fn push_row(push: &WorkdirPush) -> PushRow {
         ) => ("The server's disk is low".to_owned(), PushStage::Failed),
         PushState::Done(PushOutcome::UploadRefused(UploadRefusal::HashMismatch)) => (
             "The file changed while it was sent".to_owned(),
+            PushStage::Failed,
+        ),
+        PushState::Done(PushOutcome::UploadGaveUp) => (
+            "The server kept losing the upload: nothing written. Retry sends it again.".to_owned(),
             PushStage::Failed,
         ),
         PushState::Done(PushOutcome::Cancelled) => (
@@ -462,6 +614,7 @@ fn push_row(push: &WorkdirPush) -> PushRow {
     PushRow {
         path: push.path.clone(),
         source: push.source.clone(),
+        name: file_name(&push.source),
         label: clean_line(&label),
         stage,
     }
@@ -503,7 +656,7 @@ mod tests {
 
     /// The screen of `view` an hour after [`taken`].
     fn shown(view: &WorkdirView) -> WorkdirScreen {
-        screen(view, None, None, taken() + Duration::hours(1))
+        screen(view, None, (None, None), taken() + Duration::hours(1))
     }
 
     fn log(commits: Vec<Commit>, more: bool) -> WorkdirBody {
@@ -536,7 +689,7 @@ mod tests {
         let body = log(commits, true);
         let screen = shown(&view(WorkdirPane::Commits, WorkdirFetch::Idle, body));
         assert_eq!(screen.header, "main · taken 12:00:00");
-        assert_eq!(screen.wording, None);
+        assert_eq!(screen.wording(), None);
         assert_eq!(
             screen.note.as_deref(),
             Some("Showing the newest 2 commits.")
@@ -548,7 +701,7 @@ mod tests {
             age: age.map(Into::into),
         };
         assert_eq!(
-            screen.commits,
+            screen.commits(),
             [
                 row("a1b2c3d", "Add the log", "Ada", Some("4 h ago")),
                 row("e4f5a6b", "First", "Zoë", None),
@@ -560,8 +713,8 @@ mod tests {
     fn a_read_that_brought_nothing_to_list_says_why() {
         let worded = |pane, fetch, body| {
             let screen = shown(&view(pane, fetch, body));
-            assert_eq!(screen.content, None);
-            (screen.wording, screen.header)
+            assert_eq!(screen.content(), None);
+            (screen.wording().map(str::to_owned), screen.header)
         };
         let boom = LogResult::Failed {
             reason: "boom".into(),
@@ -624,7 +777,7 @@ mod tests {
                 failed: true,
             })
         );
-        assert!(screen.wording.is_some());
+        assert!(screen.wording().is_some());
     }
 
     #[test]
@@ -682,18 +835,20 @@ mod tests {
         let rows: Vec<_> = shown(&view)
             .downloads
             .into_iter()
-            .map(|row| (row.label, row.failed, row.can_cancel, row.file))
+            .map(|row| (row.label, row.stage))
             .collect();
-        let row =
-            |label: &str, failed, can_cancel, file| (label.to_owned(), failed, can_cancel, file);
+        let row = |label: &str, stage| (label.to_owned(), stage);
         assert_eq!(
             rows,
             [
-                row("Asking the server…", false, true, None),
-                row("Download failed: timed out", true, false, None),
-                row("Too large to download: 200.0 MiB", true, false, None),
-                row("downloading · 1.0 KiB of 4.0 KiB (25%)", false, true, None),
-                row("downloaded", false, false, Some(here)),
+                row("Asking the server…", DownloadStage::Running),
+                row("Download failed: timed out", DownloadStage::Failed),
+                row("Too large to download: 200.0 MiB", DownloadStage::Failed),
+                row(
+                    "downloading · 1.0 KiB of 4.0 KiB (25%)",
+                    DownloadStage::Running
+                ),
+                row("downloaded", DownloadStage::Here(here)),
             ]
         );
     }
@@ -760,5 +915,23 @@ mod tests {
             });
             assert_eq!((row.label.as_str(), row.stage), (label, stage));
         }
+    }
+
+    #[test]
+    fn a_download_and_a_push_name_their_file() {
+        let download = download_row(&WorkdirDownload {
+            path: "site/index.html".into(),
+            asked: 1,
+            fetch: WorkdirFetch::Loading,
+            result: None,
+            blob: None,
+        });
+        assert_eq!(download.name, "index.html");
+        let push = push_row(&WorkdirPush {
+            path: "docs/n.txt".into(),
+            source: "/home/me/notes.txt".into(),
+            state: PushState::Pushing,
+        });
+        assert_eq!(push.name, "notes.txt");
     }
 }

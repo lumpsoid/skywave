@@ -3,6 +3,16 @@
 //! are held by fifos in the test's own directory, and every wait is driven
 //! by the log's notifier with a bound, never by a sleep.
 #![cfg(unix)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+#![allow(
+    unsafe_code,
+    reason = "the shell tests drive processes, fifos and ptys through libc"
+)]
 
 use std::ffi::CString;
 use std::io::Read;

@@ -222,7 +222,7 @@ pub enum Action {
         sha256: ContentHash,
     },
     /// Add a non-image file to the session's agent draft, after the files it
-    /// holds. The head copies it first (`attachment::store_file`); the sender
+    /// holds. The head copies it first (`store_attachment_file`); the sender
     /// writes it into the workdir root as `file.name` before posting. A
     /// no-op for an unknown session, for a name the draft already holds, and
     /// for a name that is not a single plain path component.
@@ -282,6 +282,16 @@ pub enum Action {
         id: ApprovalId,
         decision: Decision,
         rule: Option<u8>,
+    },
+    /// Trust each of `rules` as [`Action::SetSafetyRule`] does, logged in
+    /// `session_id`, and approve `id`, in one write: either every command
+    /// is queued or none is. A no-op unless `id` can be approved as
+    /// [`Action::ResolveApproval`] would, and `rules` is not empty and holds
+    /// no empty rule or word.
+    TrustAndApprove {
+        session_id: SessionId,
+        id: ApprovalId,
+        rules: Vec<Vec<String>>,
     },
     /// Answer a question ([`QuestionPrompt`](crate::QuestionPrompt)), one
     /// answer per question in order. A no-op unless the open session asks

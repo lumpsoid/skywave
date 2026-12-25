@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use chrono::{DateTime, Utc};
 use skywave_proto::*;
 use uuid::Uuid;

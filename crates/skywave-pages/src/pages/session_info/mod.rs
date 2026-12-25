@@ -40,10 +40,9 @@ pub enum SessionInfoPageError {
     Storage,
 }
 
-/// The shared modules a session info operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a session info operation writes, lent for one call.
 pub struct SessionInfoModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The session info page.
@@ -76,7 +75,7 @@ impl SessionInfoPage {
         now: i64,
     ) -> Result<SessionInfoScreen, SessionInfoPageError> {
         modules.core.open_usage_limits();
-        let screen = look(session, modules, now);
+        let screen = look(session, modules.core, now);
         self.state = State::Open {
             visit,
             session,
@@ -93,6 +92,9 @@ impl SessionInfoPage {
         }
     }
 
+    /// Whether the page is open. A closed page answers nothing, so a caller
+    /// that must read the time first asks this before it does: a clock that
+    /// can't be read then fails no closed page.
     pub fn is_open(&self) -> bool {
         matches!(self.state, State::Open { .. })
     }
@@ -108,7 +110,7 @@ impl SessionInfoPage {
             return None;
         };
         usage_limits::refresh(modules.core);
-        **shown = look(*session, modules, now);
+        **shown = look(*session, modules.core, now);
         Some((**shown).clone())
     }
 
@@ -116,13 +118,13 @@ impl SessionInfoPage {
     /// closed, and when it is the one already shown.
     pub fn synced(
         &mut self,
-        modules: SessionInfoModules<'_>,
+        core: &Core,
         now: i64,
     ) -> Option<Result<SessionInfoScreen, SessionInfoPageError>> {
         let State::Open { session, shown, .. } = &mut self.state else {
             return None;
         };
-        let next = look(*session, modules, now);
+        let next = look(*session, core, now);
         (**shown != next).then(|| {
             **shown = next.clone();
             next
@@ -132,18 +134,17 @@ impl SessionInfoPage {
 
 fn look(
     session: SessionId,
-    modules: SessionInfoModules<'_>,
+    core: &Core,
     now: i64,
 ) -> Result<SessionInfoScreen, SessionInfoPageError> {
-    let view = modules
-        .core
+    let view = core
         .session_info(session)
         .map_err(|error| {
             tracing::warn!(session = %session.0, %error, "session info not read");
             SessionInfoPageError::Storage
         })?
         .ok_or(SessionInfoPageError::Gone)?;
-    Ok(screen(&view, Limits::of(modules.core, now)))
+    Ok(screen(&view, Limits::of(core, now)))
 }
 
 /// Names, directories, models and titles are the server's text.
@@ -275,7 +276,12 @@ mod tests {
             &mut self,
             op: impl FnOnce(&mut SessionInfoPage, SessionInfoModules<'_>) -> T,
         ) -> T {
-            op(&mut self.page, SessionInfoModules { core: &self.core })
+            op(
+                &mut self.page,
+                SessionInfoModules {
+                    core: &mut self.core,
+                },
+            )
         }
 
         fn open(&mut self) -> SessionInfoScreen {
@@ -285,7 +291,7 @@ mod tests {
         }
 
         fn synced(&mut self) -> Option<SessionInfoScreen> {
-            self.call(|page, modules| page.synced(modules, NOW))
+            self.call(|page, modules| page.synced(modules.core, NOW))
                 .map(Result::unwrap)
         }
 
@@ -372,7 +378,7 @@ mod tests {
             f.call(|page, modules| page.open(1, unknown, modules, NOW)),
             Err(SessionInfoPageError::Gone)
         );
-        assert_eq!(f.call(|page, modules| page.synced(modules, NOW)), None);
+        assert_eq!(f.call(|page, modules| page.synced(modules.core, NOW)), None);
     }
 
     #[test]

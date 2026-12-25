@@ -6,31 +6,28 @@ import 'package:skywave_gui/effects/background_service.dart';
 import 'package:skywave_gui/effects/notifications.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
-/// Carries out platform effects; one method per [PlatformEffect] variant.
+/// Carries out what Rust asks of Android's stay-connected service.
 abstract interface class EffectSink {
   void backgroundService({required bool run});
 }
 
-/// Hands every [PlatformEffect] Rust sends to its [EffectSink] method, and
-/// keeps nothing. Lives for the app's lifetime.
-class EffectsListener {
-  EffectsListener(this.sink);
+/// Hands every [BackgroundServiceShown] Rust sends to its [EffectSink]
+/// method, and keeps nothing. Lives for the app's lifetime.
+class BackgroundServiceListener {
+  BackgroundServiceListener(this.sink);
 
   final EffectSink sink;
-  StreamSubscription<RustSignalPack<PlatformEffect>>? _subscription;
+  StreamSubscription<RustSignalPack<BackgroundServiceShown>>? _subscription;
 
   void connect() {
-    _subscription = PlatformEffect.rustSignalStream.listen(
+    _subscription = BackgroundServiceShown.rustSignalStream.listen(
       (pack) => apply(pack.message),
     );
   }
 
-  /// Performs one effect.
-  void apply(PlatformEffect effect) {
-    if (effect is PlatformEffectBackgroundService) {
-      sink.backgroundService(run: effect.run);
-    }
-  }
+  /// Carries out one ask.
+  void apply(BackgroundServiceShown shown) =>
+      sink.backgroundService(run: shown.run);
 
   void dispose() => unawaited(_subscription?.cancel());
 }

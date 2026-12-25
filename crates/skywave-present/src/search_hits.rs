@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use skywave_replica::engine::search::{HitKind, Query, SessionHit, SessionsFound};
+use skywave_replica::{HitKind, Query, SessionHit, SessionsFound};
 
 use crate::policy::partial_label;
 use crate::text::clean;
@@ -82,7 +82,7 @@ pub fn partial(found: &SessionsFound) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use chrono::DateTime;
-    use skywave_replica::engine::search::{ItemHit, SEARCH_HITS_MAX};
+    use skywave_replica::{ItemHit, SEARCH_HITS_MAX};
     use skywave_replica::{Seq, SessionId};
 
     use super::*;

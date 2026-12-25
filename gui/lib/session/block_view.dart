@@ -273,6 +273,7 @@ Future<void> showTable(
   required List<MarkdownCell> head,
   required List<MarkdownRow> rows,
   required TextStyle style,
+  required LinkFailures links,
 }) => showFullscreen(
   context,
   title: const Text('Table'),
@@ -283,7 +284,13 @@ Future<void> showTable(
       copied: 'Table copied',
     ),
   ],
-  body: _TableView(align: align, head: head, rows: rows, style: style),
+  body: _TableView(
+    align: align,
+    head: head,
+    rows: rows,
+    style: style,
+    links: links,
+  ),
 );
 
 /// A table as a grid whose cells are measured once: each column as wide as
@@ -296,12 +303,14 @@ class _TableView extends StatelessWidget {
     required this.head,
     required this.rows,
     required this.style,
+    required this.links,
   });
 
   final List<MarkdownAlign> align;
   final List<MarkdownCell> head;
   final List<MarkdownRow> rows;
   final TextStyle style;
+  final LinkFailures links;
 
   /// A column's text is at least [_minText] and at most [_maxText] wide,
   /// before the cell padding (8 each side) is added.
@@ -375,7 +384,11 @@ class _TableView extends StatelessWidget {
                   MarkdownAlign.right => Alignment.centerRight,
                   MarkdownAlign.left => Alignment.centerLeft,
                 },
-                child: MarkdownSpans(spans: spans(r, c), style: rowStyle(r)),
+                child: MarkdownSpans(
+                  spans: spans(r, c),
+                  style: rowStyle(r),
+                  links: links,
+                ),
               ),
             ),
           ),

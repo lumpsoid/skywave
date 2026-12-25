@@ -16,7 +16,7 @@ pub(super) const TASK: u64 = 180;
 /// How long a `/loop 1m` may take to tick.
 const TICK: u64 = 90;
 
-pub fn background_bash(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn background_bash(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     s.send(
@@ -70,7 +70,7 @@ pub fn background_bash(ctx: &mut Ctx) -> Result<(), Stop> {
 /// The CLI takes the message up at that turn's tool round, or after its
 /// `result`; either way its `command_lifecycle` `started` is the one
 /// `TurnStarted { message: true }`, never the turn's `system/init`.
-pub fn message_meets_own_turn(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn message_meets_own_turn(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     s.send(
@@ -133,7 +133,7 @@ pub fn message_meets_own_turn(ctx: &mut Ctx) -> Result<(), Stop> {
 /// its own, then an unknown id and the stopped shell again; a second
 /// process sends the only `stop_task` the CLI refuses. Its recording is
 /// the fixture `stop_task.ndjson` (docs/agents/claude-code.md §3.11).
-pub fn stop_task(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn stop_task(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     s.send(
@@ -251,7 +251,7 @@ fn stop(s: &mut Session, task: &str) -> Result<(usize, Result<(), String>), Stop
 /// A background subagent writes a file; its approval comes outside any
 /// turn and is answered only once the main turn is over. Its recording is
 /// the fixture `subagent_approval.ndjson`.
-pub fn subagent_approval(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_approval(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     s.auto_approve = false;
     let from = s.mark();
@@ -294,7 +294,7 @@ pub fn subagent_approval(ctx: &mut Ctx) -> Result<(), Stop> {
 /// `subagent_background_bash.ndjson`. The prompt names Monitor: told only
 /// to "wait", the model sometimes polls with a blocking Bash loop, the
 /// subagent never ends its turn and nothing is left to wake (2.1.351).
-pub fn subagent_background_bash(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_background_bash(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     s.send(
@@ -334,7 +334,7 @@ pub fn subagent_background_bash(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn subagent(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     s.send(
@@ -407,7 +407,7 @@ pub fn subagent(ctx: &mut Ctx) -> Result<(), Stop> {
     self_started_turn(ctx, &mut s, notified)
 }
 
-pub fn subagent_foreground(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_foreground(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup {
         files: RECIPES.to_vec(),
         ..Setup::default()
@@ -574,7 +574,7 @@ fn interrupt_beside_a_subagent(
     Ok((s, task, start, end))
 }
 
-pub fn interrupt_spares_tasks(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn interrupt_spares_tasks(ctx: &mut Ctx) -> Result<(), Stop> {
     let (mut s, task, start, end) = interrupt_beside_a_subagent(ctx, Setup::default())?;
     let checks = &mut ctx.checks;
     checks.contract(
@@ -606,7 +606,7 @@ pub fn interrupt_spares_tasks(ctx: &mut Ctx) -> Result<(), Stop> {
 /// `perTaskStopAffordance` (and no hooks): the interrupt kills the
 /// subagent. Its recording is the fixture `interrupt_kills_tasks.ndjson`
 /// (docs/agents/claude-code.md §4.4).
-pub fn interrupt_kills_tasks(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn interrupt_kills_tasks(ctx: &mut Ctx) -> Result<(), Stop> {
     let setup = Setup {
         initialize: Some(|line: &mut Value| {
             line["request"]["hooks"] = Value::Null;
@@ -626,7 +626,7 @@ pub fn interrupt_kills_tasks(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn loop_tick(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn loop_tick(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     s.send("/loop 1m peek at the oven and say only TICK");
@@ -698,7 +698,7 @@ pub fn loop_tick(ctx: &mut Ctx) -> Result<(), Stop> {
 /// `/loop`, one tick, then a second process resuming the session: the job
 /// is listed again and its ticks come back. Its recording is the fixture
 /// `loop_resume.ndjson` (docs/agents/claude-code.md §3.11).
-pub fn loop_resume(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn loop_resume(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(None)?;
     let mut s = ctx.session(Setup {
         workdir: Some(workdir.clone()),
@@ -736,7 +736,7 @@ pub fn loop_resume(ctx: &mut Ctx) -> Result<(), Stop> {
 /// `/loop`, one tick, then the job deleted, a durable job created and that
 /// deleted too: each completed turn's Stop hook lists the jobs then. Its
 /// recording is the fixture `stop_hook.ndjson`.
-pub fn stop_hook(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn stop_hook(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let (_, end) = start_loop(&mut s)?;
     next_tick(&mut s, end)?;

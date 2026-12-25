@@ -21,7 +21,7 @@
 //!
 //! [`store`] writes the prepared bytes to `<data>/attachments/<sha256 hex>`.
 //! It lives in core so the TUI's future `/attach <path>` follows the same
-//! rules. A file that is not an image is not prepared at all: [`store_file`]
+//! rules. A file that is not an image is not prepared at all: [`store_attachment_file`]
 //! copies it there as it is. [`attach`] does the one or the other, by the bytes.
 
 use std::collections::HashSet;
@@ -43,13 +43,13 @@ use crate::identity::{sync_dir, write_private};
 use crate::model::{AttachedFile, AttachedImage};
 
 /// The longest side, in pixels, an attached image keeps.
-pub const MAX_SIDE: u32 = 1568;
+pub(crate) const MAX_SIDE: u32 = 1568;
 /// The quality of the JPEG a JPEG or WEBP attachment becomes.
-pub const JPEG_QUALITY: u8 = 85;
+pub(crate) const JPEG_QUALITY: u8 = 85;
 
 /// An image ready to upload: the bytes that will be sent, and what they are.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Prepared {
+pub(crate) struct Prepared {
     /// What is uploaded and stored.
     pub bytes: Vec<u8>,
     /// The type of `bytes`, which may differ from the picked file's.
@@ -66,7 +66,7 @@ pub struct Prepared {
 
 impl Prepared {
     /// The image this prepared one is, as a draft keeps it.
-    pub fn attached(&self) -> AttachedImage {
+    pub(crate) fn attached(&self) -> AttachedImage {
         AttachedImage {
             sha256: self.sha256,
             media_type: self.media_type,
@@ -136,17 +136,17 @@ pub enum Attached {
 #[derive(Debug, thiserror::Error)]
 pub enum AttachFailure {
     #[error("the file could not be read: {0}")]
-    FileUnreadable(io::Error),
+    FileUnreadable(String),
     #[error("the file has no usable name")]
     FileUnnamed,
     #[error("the file could not be saved: {0}")]
-    FileNotSaved(io::Error),
+    FileNotSaved(String),
     #[error("the image could not be read: {0}")]
-    ImageUnreadable(io::Error),
+    ImageUnreadable(String),
     #[error(transparent)]
     ImageRefused(#[from] AttachRefusal),
     #[error("the image could not be saved: {0}")]
-    ImageNotSaved(io::Error),
+    ImageNotSaved(String),
 }
 
 /// Most bytes read from a file to tell an image by its header.
@@ -160,9 +160,11 @@ pub fn attach(data_dir: &Path, source: AttachSource) -> Result<Attached, AttachF
         AttachSource::File(path) => path,
         AttachSource::Bytes(bytes) => return attach_image(data_dir, &bytes),
     };
-    let head = file_head(&path).map_err(AttachFailure::FileUnreadable)?;
+    let head =
+        file_head(&path).map_err(|error| AttachFailure::FileUnreadable(error.to_string()))?;
     if ImageType::sniff(&head).is_some() {
-        let bytes = fs::read(&path).map_err(AttachFailure::ImageUnreadable)?;
+        let bytes =
+            fs::read(&path).map_err(|error| AttachFailure::ImageUnreadable(error.to_string()))?;
         return attach_image(data_dir, &bytes);
     }
     let name = path
@@ -170,7 +172,8 @@ pub fn attach(data_dir: &Path, source: AttachSource) -> Result<Attached, AttachF
         .and_then(|name| name.to_str())
         .ok_or(AttachFailure::FileUnnamed)?
         .to_owned();
-    let (sha256, size) = store_file(data_dir, &path).map_err(AttachFailure::FileNotSaved)?;
+    let (sha256, size) = store_attachment_file(data_dir, &path)
+        .map_err(|error| AttachFailure::FileNotSaved(error.to_string()))?;
     Ok(Attached::File(AttachedFile {
         sha256,
         name,
@@ -181,7 +184,7 @@ pub fn attach(data_dir: &Path, source: AttachSource) -> Result<Attached, AttachF
 
 fn attach_image(data_dir: &Path, bytes: &[u8]) -> Result<Attached, AttachFailure> {
     let prepared = prepare(bytes)?;
-    store(data_dir, &prepared).map_err(AttachFailure::ImageNotSaved)?;
+    store(data_dir, &prepared).map_err(|error| AttachFailure::ImageNotSaved(error.to_string()))?;
     Ok(Attached::Image(prepared.attached()))
 }
 
@@ -196,7 +199,7 @@ fn file_head(path: &Path) -> io::Result<Vec<u8>> {
 
 /// Prepares the picked or pasted image `bytes` for upload; the module docs
 /// give the rules.
-pub fn prepare(bytes: &[u8]) -> Result<Prepared, AttachRefusal> {
+pub(crate) fn prepare(bytes: &[u8]) -> Result<Prepared, AttachRefusal> {
     let sniffed = ImageType::sniff(bytes).ok_or(AttachRefusal::NotAnImage)?;
     let (media_type, width, height, out) = match sniffed {
         // Animated GIFs pass through whole, so the header is all that is read.
@@ -252,7 +255,7 @@ pub fn attachment_path(data_dir: &Path, sha256: ContentHash) -> PathBuf {
 /// file already there is left alone: its name is its content's hash. A new
 /// one is written whole or not at all: to a temporary file, flushed, renamed
 /// into place, and the rename flushed.
-pub fn store(data_dir: &Path, prepared: &Prepared) -> io::Result<PathBuf> {
+pub(crate) fn store(data_dir: &Path, prepared: &Prepared) -> io::Result<PathBuf> {
     let dir = attachment_dir(data_dir);
     fs::create_dir_all(&dir)?;
     let path = attachment_path(data_dir, prepared.sha256);
@@ -274,7 +277,7 @@ pub fn store(data_dir: &Path, prepared: &Prepared) -> io::Result<PathBuf> {
 /// `data_dir`, by its sha256, and returns that hash and the bytes copied. The
 /// copy is streamed, never held whole in memory, and is written whole or not
 /// at all, as [`store`] writes an image. A copy already there is left alone.
-pub fn store_file(data_dir: &Path, source: &Path) -> io::Result<(ContentHash, u64)> {
+pub fn store_attachment_file(data_dir: &Path, source: &Path) -> io::Result<(ContentHash, u64)> {
     let dir = attachment_dir(data_dir);
     fs::create_dir_all(&dir)?;
     let temp = dir.join(format!(".tmp-{}", Uuid::new_v4()));
@@ -320,7 +323,7 @@ fn copy_private(source: &Path, to: &Path) -> io::Result<u64> {
 /// Removes the file of the attachment `sha256` under `data_dir`. A file
 /// already gone is no error; a failure is logged, since the caller has
 /// already dropped the image's row.
-pub fn remove(data_dir: &Path, sha256: ContentHash) {
+pub(crate) fn remove(data_dir: &Path, sha256: ContentHash) {
     remove_file(&attachment_path(data_dir, sha256));
 }
 
@@ -328,7 +331,7 @@ pub fn remove(data_dir: &Path, sha256: ContentHash) {
 /// name is not a hash in `keep`: files without a row, and the `.tmp-*` files
 /// a store left when it was cut off. A directory not there yet is no error;
 /// a failure is logged.
-pub fn sweep(data_dir: &Path, keep: &HashSet<ContentHash>) {
+pub(crate) fn sweep(data_dir: &Path, keep: &HashSet<ContentHash>) {
     let dir = attachment_dir(data_dir);
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -723,7 +726,7 @@ mod tests {
         let content = b"not an image, so it is copied as it is";
         fs::write(&source, content).unwrap();
 
-        let (hash, size) = store_file(dir.path(), &source).unwrap();
+        let (hash, size) = store_attachment_file(dir.path(), &source).unwrap();
         assert_eq!(hash, ContentHash::of(content));
         assert_eq!(size, content.len() as u64);
         assert_eq!(
@@ -732,7 +735,10 @@ mod tests {
         );
 
         // The same content again: the same file, and no temporary file left.
-        assert_eq!(store_file(dir.path(), &source).unwrap(), (hash, size));
+        assert_eq!(
+            store_attachment_file(dir.path(), &source).unwrap(),
+            (hash, size)
+        );
         let names: Vec<String> = fs::read_dir(attachment_dir(dir.path()))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

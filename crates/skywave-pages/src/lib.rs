@@ -6,11 +6,13 @@
 //! Three shared concepts, which more than one page uses: [`link`], what is said
 //! of the link, [`preferences`], what the user chose on this device, and
 //! [`usage_limits`], the limits of the agent's account. One concept belongs to
-//! no page: [`alerts`], the system notifications.
+//! no page: [`alerts`], the system notifications. [`pieces`] are what
+//! several pages' screens show alike.
 
 pub mod alerts;
 pub mod link;
 pub mod pages;
+pub mod pieces;
 pub mod preferences;
 mod prompt_fields;
 mod text;

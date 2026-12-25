@@ -25,6 +25,7 @@ use crate::action::{Action, Route};
 use crate::completion::Completer;
 use crate::conversations::Conversations;
 use crate::engine::projection::{blob_refs, is_notable};
+use crate::engine::search::SearchTarget;
 use crate::identity::{Identity, Pairing, cert_fingerprint};
 use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
@@ -34,13 +35,13 @@ use crate::model::{
     OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts,
     SessionSummary, Settings, TurnRecord, WorktreeSession, first_line,
 };
-use crate::pairing::PairUri;
-use crate::seam::Request;
+use crate::pairing::{PairError, PairUri, parse_fingerprint};
+use crate::seam::{Ask, OwnerRequest, Request};
 use crate::shell_history::ShellHistory;
 use crate::snippets::Snippets;
 use crate::storage::Storage;
-use crate::store::Snapshot;
 use crate::store::WorkdirStored;
+use crate::store::{DeviceScan, Snapshot};
 use crate::transcription::Transcriptions;
 use crate::transport::TransportError;
 use crate::view::{
@@ -72,6 +73,8 @@ pub(crate) enum Effect {
     /// Write the command to the outbox, with the files it carries (the
     /// session's draft files it was written from, in order).
     Enqueue(Command, Vec<AttachedFile>),
+    /// Several commands, with no files, queued in one transaction.
+    EnqueueAll(Vec<Command>),
     SaveBlobPolicy(BlobPolicy),
     /// Keep the permission mode new sessions start in; `None` deletes it.
     SaveDefaultMode(Option<PermissionMode>),
@@ -134,6 +137,17 @@ pub(crate) enum Effect {
     Connect,
     /// Hand to the engine once every persistence effect succeeded.
     Request(Request),
+    /// Tell the replica's owner once every persistence effect succeeded.
+    Owner(OwnerRequest),
+}
+
+impl From<Ask> for Effect {
+    fn from(ask: Ask) -> Effect {
+        match ask {
+            Ask::Engine(request) => Effect::Request(request),
+            Ask::Owner(request) => Effect::Owner(request),
+        }
+    }
 }
 
 /// A session's title as the views show it.
@@ -143,16 +157,6 @@ struct Title {
     named: bool,
     /// This device's latest rename, until its effect is in the replica.
     rename: Option<Outgoing>,
-}
-
-/// A session a search looks through.
-pub(crate) struct SearchTarget {
-    pub id: SessionId,
-    pub title: String,
-    /// `title` is a name the user gave, not the session's first prompt.
-    pub named: bool,
-    pub workdir: Option<String>,
-    pub last_activity: DateTime<Utc>,
 }
 
 /// The screen shown, with what only that screen keeps: leaving it drops
@@ -869,9 +873,10 @@ impl Model {
                     queued.extend(self.enqueue(message, files));
                 }
                 // Each enqueue ends with an outbox wake-up; one is enough.
-                queued.retain(|effect| !matches!(effect, Effect::Request(Request::OutboxChanged)));
+                queued
+                    .retain(|effect| !matches!(effect, Effect::Owner(OwnerRequest::OutboxChanged)));
                 effects.extend(queued);
-                effects.push(Effect::Request(Request::OutboxChanged));
+                effects.push(Effect::Owner(OwnerRequest::OutboxChanged));
                 effects
             }
             Action::CompleteWorkdir { input } => {
@@ -923,7 +928,7 @@ impl Model {
                 self.storage
                     .refresh(online)
                     .into_iter()
-                    .map(Effect::Request)
+                    .map(Effect::from)
                     .collect()
             }
             Action::ReclaimServerSpace => {
@@ -943,7 +948,7 @@ impl Model {
                 }
                 self.storage
                     .reclaim_device()
-                    .map(Effect::Request)
+                    .map(Effect::Owner)
                     .into_iter()
                     .collect()
             }
@@ -1193,6 +1198,30 @@ impl Model {
                     CommandKind::ResolveApproval { id, decision, rule },
                     Vec::new(),
                 )
+            }
+            Action::TrustAndApprove {
+                session_id,
+                id,
+                rules,
+            } => {
+                let blank =
+                    |words: &Vec<String>| words.is_empty() || words.iter().any(String::is_empty);
+                // A question takes answers, never an approval.
+                let asks = self.asked(id).is_some();
+                if !self.can_answer(id) || asks || rules.is_empty() || rules.iter().any(blank) {
+                    return Vec::new();
+                }
+                let trust = rules.into_iter().map(|words| CommandKind::SetSafetyRule {
+                    session_id,
+                    words,
+                    on: true,
+                });
+                let approve = CommandKind::ResolveApproval {
+                    id,
+                    decision: Decision::Approve,
+                    rule: None,
+                };
+                self.enqueue_all(trust.chain([approve]).collect())
             }
             Action::AnswerQuestion { id, answers } => {
                 let fits = self
@@ -1624,14 +1653,18 @@ impl Model {
                 vec![Effect::SaveDefaultSafetyCheck(on)]
             }
             Action::RetryNow => match self.link() {
+                link if !link.can_retry() => Vec::new(),
                 Link::Reconnecting { .. } => vec![Effect::Request(Request::RetryNow)],
                 // The server may have been updated (or its certificate
                 // restored) since: ask it again.
-                Link::Rejected(rejection) if rejection.can_retry() => {
+                Link::Rejected(_) => {
                     self.link_to(PairedLink::Connecting);
                     vec![Effect::Connect]
                 }
-                _ => Vec::new(),
+                Link::Unpaired
+                | Link::Connecting
+                | Link::Online { .. }
+                | Link::CatchingUp { .. } => Vec::new(),
             },
             // The link shows `Connecting` only once the reset reloaded the
             // model ([`Model::history_reset`]): if it fails, the `Connect`
@@ -1673,20 +1706,21 @@ impl Model {
                     return Vec::new();
                 }
                 let online = self.online();
-                let asked: Vec<Request> = match self.place {
+                let asked: Vec<Ask> = match self.place {
                     Place::Storage(_) => self.storage.open(online),
-                    Place::UsageLimits(_) => self.usage_limits.open(online).into_iter().collect(),
+                    Place::UsageLimits(_) => self
+                        .usage_limits
+                        .open(online)
+                        .into_iter()
+                        .map(Ask::from)
+                        .collect(),
                     _ => Vec::new(),
                 };
                 let loads = self
                     .approvals_to_load()
                     .into_iter()
                     .map(Effect::LoadApprovals);
-                asked
-                    .into_iter()
-                    .map(Effect::Request)
-                    .chain(loads)
-                    .collect()
+                asked.into_iter().map(Effect::from).chain(loads).collect()
             }
             Action::CoverSession(session) => {
                 self.covered = session;
@@ -1970,7 +2004,7 @@ impl Model {
             return Vec::new();
         }
         self.place = Place::Pairing;
-        let (code, fingerprint) = (code.trim().to_owned(), fingerprint.trim().to_owned());
+        let (code, fingerprint) = (code.trim(), fingerprint.trim());
         let address = address.trim();
         if address.is_empty() || code.is_empty() || fingerprint.is_empty() {
             self.pairing = PairingStatus::Failed {
@@ -1979,8 +2013,17 @@ impl Model {
             };
             return Vec::new();
         }
-        let address = match ServerAddress::parse(address) {
-            Ok(address) => address,
+        let parsed = ServerAddress::parse(address)
+            .map_err(PairError::from)
+            .and_then(|address| {
+                Ok(PairUri {
+                    address,
+                    code: code.parse()?,
+                    fingerprint: parse_fingerprint(fingerprint)?,
+                })
+            });
+        let to = match parsed {
+            Ok(to) => to,
             Err(error) => {
                 self.pairing = PairingStatus::Failed {
                     address: address.to_owned(),
@@ -1989,14 +2032,10 @@ impl Model {
                 return Vec::new();
             }
         };
-        self.begin_pairing(PairUri {
-            address,
-            code,
-            fingerprint,
-        })
-        .map(Effect::Request)
-        .into_iter()
-        .collect()
+        self.begin_pairing(to)
+            .map(Effect::Request)
+            .into_iter()
+            .collect()
     }
 
     /// Starts an attempt to pair with `to`: what to ask of the engine. `None`
@@ -2008,11 +2047,7 @@ impl Model {
         self.pairing = PairingStatus::InProgress {
             address: to.address.clone(),
         };
-        Some(Request::Pair {
-            address: to.address,
-            code: to.code,
-            fingerprint: to.fingerprint,
-        })
+        Some(Request::Pair(to))
     }
 
     /// The create command of session `session_id` in `workdir` (trimmed by
@@ -2077,7 +2112,35 @@ impl Model {
         });
         vec![
             Effect::Enqueue(command, files),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
+        ]
+    }
+
+    /// Queues `kinds`, in order and with no files, as [`Model::enqueue`]
+    /// does, but in one write: a refused one queues none.
+    fn enqueue_all(&mut self, kinds: Vec<CommandKind>) -> Vec<Effect> {
+        if self.device().is_none() {
+            return Vec::new();
+        }
+        let commands: Vec<Command> = kinds
+            .into_iter()
+            .map(|kind| Command {
+                id: CommandId::new(),
+                kind,
+            })
+            .collect();
+        self.outbox
+            .extend(commands.iter().map(|command| OutboxEntry {
+                command: command.clone(),
+                status: OutboxStatus::Queued,
+                tries: 0,
+                first_sent_at: None,
+                answered_at: None,
+                files: Vec::new(),
+            }));
+        vec![
+            Effect::EnqueueAll(commands),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ]
     }
 
@@ -2306,7 +2369,7 @@ impl Model {
                 self.outbox.retain(|e| !ids.contains(&e.command.id));
                 return vec![
                     Effect::WithdrawAll(ids),
-                    Effect::Request(Request::OutboxChanged),
+                    Effect::Owner(OwnerRequest::OutboxChanged),
                 ];
             }
             _ => {
@@ -2366,7 +2429,7 @@ impl Model {
                         self.place = Place::SessionList(ListPage::default());
                     }
                 }
-                effects.push(Effect::Request(Request::OutboxChanged));
+                effects.push(Effect::Owner(OwnerRequest::OutboxChanged));
                 return effects;
             }
         };
@@ -2404,7 +2467,7 @@ impl Model {
                 images,
                 files,
             },
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ];
         if restored_any {
             effects.push(Effect::Request(Request::DraftImagesChanged));
@@ -2438,7 +2501,7 @@ impl Model {
         entry.answered_at = None;
         vec![
             Effect::Requeue { id, replaces },
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ]
     }
 
@@ -3037,7 +3100,7 @@ impl Model {
         id: CommandId,
         result: CommandResult,
         now: DateTime<Utc>,
-    ) -> Vec<Request> {
+    ) -> Vec<Ask> {
         let Some(entry) = self.outbox_entry(id).filter(|e| !e.status.is_settled()) else {
             return Vec::new();
         };
@@ -3212,6 +3275,10 @@ impl Model {
 
     pub(crate) fn device_storage_read(&mut self, req: u64, result: Result<DeviceStorage, String>) {
         self.storage.device_read(req, result);
+    }
+
+    pub(crate) fn device_scan(&mut self, req: u64) -> Option<&mut DeviceScan> {
+        self.storage.device_scan(req)
     }
 
     pub(crate) fn device_reclaim_failed(&mut self, req: u64, error: String) {
@@ -7245,7 +7312,7 @@ mod tests {
         match effects {
             [
                 Effect::Enqueue(command, _),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ] => command.clone(),
             other => panic!("expected enqueue + outbox wake-up, got {other:?}"),
         }
@@ -7297,10 +7364,11 @@ mod tests {
             PairingStatus::Failed { .. }
         ));
         // An address that does not parse fails here, before any request.
+        let fingerprint = Fingerprint::of_der(b"ca");
         let unparseable = model.dispatch(Action::Pair {
             address: " h:p ".into(),
-            code: "123456".into(),
-            fingerprint: "ab:cd".into(),
+            code: "ABCDE12345".into(),
+            fingerprint: fingerprint.to_string(),
         });
         assert!(unparseable.is_empty());
         assert!(matches!(
@@ -7308,20 +7376,36 @@ mod tests {
             PairingStatus::Failed { address, reason }
                 if address == "h:p" && reason.contains("invalid server address")
         ));
+        // So does a code or fingerprint that does not parse.
+        for (code, fingerprint) in [
+            ("123456", fingerprint.to_string()),
+            ("ABCDE12345", "ab:cd".into()),
+        ] {
+            let refused = model.dispatch(Action::Pair {
+                address: "host:7443".into(),
+                code: code.into(),
+                fingerprint,
+            });
+            assert!(refused.is_empty(), "{code}");
+            assert!(matches!(
+                pairing(&model).status,
+                PairingStatus::Failed { .. }
+            ));
+        }
 
         let pair = Action::Pair {
             address: " host:7443 ".into(),
-            code: "123456".into(),
-            fingerprint: "ab:cd".into(),
+            code: "abcde-12345".into(),
+            fingerprint: fingerprint.to_string(),
         };
         let effects = model.dispatch(pair.clone());
         assert_eq!(
             effects,
-            vec![Effect::Request(Request::Pair {
+            vec![Effect::Request(Request::Pair(PairUri {
                 address: addr("host:7443"),
-                code: "123456".into(),
-                fingerprint: "ab:cd".into(),
-            })]
+                code: "ABCDE12345".parse().unwrap(),
+                fingerprint,
+            }))]
         );
         let in_progress = PairingStatus::InProgress {
             address: addr("host:7443"),
@@ -7360,8 +7444,8 @@ mod tests {
         model.dispatch(Action::Navigate(Route::Settings));
         let to = PairUri {
             address: addr("host:7443"),
-            code: "ABCDE12345".into(),
-            fingerprint: "AB:CD".into(),
+            code: "ABCDE12345".parse().unwrap(),
+            fingerprint,
         };
         assert!(model.begin_pairing(to.clone()).is_some());
         assert_eq!(model.pairing_view().status, in_progress);
@@ -8078,6 +8162,46 @@ mod tests {
             }
         );
         assert!(approvals_view(&f).items.is_empty());
+    }
+
+    #[test]
+    fn trust_and_approve_queues_its_rules_and_the_approval_as_one_write() {
+        let mut f = Fixture::paired();
+        let sid = f.session("/srv/a");
+        let approval = ApprovalId::new();
+        f.log(sid, vec![approval_requested(approval, None)]);
+        f.dispatch(Action::Navigate(Route::Approvals));
+        f.load_approvals(sid);
+        let trust = |rules: Vec<Vec<String>>| Action::TrustAndApprove {
+            session_id: sid,
+            id: approval,
+            rules,
+        };
+        assert!(f.dispatch(trust(Vec::new())).is_empty());
+        assert!(f.dispatch(trust(vec![vec![String::new()]])).is_empty());
+
+        let effects = f.dispatch(trust(vec![vec!["git".into()], vec!["make".into()]]));
+        let [
+            Effect::EnqueueAll(commands),
+            Effect::Owner(OwnerRequest::OutboxChanged),
+        ] = effects.as_slice()
+        else {
+            panic!("expected one write and an outbox wake-up, got {effects:?}");
+        };
+        let kinds: Vec<_> = commands.iter().map(|command| &command.kind).collect();
+        let rule = |word: &str| CommandKind::SetSafetyRule {
+            session_id: sid,
+            words: vec![word.into()],
+            on: true,
+        };
+        let approve = CommandKind::ResolveApproval {
+            id: approval,
+            decision: Decision::Approve,
+            rule: None,
+        };
+        assert_eq!(kinds, [&rule("git"), &rule("make"), &approve]);
+        assert!(approvals_view(&f).items.is_empty());
+        assert!(f.dispatch(trust(vec![vec!["git".into()]])).is_empty());
     }
 
     #[test]
@@ -9351,7 +9475,7 @@ mod tests {
             f.dispatch(Action::Discard(command.id)),
             [
                 Effect::WithdrawAll(vec![command.id]),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(changes(&f).is_empty());
@@ -9396,7 +9520,7 @@ mod tests {
             f.dispatch(Action::Discard(second.id)),
             [
                 Effect::WithdrawAll(vec![first.id, second.id]),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(changes(&f).is_empty());
@@ -9442,7 +9566,7 @@ mod tests {
             effects,
             vec![
                 Effect::WithdrawAll(vec![clear.id]),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let left: Vec<CommandId> = f.model.outbox.iter().map(|e| e.command.id).collect();
@@ -12051,7 +12175,7 @@ mod tests {
                     files: None,
                 },
                 Effect::SaveDraft((id, ComposerMode::Agent), None),
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(f.list_view().creating.is_empty());
@@ -12108,7 +12232,7 @@ mod tests {
             effects[..3],
             [withdraw(create.id), withdraw(one.id), withdraw(two.id)]
         );
-        assert_eq!(effects[6], Effect::Request(Request::OutboxChanged));
+        assert_eq!(effects[6], Effect::Owner(OwnerRequest::OutboxChanged));
         let requeued: Vec<Command> = effects[3..]
             .iter()
             .filter_map(|effect| match effect {
@@ -12202,7 +12326,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let view = f.session_view();
@@ -12234,7 +12358,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(pending(&f), Vec::new());
@@ -12251,7 +12375,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(pending(&f), Vec::new());
@@ -12676,7 +12800,7 @@ mod tests {
                     images: Some((sid, vec![a.sha256, b.sha256, c.sha256])),
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
                 Effect::Request(Request::DraftImagesChanged),
             ]
         );
@@ -12731,7 +12855,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(draft_images(&f).is_empty());
@@ -12850,7 +12974,7 @@ mod tests {
         });
         let [
             Effect::Enqueue(command, files),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ] = &effects[..]
         else {
             panic!("expected enqueue + outbox wake-up, got {effects:?}");
@@ -12905,7 +13029,7 @@ mod tests {
                     images: None,
                     files: Some((sid, vec![a.clone()])),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
                 Effect::Request(Request::DraftImagesChanged),
             ]
         );
@@ -12946,7 +13070,7 @@ mod tests {
                     images: None,
                     files: Some((sid, vec![a.clone(), b.clone()])),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
                 Effect::Request(Request::DraftImagesChanged),
             ]
         );
@@ -13015,7 +13139,7 @@ mod tests {
                     id: command.id,
                     replaces: vec![(0, found)],
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let (files, outgoing) = pending_item(&f, command.id);
@@ -13135,7 +13259,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(pending(&f), Vec::new());
@@ -13263,7 +13387,7 @@ mod tests {
                     images: Some((created_id(&command), Vec::new())),
                     files: Some((created_id(&command), Vec::new())),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert!(f.list_view().creating.is_empty());
@@ -13514,7 +13638,7 @@ mod tests {
         // Searched like the session's own.
         let timeline = f.session_view().timeline;
         let hits = |text: &str| -> Vec<usize> {
-            crate::engine::search::find(
+            crate::engine::search::find_in_timeline(
                 &timeline,
                 &crate::engine::search::Query::new(text),
                 &mut |_| None,
@@ -13861,7 +13985,7 @@ mod tests {
                     images: Some((created_id(&refused), Vec::new())),
                     files: Some((created_id(&refused), Vec::new())),
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(discardable(&f), vec![("/srv/new".to_owned(), false)]);
@@ -16097,7 +16221,7 @@ mod tests {
         // The engine answers so while the link is down.
         let req = list_conversations(&mut f).unwrap();
         f.model
-            .conversations_listed(req, Err(crate::workdir::not_connected()));
+            .conversations_listed(req, Err(crate::transport::TransportError::not_connected()));
         assert_eq!(picker(&f).status, offline);
         let req = list_conversations(&mut f).unwrap();
         f.model
@@ -16135,7 +16259,7 @@ mod tests {
     /// This device's storage request among `effects`, if one is asked.
     fn device_req(effects: &[Effect]) -> Option<u64> {
         effects.iter().find_map(|effect| match effect {
-            Effect::Request(Request::DeviceStorage { req }) => Some(*req),
+            Effect::Owner(OwnerRequest::DeviceStorage { req }) => Some(*req),
             _ => None,
         })
     }
@@ -16292,7 +16416,7 @@ mod tests {
     fn device_reclaim_req(effects: &[Effect]) -> Option<u64> {
         match effects {
             [] => None,
-            [Effect::Request(Request::ReclaimDeviceStorage { req })] => Some(*req),
+            [Effect::Owner(OwnerRequest::ReclaimDeviceStorage { req })] => Some(*req),
             other => panic!("expected a device reclaim request, got {other:?}"),
         }
     }
@@ -16646,7 +16770,7 @@ mod tests {
 
     /// The first request the answer asks: the screen's own, before this
     /// device's storage report that a storage refresh asks with it.
-    fn accept(f: &mut Fixture, id: CommandId, seq: u64) -> Option<Request> {
+    fn accept(f: &mut Fixture, id: CommandId, seq: u64) -> Option<Ask> {
         f.model
             .command_result(id, CommandResult::Accepted { seq: Seq(seq) }, Utc::now())
             .into_iter()
@@ -16681,7 +16805,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let left: Vec<CommandId> = f.model.outbox.iter().map(|e| e.command.id).collect();
@@ -16800,7 +16924,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         assert_eq!(storage_view(&f).pending, HashMap::new());
@@ -16815,7 +16939,7 @@ mod tests {
         let first = storage_req(&f.dispatch(Action::Navigate(Route::Storage))).unwrap();
 
         let delete = queued(&f.dispatch(Action::DeleteBlob(BlobId::new())));
-        let Some(Request::Storage { req }) = accept(&mut f, delete.id, 5) else {
+        let Some(Ask::Engine(Request::Storage { req })) = accept(&mut f, delete.id, 5) else {
             panic!("expected a storage request");
         };
         assert_ne!(req, first);
@@ -16842,7 +16966,7 @@ mod tests {
         let cropped = queued(&f.dispatch(crop(BlobId::new())));
         assert!(matches!(
             accept(&mut f, cropped.id, 7),
-            Some(Request::Storage { .. })
+            Some(Ask::Engine(Request::Storage { .. }))
         ));
 
         // Closed, nothing is asked.
@@ -16926,7 +17050,7 @@ mod tests {
         let at = f.events.len() as u64 + 1;
         assert!(matches!(
             accept(&mut f, delete.id, at),
-            Some(Request::Storage { .. })
+            Some(Ask::Engine(Request::Storage { .. }))
         ));
         assert!(storage_view(&f).pending.contains_key(&mine));
         f.log_commands(
@@ -17542,7 +17666,7 @@ mod tests {
         assert_eq!(f.session_view().context, a, "viewing moves no message");
         assert_eq!(texts(&f), ["b1", "interrupted"], "B's late end is B's");
         let find = |f: &Fixture, q: &str| {
-            crate::engine::search::find(
+            crate::engine::search::find_in_timeline(
                 &f.session_view().timeline,
                 &crate::engine::search::Query::new(q),
                 &mut |_| None,
@@ -17669,7 +17793,7 @@ mod tests {
         let [
             Effect::Enqueue(clear, _),
             Effect::Enqueue(moved, _),
-            Effect::Request(Request::OutboxChanged),
+            Effect::Owner(OwnerRequest::OutboxChanged),
         ] = &effects[..]
         else {
             panic!("expected a clear, then a move, then one wake-up: {effects:?}");
@@ -17795,7 +17919,7 @@ mod tests {
             "the clear's divider, then the move's"
         );
         let find = |f: &Fixture, q: &str| {
-            crate::engine::search::find(
+            crate::engine::search::find_in_timeline(
                 &f.session_view().timeline,
                 &crate::engine::search::Query::new(q),
                 &mut |_| None,
@@ -18001,7 +18125,7 @@ mod tests {
                     images: None,
                     files: None,
                 },
-                Effect::Request(Request::OutboxChanged),
+                Effect::Owner(OwnerRequest::OutboxChanged),
             ]
         );
         let row = context_row(&f, start);
@@ -18231,7 +18355,7 @@ mod tests {
         let found = |f: &Fixture| -> Vec<String> {
             let view = f.session_view();
             let query = crate::engine::search::Query::new("needle");
-            crate::engine::search::find(&view.timeline, &query, &mut |_| None)
+            crate::engine::search::find_in_timeline(&view.timeline, &query, &mut |_| None)
                 .hits
                 .into_iter()
                 .map(|hit| match &view.timeline[hit.index] {
@@ -18763,7 +18887,7 @@ mod tests {
         }
 
         fn not_connected() -> String {
-            crate::workdir::not_connected().to_string()
+            crate::transport::TransportError::not_connected().to_string()
         }
 
         #[test]
@@ -18874,7 +18998,7 @@ mod tests {
 
         #[test]
         fn workdir_a_failed_log_keeps_the_stored_log() {
-            let live = Live::new();
+            let mut live = Live::new();
             live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -19668,7 +19792,7 @@ mod tests {
             }
 
             /// Dispatches `action`; the one workdir read it asks for.
-            fn asked(&self, action: Action) -> (u64, WorkdirAsk) {
+            fn asked(&mut self, action: Action) -> (u64, WorkdirAsk) {
                 self.core.dispatch(action).unwrap();
                 match &self.requests()[..] {
                     [Request::Workdir { req, ask }] => (*req, ask.clone()),
@@ -19704,7 +19828,7 @@ mod tests {
         /// storage screen asks again all the same.
         #[test]
         fn a_blob_delete_the_log_settles_refreshes_an_open_storage_screen() {
-            let live = Live::new();
+            let mut live = Live::new();
             live.core
                 .dispatch(Action::Navigate(Route::Storage))
                 .unwrap();
@@ -19765,7 +19889,7 @@ mod tests {
 
         #[test]
         fn workdir_a_transport_error_and_a_failed_keep_the_stored_snapshot() {
-            let live = Live::new();
+            let mut live = Live::new();
             let diff = blob(10);
             let set = changes(vec![changed(
                 "a.rs",
@@ -19808,7 +19932,7 @@ mod tests {
 
         #[test]
         fn workdir_a_stale_answer_reaches_neither_model_nor_store() {
-            let live = Live::new();
+            let mut live = Live::new();
             let (old, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -19843,7 +19967,7 @@ mod tests {
 
         #[test]
         fn workdir_an_available_blob_survives_a_refresh_with_the_same_id() {
-            let live = Live::new();
+            let mut live = Live::new();
             let content = blob(4);
             let answer = file("a.txt", FileBody::Blob(content.clone()));
             let (req, ask) = live.asked(Action::OpenWorkdir {
@@ -19888,7 +20012,7 @@ mod tests {
 
         #[test]
         fn workdir_a_refresh_purges_what_nothing_names_any_more() {
-            let live = Live::new();
+            let mut live = Live::new();
             let (old, new) = (blob(3), blob(4));
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
@@ -19935,7 +20059,7 @@ mod tests {
         /// the current registration's lease still reports.
         #[test]
         fn workdir_refreshes_keep_only_the_leases_of_blobs_still_there() {
-            let live = Live::new();
+            let mut live = Live::new();
             let recurring = blob(3);
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
@@ -19951,7 +20075,8 @@ mod tests {
                 .workdir_answered(req, ask.clone(), Ok(diff(&recurring)))
                 .unwrap();
             let (_, first) = live.seam.leased_blob(recurring.id).unwrap().unwrap();
-            let held = || crate::client::lock(&live.core.shared.state).leases_held();
+            let shared = std::sync::Arc::clone(&live.core.shared);
+            let held = || crate::client::lock(&shared.state).leases_held();
             assert_eq!(held(), 1);
 
             for round in 0..50 {
@@ -20023,7 +20148,7 @@ mod tests {
         /// none.
         #[test]
         fn a_long_messages_blob_shows_and_its_delete_too() {
-            let live = Live::new();
+            let mut live = Live::new();
             let other = DeviceId::new();
             let (agent, imported) = (blob(40_000), blob(30_000));
             let event = |kind| Event {
@@ -20117,7 +20242,7 @@ mod tests {
         /// event's blob through the fate. The store and the model agree.
         #[test]
         fn blob_fates_purge_through_the_seam_and_show_in_the_views() {
-            let live = Live::new();
+            let mut live = Live::new();
             let me = crate::client::lock(&live.core.shared.state)
                 .model
                 .device()
@@ -20251,7 +20376,7 @@ mod tests {
         fn blob_fates_a_held_blob_waits_for_its_local_crop() {
             use crate::model::PendingCrop;
 
-            let live = Live::new();
+            let mut live = Live::new();
             let by = DeviceId::new();
             let (one, two) = (blob(400), blob(800));
             let result = |output: &BlobRef| ToolResult {
@@ -20401,7 +20526,7 @@ mod tests {
         #[test]
         fn workdir_an_answer_for_a_session_gone_writes_no_row() {
             // Deleted from this device while the read was in flight.
-            let live = Live::new();
+            let mut live = Live::new();
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -20441,7 +20566,7 @@ mod tests {
             assert!(live.seam.blob(content.id).unwrap().is_none());
 
             // Re-paired with another server while the read was in flight.
-            let live = Live::new();
+            let mut live = Live::new();
             let (req, ask) = live.asked(Action::OpenWorkdir {
                 session_id: live.session,
             });
@@ -20456,7 +20581,7 @@ mod tests {
 
         #[test]
         fn workdir_eager_never_queues_a_workdir_blob_but_opening_its_pane_wants_it() {
-            let live = Live::new();
+            let mut live = Live::new();
             live.core
                 .dispatch(Action::SetBlobPolicy(BlobPolicy::Eager))
                 .unwrap();
@@ -20520,7 +20645,7 @@ mod tests {
             use super::*;
 
             /// A tool output in the live session, opened on its crop page.
-            fn opened(live: &Live, output: &BlobRef) {
+            fn opened(live: &mut Live, output: &BlobRef) {
                 live.seam
                     .apply_events(&EventBatch {
                         from: Seq(2),
@@ -20586,12 +20711,12 @@ mod tests {
             /// off the model, with a stale count dropped.
             #[test]
             fn crop_page_downloads_nothing_then_counts_what_it_downloads() {
-                let live = Live::new();
+                let mut live = Live::new();
                 live.core
                     .dispatch(Action::SetBlobPolicy(BlobPolicy::OnDemand))
                     .unwrap();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 assert!(
                     !live.requests().iter().any(|r| matches!(
                         r,
@@ -20667,9 +20792,9 @@ mod tests {
             /// returns there.
             #[test]
             fn crop_page_is_gone_once_its_blob_is_deleted_elsewhere() {
-                let live = Live::new();
+                let mut live = Live::new();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 // `opened` passes through the session; open from storage.
                 live.core
                     .dispatch(Action::Navigate(Route::Storage))
@@ -20714,9 +20839,9 @@ mod tests {
             /// back returns to that list, never to the blob's session.
             #[test]
             fn crop_page_opened_from_a_list_goes_back_to_it() {
-                let live = Live::new();
+                let mut live = Live::new();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 live.core
                     .dispatch(Action::Navigate(Route::ArchivedSessions))
                     .unwrap();
@@ -20751,9 +20876,9 @@ mod tests {
                         .count()
                 };
 
-                let live = Live::new();
+                let mut live = Live::new();
                 let output = blob(16);
-                opened(&live, &output);
+                opened(&mut live, &output);
                 live.core
                     .dispatch(Action::CropBlob {
                         blob: BlobId::new(),

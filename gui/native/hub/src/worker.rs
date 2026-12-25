@@ -3,7 +3,8 @@
 //!
 //! It is also the replica's one writer of what the link, the outbox and page
 //! answers bring: the engine's reports arrive as [`Request::Sync`] and go to
-//! the [`SyncInbox`] it owns.
+//! the [`SyncInbox`] it owns. What the core asks of its owner arrives as
+//! [`Request::Owner`], without passing through the engine.
 //!
 //! - [`Worker::answer`]: a request in, the signals it sends out.
 //! - `worker/<page>.rs`: one page's mapping.
@@ -13,7 +14,7 @@
 //! - [`forward`]: a page's Dart channel into the worker's queue.
 //! - [`thread`]: the thread and its queue.
 
-mod alerts;
+pub(crate) mod alerts;
 mod approvals;
 pub(crate) mod crop;
 mod follow;
@@ -44,6 +45,7 @@ pub use session::shown_bytes;
 use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use chrono::Local;
 use rinf::RustSignal;
 use skywave_pages::alerts::Alerts;
 use skywave_pages::pages::approvals::ApprovalsPage;
@@ -63,19 +65,19 @@ use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::workdir::WorkdirPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Action, Core, Db, PageAnswer, SyncInbox, SyncReport};
+use skywave_replica::{Action, Core, OwnerRequest, PageAnswer, SessionId, SyncInbox, SyncReport};
 
 use crate::signals::{
-    AlertShown, ApprovalsIntent, ApprovalsShown, Booted, CropIntent, CropShown, LinkIntent,
-    LinkShown, NotificationsIntent, NotificationsShown, PairingIntent, PairingShown,
-    PlatformEffect, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
+    AlertShown, ApprovalsIntent, ApprovalsShown, BackgroundServiceShown, Booted, CropIntent,
+    CropShown, LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent,
+    PairingShown, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
     SessionInfoIntent, SessionInfoShown, SessionIntent, SessionShown, SessionsIntent,
     SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, UsageIntent,
     UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent,
     WorktreesShown,
 };
 
-pub(crate) use thread::{WorkerThread, sync_reports};
+pub(crate) use thread::{WorkerThread, owner_requests, sync_reports};
 
 /// One thing the worker is asked to do. Each page that moves adds its
 /// intents.
@@ -90,14 +92,21 @@ pub(crate) enum Request {
     RetryNow,
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
+    /// The core asks its owner for work of its own: the outbox's next
+    /// command, or a step of reading or reclaiming this device's storage.
+    Owner(OwnerRequest),
     /// A minute passed: what says how long ago something was may be out of
     /// date.
     Tick,
     /// The time [`Worker::next_wake`] asked for came, at the instant given:
     /// what waited on a pause is due, a draft or a read mark.
     Wake(Instant),
-    /// The hub is closing: save what must be saved. The last request, but
-    /// for what sync may still report.
+    /// Search the next session of the search page's search. Queued by no
+    /// one: the thread asks for it while nothing else waits
+    /// ([`Worker::due_step`]).
+    SearchStep,
+    /// The hub is closing: save what must be saved, drop the search under
+    /// way. The last request, but for what sync may still report.
     Stop,
     Approvals(ApprovalsIntent),
     Crop(CropIntent),
@@ -143,8 +152,8 @@ pub(crate) enum Out {
     UsageLimits(UsageLimitsShown),
     Workdir(WorkdirShown),
     Worktrees(WorktreesShown),
-    /// Of no page: the background service.
-    Effect(PlatformEffect),
+    /// Of no page: what the preferences ask of the background service.
+    BackgroundService(BackgroundServiceShown),
     #[cfg(test)]
     Probe(probe::ProbeShown),
     #[cfg(test)]
@@ -173,7 +182,7 @@ impl Out {
             Out::UsageLimits(shown) => shown.send_signal_to_dart(),
             Out::Workdir(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
-            Out::Effect(effect) => effect.send_signal_to_dart(),
+            Out::BackgroundService(shown) => shown.send_signal_to_dart(),
             // No Dart side.
             #[cfg(test)]
             Out::Probe(_) | Out::Echo(_) => {}
@@ -184,18 +193,15 @@ impl Out {
 /// What more than one page uses, lent to a page for one call.
 #[derive(Debug)]
 pub(crate) struct Shared {
-    /// The replica, which the head shows too until no page is left there.
-    /// Gone with the worker, before the core closes.
+    /// The replica: every page reads it, and a page that writes is lent it
+    /// `&mut` for that call. Gone with the worker, before the core closes.
     core: Core,
     /// What the user chose on this device.
     preferences: Preferences,
-    /// The core's one connection: each concept and page store keeps a clone.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page that moved stores"))]
-    db: Db,
 }
 
 /// Every page's controller.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Pages {
     approvals: ApprovalsPage,
     crop: CropPage,
@@ -219,6 +225,35 @@ pub(crate) struct Pages {
     echo: probe::EchoPage,
 }
 
+impl Pages {
+    /// Every page, closed. The session pages are given the ids their first
+    /// New session here starts.
+    fn new() -> Pages {
+        Pages {
+            approvals: ApprovalsPage::default(),
+            crop: CropPage::default(),
+            link: LinkPage::default(),
+            notifications: NotificationsPage::default(),
+            pairing: PairingPage::default(),
+            search: SearchPage::new(Local),
+            server_addresses: ServerAddressesPage::default(),
+            session: SessionPage::new(SessionId::new()),
+            session_info: SessionInfoPage::default(),
+            sessions: SessionsPage::new(SessionId::new(), Local),
+            settings: SettingsPage::new(skywave_version::VERSION),
+            storage: StoragePage::default(),
+            usage: UsagePage::new(Local),
+            usage_limits: UsageLimitsPage::default(),
+            workdir: WorkdirPage::default(),
+            worktrees: WorktreesPage::default(),
+            #[cfg(test)]
+            probe: probe::ProbePage::default(),
+            #[cfg(test)]
+            echo: probe::EchoPage::default(),
+        }
+    }
+}
+
 /// Owns every shared concept, every page and the replica's side of sync.
 #[derive(Debug)]
 pub(crate) struct Worker {
@@ -233,7 +268,7 @@ pub(crate) struct Worker {
     /// a change last looked; `None` before the first request, so that the
     /// first looks at the replica as it opened.
     seen_changes: Option<u64>,
-    clock: Clock,
+    clock: WallClock,
     /// Whether the app is on screen. Off it the system may kill the app at
     /// any time, so nothing may wait to be saved.
     on_screen: bool,
@@ -242,17 +277,13 @@ pub(crate) struct Worker {
 impl Worker {
     /// A worker with every page closed, over `core` and the `preferences`
     /// stored in it, the app on screen.
-    pub(crate) fn new(core: Core, preferences: Preferences, clock: Clock) -> Worker {
+    pub(crate) fn new(core: Core, preferences: Preferences, clock: WallClock) -> Worker {
         Worker {
-            inbox: SyncInbox::new(core.seam()),
+            inbox: SyncInbox::new(&core),
             alerts: Alerts::default(),
             seen_changes: None,
-            shared: Shared {
-                db: core.db(),
-                core,
-                preferences,
-            },
-            pages: Pages::default(),
+            shared: Shared { core, preferences },
+            pages: Pages::new(),
             clock,
             on_screen: true,
         }
@@ -272,6 +303,9 @@ impl Worker {
         } else {
             Instant::now()
         };
+        // The wall clock, once per request: the request's page and every
+        // page it moves see one time.
+        let clock = self.clock.read();
         let (shared, pages) = (&mut self.shared, &mut self.pages);
         let mut outs = match request {
             Request::OnScreen(on_screen) => {
@@ -288,8 +322,12 @@ impl Worker {
                 session::wake(shared, &mut pages.session, now);
                 Vec::new()
             }
+            Request::SearchStep => search::step(shared, &mut pages.search, clock)
+                .into_iter()
+                .collect(),
             Request::Stop => {
                 session::away(shared, &mut pages.session, now);
+                pages.search.stop();
                 Vec::new()
             }
             Request::Booted => {
@@ -307,15 +345,11 @@ impl Worker {
             Request::Sync(SyncReport::Answer {
                 req,
                 answer: PageAnswer::Dirs(result),
-            }) => {
-                sessions::directories_listed(shared, &mut pages.sessions, req, result, self.clock)
-            }
+            }) => sessions::directories_listed(shared, &mut pages.sessions, req, result, clock),
             Request::Sync(SyncReport::Answer {
                 req,
                 answer: PageAnswer::Conversations(result),
-            }) => {
-                sessions::conversations_listed(shared, &mut pages.sessions, req, result, self.clock)
-            }
+            }) => sessions::conversations_listed(shared, &mut pages.sessions, req, result, clock),
             Request::Sync(SyncReport::Answer {
                 req,
                 answer: PageAnswer::Worktrees(result),
@@ -330,10 +364,6 @@ impl Worker {
             }) => storage::reclaimed(shared, &mut pages.storage, req, result),
             Request::Sync(SyncReport::Answer {
                 req,
-                answer: PageAnswer::DeviceStorage(result),
-            }) => storage::device_read(shared, &mut pages.storage, req, result),
-            Request::Sync(SyncReport::Answer {
-                req,
                 answer: PageAnswer::LinesIndexed(result),
             }) => crop::indexed(shared, &mut pages.crop, req, result)
                 .into_iter()
@@ -346,21 +376,39 @@ impl Worker {
                 .collect(),
             Request::Sync(SyncReport::Answer {
                 req,
-                answer: PageAnswer::Searched(result),
-            }) => search::searched(shared, &mut pages.search, req, result, self.clock)
-                .into_iter()
-                .collect(),
-            Request::Sync(SyncReport::Answer {
-                req,
                 answer: PageAnswer::AttachmentPrepared(result),
             }) => session::attachment_prepared(shared, &mut pages.session, req, result, now)
                 .into_iter()
                 .collect(),
-            Request::Sync(SyncReport::ReclaimDeviceSpace { req }) => {
+            // Kept in the replica, which the pages that show it follow.
+            Request::Sync(
+                report @ (SyncReport::Link { .. }
+                | SyncReport::LinkStopped { .. }
+                | SyncReport::Pairing(_)
+                | SyncReport::Blob { .. }
+                | SyncReport::BlobQueue(_)
+                | SyncReport::Answer {
+                    answer:
+                        PageAnswer::UsageLimits(_)
+                        | PageAnswer::LoginStarted(_)
+                        | PageAnswer::LoginFinished(_)
+                        | PageAnswer::Workdir { .. }
+                        | PageAnswer::Pushed { .. }
+                        | PageAnswer::Transcribed(_),
+                    ..
+                }),
+            ) => {
+                self.inbox.take(report);
+                Vec::new()
+            }
+            Request::Owner(OwnerRequest::ReclaimDeviceStorage { req }) => {
                 storage::reclaim_step(shared, &mut pages.storage, req)
             }
-            Request::Sync(report) => {
-                self.inbox.take(report);
+            Request::Owner(OwnerRequest::DeviceStorage { req }) => {
+                storage::device_step(shared, &mut pages.storage, req)
+            }
+            Request::Owner(request @ OwnerRequest::OutboxChanged) => {
+                self.inbox.serve(request);
                 Vec::new()
             }
             Request::Tick => Vec::new(),
@@ -368,16 +416,14 @@ impl Worker {
             Request::Crop(intent) => crop::handle(shared, &mut pages.crop, intent)
                 .into_iter()
                 .collect(),
-            Request::Link(intent) => link::handle(shared, &mut pages.link, intent, self.clock),
+            Request::Link(intent) => link::handle(shared, &mut pages.link, intent, clock),
             Request::Notifications(intent) => {
                 notifications::handle(shared, &mut pages.notifications, intent)
             }
             Request::Pairing(intent) => pairing::handle(shared, &mut pages.pairing, intent),
-            Request::Search(intent) => {
-                search::handle(shared, &mut pages.search, intent, self.clock)
-                    .into_iter()
-                    .collect()
-            }
+            Request::Search(intent) => search::handle(shared, &mut pages.search, intent, clock)
+                .into_iter()
+                .collect(),
             Request::ServerAddresses(intent) => {
                 server_addresses::handle(shared, &mut pages.server_addresses, intent)
             }
@@ -385,25 +431,23 @@ impl Worker {
                 session::handle(shared, &mut pages.session, intent, now, !self.on_screen)
             }
             Request::SessionInfo(intent) => {
-                session_info::handle(shared, &mut pages.session_info, intent, self.clock)
+                session_info::handle(shared, &mut pages.session_info, intent, clock)
             }
             Request::Sessions(intent) => {
-                sessions::handle(shared, &mut pages.sessions, intent, self.clock)
+                sessions::handle(shared, &mut pages.sessions, intent, clock)
             }
             Request::Settings(intent) => {
-                settings::handle(shared, &mut pages.settings, intent, self.clock)
+                settings::handle(shared, &mut pages.settings, intent, clock)
             }
             Request::Storage(intent) => storage::handle(shared, &mut pages.storage, intent),
-            Request::Usage(intent) => usage::handle(shared, &mut pages.usage, intent, self.clock),
+            Request::Usage(intent) => usage::handle(shared, &mut pages.usage, intent, clock),
             Request::UsageLimits(intent) => {
-                usage_limits::handle(shared, &mut pages.usage_limits, intent, self.clock)
+                usage_limits::handle(shared, &mut pages.usage_limits, intent, clock)
             }
-            Request::Workdir(intent) => {
-                workdir::handle(shared, &mut pages.workdir, intent, self.clock)
-            }
+            Request::Workdir(intent) => workdir::handle(shared, &mut pages.workdir, intent, clock),
             Request::Worktrees(intent) => worktrees::handle(shared, &mut pages.worktrees, intent),
             #[cfg(test)]
-            Request::Probe(intent) => probe::handle(shared, &mut pages.probe, intent, self.clock),
+            Request::Probe(intent) => probe::handle(shared, &mut pages.probe, intent, clock),
             #[cfg(test)]
             Request::Echo(intent) => probe::handle_echo(shared, &mut pages.echo, intent),
         };
@@ -412,15 +456,17 @@ impl Worker {
         if session::mark_due(shared, &mut pages.session, now) {
             followers.read_marked();
         }
-        // Read before the follows: a page's look that asks for more, as the
-        // workdir's for a file's content, is found at the next request.
+        // Read before the follows: a page that follows the change by asking
+        // for more, as the workdir's for a file's content or the session's
+        // for a download, is found at the next request.
         let changes = shared.core.changes();
         let changed = self.seen_changes != Some(changes);
         self.seen_changes = Some(changes);
         if changed {
             followers.replica_changed();
+            follow::changed(shared, pages, now);
         }
-        outs.extend(follow::refresh(followers, shared, pages, self.clock, now));
+        outs.extend(follow::refresh(followers, shared, pages, clock));
         if changed {
             outs.extend(alerts::synced(shared, &mut self.alerts));
         }
@@ -433,13 +479,24 @@ impl Worker {
     pub(crate) fn next_wake(&self, now: Instant) -> Option<Instant> {
         session::next_wake(&self.shared, &self.pages.session, now)
     }
+
+    /// Work to do while nothing is queued: [`Request::SearchStep`] while the
+    /// search page has a search under way. `None` while there is none.
+    pub(crate) fn due_step(&self) -> Option<Request> {
+        self.pages.search.searching().then_some(Request::SearchStep)
+    }
 }
 
-/// The wall clock in Unix seconds, read only by a request that needs the
-/// time, and once: a clock that can't be read fails that request and no
-/// other.
+/// The wall clock in Unix seconds, which the worker reads once per request
+/// (C5).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Clock(pub(crate) fn() -> Result<i64, ClockError>);
+pub(crate) struct WallClock(pub(crate) fn() -> Result<i64, ClockError>);
+
+/// The wall clock as one request read it: its page and every page it moves
+/// see this one time. A clock that can't be read fails only the operations
+/// that need the time.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clock(Result<i64, ClockError>);
 
 /// The system's clock can't be read as a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -451,22 +508,29 @@ impl fmt::Display for ClockError {
     }
 }
 
-impl Clock {
+impl WallClock {
     /// The system's clock.
-    pub(crate) const WALL: Clock = Clock(|| {
+    pub(crate) const WALL: WallClock = WallClock(|| {
         let since = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| ClockError)?;
         i64::try_from(since.as_secs()).map_err(|_| ClockError)
     });
 
-    /// Runs `op` at the time the clock reads. A clock that can't be read, or
-    /// `op` failing, gives the message the page shows.
+    /// The time now, for one request.
+    pub(crate) fn read(self) -> Clock {
+        Clock((self.0)())
+    }
+}
+
+impl Clock {
+    /// Runs `op` at the time the request read. A clock that couldn't be
+    /// read, or `op` failing, gives the message the page shows.
     pub(crate) fn run<T, E: fmt::Display>(
         self,
         op: impl FnOnce(i64) -> Result<T, E>,
     ) -> Result<T, String> {
-        let now = (self.0)().map_err(|error| error.to_string())?;
+        let now = self.0.map_err(|error| error.to_string())?;
         op(now).map_err(|error| error.to_string())
     }
 }
@@ -484,8 +548,8 @@ pub(crate) mod tests {
     use skywave_replica::{
         Action, BlobAnswer, BlobAsk, BlobQueueChange, BlobStatus, ConnectionId, ContextId, Core,
         DeviceId, LinkOrder, LinkReport, OutboxStatus, PROTOCOL_VERSION, PageAnswer, PairError,
-        Paired, PairedCredentials, PairedLink, PushState, Request as CoreRequest, Route, Screen,
-        SendOutcome, Seq, SessionId, TranscriptionState, TransportError, workdir::PushOutcome,
+        Paired, PairedCredentials, PairedLink, PushOutcome, PushState, Request as CoreRequest,
+        SendOutcome, Seq, SessionId, TranscriptionState, TransportError, WorkdirPane,
     };
 
     use super::probe::{EchoIntent, EchoShown, ProbeIntent, ProbeShown};
@@ -496,14 +560,14 @@ pub(crate) mod tests {
     }
 
     /// Reads 1, then 2, and so on, from each [`worker`] on.
-    const COUNTING: Clock = Clock(|| {
+    const COUNTING: WallClock = WallClock(|| {
         READS.with(|reads| {
             reads.set(reads.get() + 1);
             Ok(reads.get())
         })
     });
 
-    const BROKEN: Clock = Clock(|| Err(ClockError));
+    const BROKEN: WallClock = WallClock(|| Err(ClockError));
 
     /// The core a worker is tested over: no engine serves it.
     pub(crate) struct Replica {
@@ -518,12 +582,12 @@ pub(crate) mod tests {
             Replica { _dir: dir, core }
         }
 
-        pub(crate) fn worker(&self, clock: Clock) -> Worker {
+        pub(crate) fn worker(&self, clock: WallClock) -> Worker {
             self.worker_with(clock, false)
         }
 
         /// A worker on a device that has the background service or not.
-        pub(crate) fn worker_with(&self, clock: Clock, background_service: bool) -> Worker {
+        pub(crate) fn worker_with(&self, clock: WallClock, background_service: bool) -> Worker {
             let preferences =
                 Preferences::open(self.core.db(), self._dir.path(), background_service);
             Worker::new(self.core.clone(), preferences, clock)
@@ -537,7 +601,7 @@ pub(crate) mod tests {
 
     /// A worker for tests of its pages, whose tables are the connection's
     /// own: the replica's directory may go.
-    fn worker(clock: Clock) -> Worker {
+    fn worker(clock: WallClock) -> Worker {
         READS.set(0);
         Replica::new().worker(clock)
     }
@@ -558,7 +622,7 @@ pub(crate) mod tests {
         assert_eq!(
             worker.answer(Request::Probe(ProbeIntent::Add)),
             [
-                Out::Probe(ProbeShown::Count { count: 1, at: 2 }),
+                Out::Probe(ProbeShown::Count { count: 1, at: 3 }),
                 Out::Echo(EchoShown { count: 1 }),
             ]
         );
@@ -572,19 +636,22 @@ pub(crate) mod tests {
         assert_eq!(worker.answer(Request::Echo(EchoIntent::Close)), []);
         assert_eq!(
             worker.answer(Request::Probe(ProbeIntent::Add)),
-            [Out::Probe(ProbeShown::Count { count: 1, at: 2 })]
+            [Out::Probe(ProbeShown::Count { count: 1, at: 4 })]
         );
     }
 
     #[test]
-    fn the_clock_is_read_once_and_only_by_a_request_that_needs_it() {
+    fn the_pages_one_request_moves_see_the_time_it_read() {
         let mut worker = worker(COUNTING);
-        open_probe(&mut worker);
-        assert_eq!(READS.get(), 1);
-        worker.answer(Request::Probe(ProbeIntent::Close));
-        worker.answer(Request::OnScreen(false));
-        worker.answer(Request::Stop);
-        assert_eq!(READS.get(), 1);
+        worker.answer(Request::Settings(SettingsIntent::Open {
+            epoch: 0,
+            visit: 1,
+        }));
+        worker.answer(Request::Usage(UsageIntent::Open { epoch: 0, visit: 1 }));
+        assert_eq!(READS.get(), 2);
+        // A minute passing moves both pages, which read the clock once.
+        worker.answer(Request::Tick);
+        assert_eq!(READS.get(), 3);
     }
 
     #[test]
@@ -616,6 +683,7 @@ pub(crate) mod tests {
     pub(crate) struct Synced {
         pub(crate) replica: Replica,
         pub(crate) requests: Receiver<CoreRequest>,
+        pub(crate) owner: Receiver<OwnerRequest>,
         pub(crate) worker: Worker,
     }
 
@@ -643,6 +711,7 @@ pub(crate) mod tests {
                 .unwrap();
             Synced {
                 requests: seam.take_requests().unwrap(),
+                owner: seam.take_owner_requests().unwrap(),
                 worker: replica.worker(COUNTING),
                 replica,
             }
@@ -738,7 +807,7 @@ pub(crate) mod tests {
             worktree: None,
         };
         synced.replica.core.dispatch(create).unwrap();
-        let outbox_changed = Request::Sync(SyncReport::OutboxChanged);
+        let outbox_changed = Request::Owner(OwnerRequest::OutboxChanged);
         assert_eq!(synced.worker.answer(outbox_changed), []);
         let claimed = seam.pending_outbox().unwrap().remove(0);
         assert_eq!((claimed.status, claimed.tries), (OutboxStatus::Sending, 1));
@@ -778,8 +847,8 @@ pub(crate) mod tests {
     fn a_page_answer_is_written_by_the_worker() {
         let mut synced = Synced::new();
         synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
-        let core = synced.replica.core.clone();
-        core.dispatch(Action::Navigate(Route::UsageLimits)).unwrap();
+        let mut core = synced.replica.core.clone();
+        core.open_usage_limits();
         let asked = synced
             .requests
             .try_iter()
@@ -787,13 +856,13 @@ pub(crate) mod tests {
                 CoreRequest::UsageLimits { req } => Some(req),
                 _ => None,
             });
-        let waiting = core.screen();
+        let waiting = core.usage_limits();
         let report = SyncReport::Answer {
             req: asked.unwrap(),
             answer: PageAnswer::UsageLimits(Err(TransportError::BadStatus(503))),
         };
         assert_eq!(synced.worker.answer(Request::Sync(report)), []);
-        assert!(core.screen() != waiting, "the page shows the answer");
+        assert!(core.usage_limits() != waiting, "the page shows the answer");
     }
 
     fn answer(req: u64, answer: PageAnswer) -> Request {
@@ -832,11 +901,11 @@ pub(crate) mod tests {
     #[test]
     fn a_reclaim_runs_on_the_worker_then_the_storage_is_read() {
         let mut synced = Synced::new();
-        synced.requests.try_iter().for_each(drop);
-        let reclaim = SyncReport::ReclaimDeviceSpace { req: 7 };
-        assert_eq!(synced.worker.answer(Request::Sync(reclaim)), []);
-        let asked: Vec<_> = synced.requests.try_iter().collect();
-        assert_eq!(asked, [CoreRequest::DeviceStorage { req: 7 }]);
+        synced.owner.try_iter().for_each(drop);
+        let reclaim = OwnerRequest::ReclaimDeviceStorage { req: 7 };
+        assert_eq!(synced.worker.answer(Request::Owner(reclaim)), []);
+        let asked: Vec<_> = synced.owner.try_iter().collect();
+        assert_eq!(asked, [OwnerRequest::DeviceStorage { req: 7 }]);
     }
 
     /// A push and a transcription, each asked for by the open session's page
@@ -863,7 +932,7 @@ pub(crate) mod tests {
             from: Seq(1),
             events: vec![created],
         }));
-        let core = synced.replica.core.clone();
+        let mut core = synced.replica.core.clone();
         core.dispatch(Action::OpenSession(session_id)).unwrap();
         synced.requests.try_iter().for_each(drop);
 
@@ -895,19 +964,16 @@ pub(crate) mod tests {
         synced
             .worker
             .answer(answer(transcribe.unwrap(), transcribed));
-        let Screen::Session(view) = core.screen() else {
-            panic!("expected the session");
-        };
+        let composer = core.session_composer(session_id).unwrap();
         assert_eq!(
-            view.transcription,
+            composer.transcription,
             Some(TranscriptionState::Ready("the words".into()))
         );
 
         // A push shows on the workdir page.
-        core.dispatch(Action::OpenWorkdir { session_id }).unwrap();
-        let push_state = || match core.screen() {
-            Screen::Workdir(view) => view.pushes[0].state.clone(),
-            other => panic!("expected the workdir, got {other:?}"),
+        let push_state = || {
+            let view = core.workdir(session_id, &WorkdirPane::Changes, "");
+            view.unwrap().pushes[0].state.clone()
         };
         let pushed = PageAnswer::Pushed {
             session: session_id,
@@ -995,6 +1061,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_wall_clock_reads_a_time_after_this_was_written() {
-        assert!(Clock::WALL.run(Ok::<_, ClockError>).unwrap() > 1_760_000_000);
+        assert!(WallClock::WALL.read().run(Ok::<_, ClockError>).unwrap() > 1_760_000_000);
     }
 }

@@ -35,6 +35,36 @@ const _revoked = RepairNoticeView(
   canRetry: false,
 );
 
+/// The session list on [kind], with one session.
+SessionsShownList listOf(ListKindView kind) => SessionsShownList(
+  plain: false,
+  list: kind,
+  canGoBack: kind != ListKindView.active,
+  rows: const [
+    SessionRowView(
+      sessionId: 's1',
+      title: 'fix the login',
+      renameInitial: '',
+      state: AgentState.idle,
+      marksState: false,
+      unread: 0,
+      hasDraft: false,
+      lastActivityLabel: '5 min ago',
+      archived: false,
+      delete: DeleteOfferViewNone(),
+      removable: false,
+      worktreeRemoved: false,
+    ),
+  ],
+  groups: const [
+    SessionGroupView(key: '', name: 'no directory', rows: [0]),
+  ],
+  creating: const [],
+  canCreate: kind == ListKindView.active,
+  marksArchived: kind == ListKindView.all,
+  nextSessionId: 'n1',
+);
+
 void main() {
   testWidgets('the navigator starts on the page the boot names', (
     tester,
@@ -88,12 +118,14 @@ void main() {
       const SessionsShownList(
         plain: false,
         list: ListKindView.active,
+        canGoBack: false,
         rows: [],
         groups: [],
         creating: [],
         emptyLabel: 'No sessions yet. Start one.',
         canCreate: true,
         marksArchived: false,
+        nextSessionId: 'n1',
       ),
     );
     await tester.pumpAndSettle();
@@ -394,7 +426,7 @@ void main() {
     expect(find.text('ask · Opus · high'), findsOneWidget);
   });
 
-  testWidgets('Escape is Back where Rust says it goes somewhere', (
+  testWidgets('Escape goes back one route where there is one', (
     tester,
   ) async {
     final routes = RouteStack();
@@ -733,34 +765,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(asked.single, isA<SessionsIntentOpen>());
       asked.clear();
-      shown.add(
-        const SessionsShownList(
-          plain: false,
-          list: ListKindView.active,
-          rows: [
-            SessionRowView(
-              sessionId: 's1',
-              title: 'fix the login',
-              renameInitial: '',
-              state: AgentState.idle,
-              unread: 0,
-              hasDraft: false,
-              lastActivityLabel: '5 min ago',
-              archived: false,
-              deletable: false,
-              deletableEverywhere: false,
-              removable: false,
-              worktreeRemoved: false,
-            ),
-          ],
-          groups: [
-            SessionGroupView(key: '', name: 'no directory', rows: [0]),
-          ],
-          creating: [],
-          canCreate: true,
-          marksArchived: false,
-        ),
-      );
+      shown.add(listOf(ListKindView.active));
       await tester.pumpAndSettle();
     }
 
@@ -786,27 +791,25 @@ void main() {
       expect(asked, isEmpty, reason: 'neither closed nor opened again');
     });
 
-    testWidgets('goes back to its active tab first, without Rust', (
+    testWidgets('back on another tab asks Rust for the active one first', (
       tester,
     ) async {
       await open(tester);
-      Set<ListKindView> tab() => tester
-          .widget<SegmentedButton<ListKindView>>(
-            find.byType(SegmentedButton<ListKindView>),
-          )
-          .selected;
-
       await tester.tap(find.text('Archived'));
-      await tester.pumpAndSettle();
-      expect(tab(), {ListKindView.archived});
       expect(asked, [const SessionsIntentShow(list: ListKindView.archived)]);
+      shown.add(listOf(ListKindView.archived));
+      await tester.pumpAndSettle();
 
       asked.clear();
-      await tester.binding.handlePopRoute();
+      expect(await tester.binding.handlePopRoute(), isTrue);
       await tester.pumpAndSettle();
       expect(find.byType(SessionListPage), findsOneWidget);
-      expect(tab(), {ListKindView.active});
-      expect(asked, [const SessionsIntentShow(list: ListKindView.active)]);
+      expect(asked, [const SessionsIntentBack()]);
+      expect(routes.goesBackInside(const SessionListRoute()), isTrue);
+
+      shown.add(listOf(ListKindView.active));
+      await tester.pumpAndSettle();
+      expect(routes.goesBackInside(const SessionListRoute()), isFalse);
     });
   });
 

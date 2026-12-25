@@ -85,7 +85,7 @@ impl std::error::Error for RunError {}
 /// again if the core changed) and when the core failed. Every exit (quit,
 /// signal, a failed terminal read, a failed core) goes through
 /// [`shut_down`] and restores the terminal; a panic restores it too.
-pub fn run(core: &Core, events: Receiver<ClientEvent>, notify: Notify) -> Result<(), RunError> {
+pub fn run(core: &mut Core, events: Receiver<ClientEvent>, notify: Notify) -> Result<(), RunError> {
     let tmux = notify::in_tmux();
     let (tx, rx) = mpsc::channel();
 
@@ -207,7 +207,7 @@ pub fn refresh(app: &mut App, core: &Core, changes: &mut u64) {
 /// is saved first, so leaving the session (or anything else) keeps it,
 /// except before a message, whose enqueue drops the draft anyway; and again
 /// before quitting. Leaving and quitting also mark what was seen read.
-pub fn handle_key(app: &mut App, core: &Core, key: KeyEvent) -> Option<Action> {
+pub fn handle_key(app: &mut App, core: &mut Core, key: KeyEvent) -> Option<Action> {
     let action = app.on_key(key);
     if let Some(action) = &action {
         if DraftSaver::flushes_before(action) {
@@ -227,7 +227,7 @@ pub fn handle_key(app: &mut App, core: &Core, key: KeyEvent) -> Option<Action> {
 /// Saves what the TUI holds unsaved before it exits, however it exits: the
 /// open session's draft and its read mark, both forced past their idle
 /// wait.
-pub fn shut_down(app: &mut App, core: &Core) {
+pub fn shut_down(app: &mut App, core: &mut Core) {
     save_draft(app, core, Instant::now(), true);
     mark_read(app, core, Instant::now(), true);
 }
@@ -250,7 +250,7 @@ pub fn alert(app: &mut App, out: &mut impl Write, notify: Notify, tmux: bool) {
 }
 
 /// Saves the open session's draft if [`App::draft_save`] has one for `now`.
-pub fn save_draft(app: &mut App, core: &Core, now: Instant, force: bool) {
+pub fn save_draft(app: &mut App, core: &mut Core, now: Instant, force: bool) {
     if let Some(action) = app.draft_save(now, force) {
         app.draft_saved(now, core.dispatch(action));
     }
@@ -258,14 +258,14 @@ pub fn save_draft(app: &mut App, core: &Core, now: Instant, force: bool) {
 
 /// Dispatches the downloads [`App::expanded_fetches`] has: run after every
 /// snapshot, so a blob that arrives under an open item is fetched too.
-pub fn fetch_expanded(app: &mut App, core: &Core) {
+pub fn fetch_expanded(app: &mut App, core: &mut Core) {
     for action in app.expanded_fetches() {
         app.fetched(core.dispatch(action));
     }
 }
 
 /// Marks the open session read if [`App::read_mark`] has a mark for `now`.
-pub fn mark_read(app: &mut App, core: &Core, now: Instant, force: bool) {
+pub fn mark_read(app: &mut App, core: &mut Core, now: Instant, force: bool) {
     if let Some(action) = app.read_mark(now, force) {
         app.read_marked(core.dispatch(action));
     }

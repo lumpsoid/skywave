@@ -14,7 +14,7 @@ use skywave_proto::encoding::{COMPRESS_MIN_BYTES, ZSTD, accepts_zstd};
 
 /// zstd's own default: some 3× on text, and fast enough even on a small
 /// machine that the link, not the CPU, bounds every transfer.
-pub const LEVEL: i32 = 3;
+pub(crate) const LEVEL: i32 = 3;
 
 /// Read size when streaming a blob.
 pub(crate) const BLOB_CHUNK: usize = 64 * 1024;
@@ -126,6 +126,7 @@ impl Frames {
             let n = self.file.read(&mut buf)?;
             if n == 0 {
                 self.done = true;
+                #[expect(clippy::expect_used, reason = "the encoder was inserted above")]
                 let encoder = self.encoder.take().expect("started above");
                 return Ok(Some(encoder.finish()?.into()));
             }

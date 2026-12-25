@@ -1,100 +1,140 @@
-//! Skywave client core: all client logic lives here; heads only render.
+//! Skywave's replica: the device's copy of the server's log and its outbox,
+//! their storage and their pure rules. What a screen shows is decided above
+//! it, in `skywave-present` and the GUI's `skywave-pages`.
 //!
-//! Heads use [`Core::open`], [`Core::dispatch`] with an [`Action`], and
-//! read the core again when [`Core::changes`] moved (architecture.md "Client core"). They
-//! depend on this crate only, never on `skywave-proto`. The core runs
+//! Heads open it with [`Core::open`], change it through `Core`'s methods or
+//! [`Core::dispatch`] with an [`Action`], and read it again when
+//! [`Core::changes`] moved (architecture.md "Client core"). The core runs
 //! nothing: the head starts the sync engine (`skywave-sync`), which pairs,
 //! pulls the log, drains the outbox and reconnects, from what the core opened
 //! with, and runs the [`SyncInbox`] that writes what it reports.
 //!
-//! - [`view`]: the snapshot types heads render.
-//! - [`action`]: the user intents heads dispatch.
-//! - [`seam`]: the engine-side API for transport, sync and blob downloads.
-//! - [`model`]: the value types the replica and the pages share.
-//! - [`store`]: the local replica (SQLite) — events, session projection,
-//!   outbox, cursor, blobs, settings — over the one connection, [`Db`].
-//! - [`engine`]: the pure rules, such as the fold from events to session
-//!   summaries, when the link connects again, and what a failed send or an
-//!   upload's answer means.
-//! - [`identity`]: the device's pairing — its credentials behind
-//!   [`Identity`] and the server's addresses — as one stored record.
-//! - [`transport`]: the [`Transport`] trait to the server and its typed
-//!   errors, and the [`Connector`] a head opens the core with;
-//!   `skywave-replica-https` implements both.
-//! - blob files ([`blob_dir`]): the engine downloads them by the
+//! Everything a consumer uses is re-exported here; the modules are private.
+//!
+//! - What heads render: [`SessionView`], [`Screen`] and the other views,
+//!   and the [`Action`]s they dispatch.
+//! - [`Request`] and [`EngineStart`]: what the core asks of the sync engine
+//!   and what an engine starts from; [`SyncInbox`] writes what it reports.
+//! - The value types the replica and the pages share ([`SessionSummary`],
+//!   [`Settings`], [`ServerAddress`], ...).
+//! - The local replica (SQLite) — events, session projection, outbox,
+//!   cursor, blobs, settings — over the one connection, [`Db`].
+//! - `fakes` (a feature, for the tests of crates above): `Seam`, which
+//!   plays the engine and the owner against a detached core
+//!   (`Core::open_detached`), the `Store` behind the model, and fake
+//!   servers.
+//! - The pure rules the sync engine runs: when the link connects again
+//!   ([`Reconnect`]), what a failed send ([`Resends`]) or an upload's answer
+//!   ([`Uploaded`]) means, which blob downloads next ([`BlobQueue`]).
+//!   Their names say what they are about (`Blob…`, `Link…`, `Send…`), as the
+//!   root is their one namespace.
+//! - The device's pairing — its credentials behind [`Identity`] and the
+//!   server's addresses — as one stored record ([`Pairing`]).
+//! - The [`Transport`] trait to the server and its typed errors, and the
+//!   [`Connector`] a head opens the core with; `skywave-replica-https`
+//!   implements both.
+//! - Blob files ([`blob_dir`]): the engine downloads them by the
 //!   [`BlobPolicy`], apart from event sync.
-//! - [`workdir`]: reads of a session's workdir and the answers the replica
-//!   keeps.
-//! - [`engine::search`]: what a search of the open session's timeline matches.
-//! - [`pairing`]: code, fingerprint and pairing URI parsing, and what an
-//!   attempt to pair came to.
+//! - Reads of a session's workdir ([`WorkdirAsk`]) and the answers the
+//!   replica keeps ([`WorkdirAnswer`]).
+//! - What a search of the open session's timeline matches
+//!   ([`find_in_timeline`]) and of every session ([`SessionSearch`]).
+//! - Pairing codes, fingerprints and URIs ([`parse_pair_uri`]), and what an
+//!   attempt to pair came to ([`Paired`], [`PairError`]).
 
-pub mod action;
-pub mod attachment;
+mod action;
+mod attachment;
 mod blobs;
 mod client;
 mod completion;
 mod conversations;
-pub mod engine;
+mod engine;
 #[cfg(feature = "fakes")]
 mod fakes;
-pub mod identity;
+mod identity;
 mod limits;
 mod lines;
-pub mod lock;
+mod lock;
 mod login;
-pub mod model;
-pub mod pairing;
-pub mod seam;
-mod searcher;
+mod model;
+mod pairing;
+mod seam;
+mod session_search;
 mod shell_history;
 mod snippets;
 mod state_machine;
 mod storage;
-pub mod store;
+mod store;
 mod sync_inbox;
 mod sync_messages;
-pub mod transcription;
-pub mod transport;
-pub mod view;
-pub mod workdir;
+mod transcription;
+mod transport;
+mod view;
+mod workdir;
 
 pub use action::{Action, Route};
+pub use attachment::{
+    AttachSource, Attached, attach, attachment_dir, attachment_path, store_attachment_file,
+};
 pub use blobs::{blob_dir, part_path, read_head, remove_blob_files, searched_text};
 pub use client::{Core, CoreError, StillInUse};
 pub use completion::Completer;
 pub use conversations::Conversations;
 pub use engine::backoff::Backoff;
-pub use engine::downloads::{BlobFacts, BlobQueueChange};
-pub use engine::link::WALL_CHECK;
-pub use engine::outbox::MAX_SERVER_ERRORS;
-pub use engine::search::Query;
-pub use identity::{DeviceKey, Identity, IdentityError, PairedCredentials, Pairing};
+pub use engine::downloads::{
+    BlobAfterFailure, BlobBackingOff, BlobFacts, BlobFetchError, BlobLetGo, BlobQueue,
+    BlobQueueChange, BlobSlot, BlobStart, BlobTries, QueuedBlob, blob_body_start, blob_resume_from,
+    check_blob_fits,
+};
+pub use engine::link::{
+    LinkEnded, LinkError, LinkNext, LinkWait, Reconnect, WALL_CHECK, synced_link,
+};
+pub use engine::outbox::{MAX_SERVER_ERRORS, Resends, SendAfterFailure};
+pub use engine::search::{
+    BlobLine, BlobText, HitKind, ItemHit, Query, SEARCH_HEAD_BYTES, SEARCH_HITS_MAX, SessionHit,
+    SessionsFound, TimelineFound, TimelineHit, entry_blobs, find_in_timeline,
+};
+pub use engine::staging::{DraftStaging, DraftStep, MessagePosting, MessageStaged};
+pub use engine::transcription::{TranscribeStep, Transcription};
+pub use engine::upload::{
+    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, UploadRefusal, UploadResume, Uploaded,
+    check_upload_size,
+};
+#[cfg(feature = "fakes")]
+pub use fakes::{LinkEndpoints, LinkOnly, NoTransport, Offline};
+pub use identity::{
+    DeviceKey, Identity, IdentityError, PairedCredentials, Pairing, cert_fingerprint,
+};
 pub use lines::LineIndex;
 pub use lock::LockError;
 pub use login::LoginCode;
 pub use model::{
-    AddressError, ApprovalsElsewhere, AttachmentRefusal, BlobFate, BlobLease, BlobPolicy,
-    BlobRecord, BlobRefusal, BlobStatus, ComposerMode, ContextFill, CropSource, DEFAULT_PORT,
-    Draft, LinkFacts, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
-    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, SessionUsage, Settings, Snippet,
-    SnippetId, TurnRecord, WorktreeSession,
+    AddressError, ApprovalsElsewhere, AttachedFile, AttachedImage, AttachmentRefusal, BlobFate,
+    BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, ComposerMode, ContextFill,
+    CropSource, DEFAULT_PORT, Draft, LinkFacts, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop,
+    ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts, SessionSummary,
+    SessionUsage, Settings, Snippet, SnippetId, TurnRecord, WorktreeSession,
 };
-pub use pairing::{PairError, PairUri, Paired, normalize_code, parse_fingerprint, parse_pair_uri};
-pub use seam::{EngineStart, LinkServer, Request, Seam};
-pub use searcher::Searcher;
+pub use pairing::{PairCode, PairError, PairUri, Paired, parse_fingerprint, parse_pair_uri};
+#[cfg(feature = "fakes")]
+pub use seam::Seam;
+pub use seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request};
+pub use session_search::{SearchStep, SessionSearch};
 pub use skywave_proto::PROTOCOL_VERSION;
 pub use skywave_proto::{
     CaptureFormat, ContentHash, Fingerprint, ImageType, ScreenAction, ScreenDevice, ScreenImage,
     ScreenKey, ScreenOutcome, ScreenShot,
 };
 pub use storage::Storage;
-pub use store::{Applied, Db, DeviceReader, LogCheck, Reclaim, Snapshot, Store, StoreError};
+#[cfg(feature = "fakes")]
+pub use store::{Applied, LogCheck, Store};
+pub use store::{DB_FILE, Db, DeviceScan, DeviceScanStep, Reclaim, SCHEMA_VERSION, StoreError};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,
     SyncReport,
 };
+pub use transcription::{TRANSCRIBE_TIMEOUT, discard_recording};
 pub use transport::{
     BlobBody, BlobDownload, BoxFuture, CONVERSATIONS_TIMEOUT, Connector, DIRS_TIMEOUT, ExpectedRun,
     LOGIN_TIMEOUT, RECLAIM_TIMEOUT, STORAGE_TIMEOUT, StagedUpload, Transport, TransportError,
@@ -137,3 +177,6 @@ pub use view::{
     UsageLimitsStatus, UsageLimitsUnavailable, UsageLimitsView,
 };
 pub use view::{LoginCodeRefused, LoginFlowView, LoginNoAnswer, LoginOutcome, LoginView};
+pub use workdir::{
+    PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WORKDIR_WRITE_TIMEOUT, WorkdirAnswer, WorkdirAsk,
+};

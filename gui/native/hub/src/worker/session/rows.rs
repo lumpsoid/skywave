@@ -7,13 +7,13 @@ use skywave_present::sections::ItemKey;
 use skywave_replica::Seq;
 
 use crate::signals::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineHit, LineStyle, MarkdownAlign, MarkdownBlock,
-    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView,
-    RowEffectKind, RowEffectView, RowFile, RowImage, RowKind, SafetyFeedbackFacts,
-    SafetyJudgmentView, SearchHit, SectionFormat, SectionLine, SectionView, ShellRunKind,
-    ShellRunView, TimelineRow, TimelineSearchView, ToolFacts, ToolKindView, ToolState, Utf16Range,
-    count,
+    CopyOffer, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
+    MarkdownSpan, RowEffectKind, RowEffectView, RowFile, RowFold, RowImage, RowKind, RowOffers,
+    SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView, ShellRunKind,
+    ShellRunView, TakeBack, TimelineHit, TimelineLineHit, TimelineRow, TimelineSearchView,
+    ToolFacts, ToolKindView, ToolState, Utf16Range, count,
 };
+use crate::views::key_string;
 
 /// The key a creating session's first row goes by.
 const CREATING: &str = "creating";
@@ -26,15 +26,6 @@ fn key_view(key: page::RowKey) -> String {
         page::RowKey::Steps(run) => format!("g:{}", run.0),
         page::RowKey::Creating => CREATING.to_owned(),
         page::RowKey::ShellRun(run) => format!("r:{}", run.0),
-    }
-}
-
-/// An item's key as the contract carries it: `s:<seq>` or `p:<command id>`.
-/// The search page's hits name their item by it too.
-pub(in crate::worker) fn key_string(key: ItemKey) -> String {
-    match key {
-        ItemKey::Logged(seq) => format!("s:{}", seq.0),
-        ItemKey::Pending(id) => format!("p:{}", id.0),
     }
 }
 
@@ -90,7 +81,7 @@ impl From<page::TimelineRow> for TimelineRow {
             expanded: row.expanded,
             outgoing: row.outgoing.map(Into::into),
             delivery_label: row.delivery_label,
-            discardable: row.discardable,
+            offers: row.offers.into(),
             command_id: row.command_id.map(|id| id.0.to_string()),
             tool: row.tool.map(Into::into),
             sections: into_all(row.sections),
@@ -100,6 +91,34 @@ impl From<page::TimelineRow> for TimelineRow {
             can_resend_replacing: row.can_resend_replacing,
             steps_label: row.steps_label,
             steps_state: row.steps_state.map(Into::into),
+        }
+    }
+}
+
+impl From<page::RowOffers> for RowOffers {
+    fn from(offers: page::RowOffers) -> Self {
+        Self {
+            copy: offers.copy.map(|copy| match copy {
+                page::CopyOffer::Text => CopyOffer::Text,
+                page::CopyOffer::Output => CopyOffer::Output,
+            }),
+            copy_call: offers.copy_call,
+            snippet: offers.snippet,
+            take_back: offers.take_back.map(|take_back| match take_back {
+                page::TakeBack::Message(command) => TakeBack::Message {
+                    command_id: command.0.to_string(),
+                },
+                page::TakeBack::Dismiss(command) => TakeBack::Dismiss {
+                    command_id: command.0.to_string(),
+                },
+            }),
+            recreate: offers.recreate,
+            fold: offers.fold.map(|fold| match fold {
+                page::Fold::Expand => RowFold::Expand,
+                page::Fold::Collapse => RowFold::Collapse,
+                page::Fold::UnfoldSteps => RowFold::UnfoldSteps,
+                page::Fold::FoldSteps => RowFold::FoldSteps,
+            }),
         }
     }
 }
@@ -135,7 +154,7 @@ impl From<page::TimelineSearchScreen> for TimelineSearchView {
     }
 }
 
-impl From<page::RowMarks> for SearchHit {
+impl From<page::RowMarks> for TimelineHit {
     fn from(marks: page::RowMarks) -> Self {
         Self {
             key: key_view(marks.key),
@@ -147,7 +166,7 @@ impl From<page::RowMarks> for SearchHit {
     }
 }
 
-impl From<page::LineMarks> for LineHit {
+impl From<page::LineMarks> for TimelineLineHit {
     fn from(marks: page::LineMarks) -> Self {
         Self {
             section: count(marks.section),
@@ -212,26 +231,6 @@ impl From<page::RowImage> for RowImage {
             path: image.path.map(|path| path.display().to_string()),
             label: image.label,
             can_download: image.can_download,
-        }
-    }
-}
-
-impl From<page::OutgoingView> for OutgoingView {
-    fn from(outgoing: page::OutgoingView) -> Self {
-        Self {
-            state: outgoing.state.into(),
-            label: outgoing.label,
-        }
-    }
-}
-
-impl From<page::OutgoingState> for OutgoingState {
-    fn from(state: page::OutgoingState) -> Self {
-        match state {
-            page::OutgoingState::Queued => Self::Queued,
-            page::OutgoingState::Sending => Self::Sending,
-            page::OutgoingState::Accepted => Self::Accepted,
-            page::OutgoingState::Failed => Self::Failed,
         }
     }
 }
@@ -417,43 +416,6 @@ impl From<page::MarkdownSpan> for MarkdownSpan {
             code: span.code,
             strike: span.strike,
             link: span.link,
-        }
-    }
-}
-
-impl From<page::BlobFacts> for BlobFacts {
-    fn from(blob: page::BlobFacts) -> Self {
-        Self {
-            blob_id: blob.blob_id.0.to_string(),
-            state: blob.state.into(),
-            label: blob.label,
-            can_download: blob.can_download,
-        }
-    }
-}
-
-impl From<page::BlobStateKind> for BlobStateKind {
-    fn from(state: page::BlobStateKind) -> Self {
-        match state {
-            page::BlobStateKind::NotDownloaded => Self::NotDownloaded,
-            page::BlobStateKind::Requested => Self::Requested,
-            page::BlobStateKind::Downloading => Self::Downloading,
-            page::BlobStateKind::Paused => Self::Paused,
-            page::BlobStateKind::Failed => Self::Failed,
-            page::BlobStateKind::Available => Self::Available,
-        }
-    }
-}
-
-impl From<page::BlobTargetView> for BlobTargetView {
-    fn from(target: page::BlobTargetView) -> Self {
-        Self {
-            blob_id: target.blob_id.0.to_string(),
-            can_crop: target.can_crop,
-            delete_question: target.delete_question,
-            pending_note: target.pending_note,
-            discard_id: target.discard_id.map(|id| id.0.to_string()),
-            title: target.title,
         }
     }
 }

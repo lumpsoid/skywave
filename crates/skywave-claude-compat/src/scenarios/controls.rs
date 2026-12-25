@@ -21,7 +21,7 @@ const ANSWER: u64 = 30;
 /// A task id no process knows: the apprentice who went home early.
 const GONE_HOME: &str = "apprentice-who-went-home";
 
-pub fn handshake(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn handshake(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let checks = &mut ctx.checks;
     checks.contract(
@@ -77,7 +77,7 @@ pub fn handshake(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn permission_modes(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn permission_modes(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let plan = set_mode(&mut s, PermissionMode::Plan);
     ctx.checks.contract(
@@ -120,7 +120,7 @@ pub fn permission_modes(ctx: &mut Ctx) -> Result<(), Stop> {
 
 /// What `agent.allow_bypass` launches with: the session does not start in
 /// bypass, and may switch to it (docs/agents/claude-code.md §3.6).
-pub fn bypass_allowed(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn bypass_allowed(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup {
         args: vec![ALLOW_BYPASS_ARG.to_owned()],
         ..Setup::default()
@@ -145,7 +145,7 @@ pub fn bypass_allowed(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn model_switch(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn model_switch(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     let sonnet = set_model(&mut s, "sonnet");
@@ -188,7 +188,7 @@ pub fn model_switch(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn effort_switch(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn effort_switch(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let models = offered(&s);
     let Some(rich) = models.iter().find(|m| m.efforts.len() >= 2) else {
@@ -251,7 +251,7 @@ pub fn effort_switch(ctx: &mut Ctx) -> Result<(), Stop> {
 
 /// What the usage limits page reads: the one `get_usage` a process that had
 /// no handshake and no message is sent (docs/agents/claude-code.md §3.15).
-pub fn get_usage(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn get_usage(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(None)?;
     let id = Uuid::new_v4();
     let mut s = ctx.session(Setup {
@@ -327,6 +327,10 @@ pub fn get_usage(ctx: &mut Ctx) -> Result<(), Stop> {
     let transcript = workdir
         .project_dir()
         .map(|dir| dir.join(format!("{id}.jsonl")));
+    #[expect(
+        clippy::unwrap_used,
+        reason = "the message is built only when `transcript` is Some"
+    )]
     checks.contract(
         "the process leaves no conversation behind",
         ensure(!transcript.as_ref().is_some_and(|t| t.exists()), || {
@@ -336,7 +340,7 @@ pub fn get_usage(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn stop_task_unknown(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn stop_task_unknown(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let from = s.mark();
     // The user asks to stop an apprentice who already went home.
@@ -354,7 +358,7 @@ pub fn stop_task_unknown(ctx: &mut Ctx) -> Result<(), Stop> {
     Ok(())
 }
 
-pub fn send_task_message(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn send_task_message(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let id = s.control(json!({
         "subtype": "send_task_message",

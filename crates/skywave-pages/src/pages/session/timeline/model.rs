@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use skywave_present::sections::ItemKey;
 use skywave_replica::{BlobId, CallId, CommandId, Seq};
 
+use crate::pieces::{BlobFacts, BlobTargetView, OutgoingView};
+
 /// What a row stands for, and the name an intent gives it: rows reorder, so
 /// an intent names a row by this, never by its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,8 +63,8 @@ pub struct TimelineRow {
     /// The "new" rule goes above: the unread part starts here. Never
     /// together with `turn_start`.
     pub unread_rule: bool,
-    /// The item is one the TUI can select (messages and tool items): it
-    /// takes a tap and has a menu with Copy.
+    /// The item is one the TUI can select (messages, tool items, a switch on
+    /// its way): it takes a tap and has a menu.
     pub selectable: bool,
     /// `ExpandItem` would show more (only logged items with sections).
     pub expandable: bool,
@@ -73,10 +75,10 @@ pub struct TimelineRow {
     /// How this device's message went out: `queued 14:02:11 · sending,
     /// try 3`.
     pub delivery_label: Option<String>,
-    /// `EditQueued` and `Discard` take this pending message back.
-    pub discardable: bool,
-    /// This device's pending message's command id, for `EditQueued` and
-    /// `Discard`, or its switch's on its way; `None` for logged rows.
+    /// What its menu and buttons offer to do to it.
+    pub offers: RowOffers,
+    /// This device's pending message's command id, or its create's or
+    /// switch's on its way; `None` for logged rows.
     pub command_id: Option<CommandId>,
     /// What a tool item (or a legacy call, result or approval) did.
     pub tool: Option<ToolFacts>,
@@ -102,6 +104,71 @@ pub struct TimelineRow {
     /// approval waits on one of its steps, else `Running`; shown in place of
     /// the chevron. `None` once every step finished, and for every other row.
     pub steps_state: Option<ToolState>,
+}
+
+/// What a row's menu and buttons offer, besides what its other fields carry
+/// (`readable`, `tool`'s feedback and rule candidates, `blob_target`,
+/// `can_resend_replacing`). The page refuses an action no row on the screen
+/// offers, so a head shows these and decides nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RowOffers {
+    /// `Copy` takes its content, which this names; `None` when there is
+    /// nothing to copy.
+    pub copy: Option<CopyOffer>,
+    /// `Copy` takes a tool row's call.
+    pub copy_call: bool,
+    /// `SaveSnippet` keeps a message's text as a snippet.
+    pub snippet: bool,
+    /// What this device has on its way under the row, and how it is taken
+    /// back; `None` when nothing is, or it can no longer be.
+    pub take_back: Option<TakeBack>,
+    /// `StartRecreate` reopens the prompt of a create the server refused.
+    pub recreate: bool,
+    /// What a tap on the row does, folding or unfolding it; `None` when it
+    /// has nothing more to show.
+    pub fold: Option<Fold>,
+}
+
+/// What a row's `Copy` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyOffer {
+    /// A message's text.
+    Text,
+    /// A tool's output.
+    Output,
+}
+
+/// How a tap folds or unfolds a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// `ExpandItem` shows the item whole; `DownloadItem` fetches what that
+    /// needs and leaves it collapsed.
+    Expand,
+    /// `CollapseItem` shows the item collapsed again.
+    Collapse,
+    /// `UnfoldSteps` with `unfold` shows the run's steps each in its own row.
+    UnfoldSteps,
+    /// `UnfoldSteps` without `unfold` folds them into the run's row again.
+    FoldSteps,
+}
+
+/// How a row takes back what this device has on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakeBack {
+    /// Its message: `EditQueued` puts it back into the composer, `Discard`
+    /// drops it.
+    Message(CommandId),
+    /// Its create or switch: `Discard` dismisses it.
+    Dismiss(CommandId),
+}
+
+impl TakeBack {
+    /// The command it takes back.
+    pub fn command(self) -> CommandId {
+        match self {
+            TakeBack::Message(command) | TakeBack::Dismiss(command) => command,
+        }
+    }
 }
 
 /// A non-image file on a queued message's row.
@@ -185,22 +252,6 @@ pub enum RowKind {
     /// the steps follow in order as their own rows; `FoldSteps` folds them.
     /// A live subagent's call always has its row, after the run's.
     Steps,
-}
-
-/// A command's delivery state with its words.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutgoingView {
-    pub state: OutgoingState,
-    /// `queued`, `sending`, `accepted`, `failed: <why>`.
-    pub label: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutgoingState {
-    Queued,
-    Sending,
-    Accepted,
-    Failed,
 }
 
 /// A tool item's head line.
@@ -404,51 +455,6 @@ pub struct MarkdownSpan {
     pub strike: bool,
     /// A web or mail link the GUI may open, after showing where it goes.
     pub link: Option<String>,
-}
-
-/// A blob behind a section.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobFacts {
-    /// For `DownloadBlob`.
-    pub blob_id: BlobId,
-    pub state: BlobStateKind,
-    /// Where its download stands: `not downloaded · 4.0 KiB`,
-    /// `downloading · 1.0 KiB of 4.0 KiB (25%)`, `downloaded`.
-    pub label: String,
-    /// `DownloadBlob` would fetch it: not downloaded, or failed.
-    pub can_download: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlobStateKind {
-    NotDownloaded,
-    Requested,
-    Downloading,
-    Paused,
-    Failed,
-    Available,
-}
-
-/// The blob a timeline item's output, a shell run's output or a storage
-/// row stands for, and what may be done to it: every field is final, so
-/// Dart decides nothing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlobTargetView {
-    /// For a delete and the crop page: the blob a view shows now, a crop's
-    /// after a crop.
-    pub blob_id: BlobId,
-    /// The crop page is offered.
-    pub can_crop: bool,
-    /// What to ask before a delete; `None` when it is not offered. Only the
-    /// confirmed dialog sends it.
-    pub delete_question: Option<String>,
-    /// This device's own delete or crop of it on its way, or refused:
-    /// `Delete queued`, `Crop failed: …`. Shown instead of the offers.
-    pub pending_note: Option<String>,
-    /// The command `Discard` takes back, while it still can.
-    pub discard_id: Option<CommandId>,
-    /// What the crop page calls it.
-    pub title: String,
 }
 
 /// The search through the timeline, while one is open: how it stands and

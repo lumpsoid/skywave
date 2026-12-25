@@ -3,14 +3,13 @@
 
 use skywave_pages::pages::settings::{
     LoginPanel, LoginState, ModeChoice, SettingsModules, SettingsPage, SettingsPageError,
-    SettingsScreen, TrustedCommand,
+    SettingsScreen, StayConnectedAnswer, TrustedCommand,
 };
 use skywave_replica::{BlobPolicy, LoginCode};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared, stay_connected};
-use crate::intents::{self, permission_mode};
-use crate::screen::mode_view;
+use crate::intents;
 use crate::signals::{
     BlobPolicyView, DefaultModeView, LoginFlowState, LoginPanelView, PastedCode, SettingsIntent,
     SettingsShown, TrustedCommandView,
@@ -30,60 +29,66 @@ impl PageIntent for SettingsIntent {
             | SettingsIntent::StartLogin
             | SettingsIntent::FinishLogin { .. }
             | SettingsIntent::RetryLogin
-            | SettingsIntent::DismissLogin => None,
+            | SettingsIntent::DismissLogin
+            | SettingsIntent::LoginNotOpened { .. } => None,
         }
     }
 }
 
 /// Answers one settings intent with the page's screen, or its failure.
-/// Nothing while the page is closed. Stay connected, once stored, asks for
-/// the background service to follow.
+/// Nothing while the page is closed. Stay connected, once stored, also
+/// sends what the page asks of the background service.
 pub(crate) fn handle(
     shared: &mut Shared,
     page: &mut SettingsPage,
     intent: SettingsIntent,
     clock: Clock,
 ) -> Vec<Out> {
-    let lent = modules(shared);
     let screen = match intent {
-        SettingsIntent::Open { epoch: _, visit } => {
-            clock.run(|now| Ok::<_, SettingsPageError>(Some(page.open(visit, lent, now))))
-        }
+        SettingsIntent::Open { epoch: _, visit } => clock.run(|now| {
+            let opened = page.open(visit, &shared.core, &shared.preferences, now);
+            Ok::<_, SettingsPageError>(Some(opened))
+        }),
         SettingsIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
         SettingsIntent::SetDefaultMode { mode } => {
-            clock.run(|now| page.set_default_mode(mode.map(permission_mode), lent, now))
+            clock.run(|now| page.set_default_mode(mode.map(Into::into), modules(shared), now))
         }
         SettingsIntent::SetSafetyCheck { on } => {
-            clock.run(|now| page.set_safety_check(on, lent, now))
+            clock.run(|now| page.set_safety_check(on, modules(shared), now))
         }
         SettingsIntent::SetBlobPolicy { policy } => {
-            clock.run(|now| page.set_blob_policy(policy.into(), lent, now))
+            clock.run(|now| page.set_blob_policy(policy.into(), modules(shared), now))
         }
         SettingsIntent::StopTrusting { words } => {
-            clock.run(|now| page.stop_trusting(&words, lent, now))
+            clock.run(|now| page.stop_trusting(&words, modules(shared), now))
         }
         SettingsIntent::DismissChange { command_id } => intents::id("command", &command_id)
-            .and_then(|command| clock.run(|now| page.dismiss_change(command, lent, now))),
+            .and_then(|command| {
+                clock.run(|now| page.dismiss_change(command, modules(shared), now))
+            }),
         SettingsIntent::SetStayConnected { on } => {
-            let preferences = &mut shared.preferences;
-            let screen =
-                clock.run(|now| page.set_stay_connected(on, &shared.core, preferences, now));
-            let stored = matches!(screen, Ok(Some(_)));
+            let switched = clock.run(|now| page.set_stay_connected(on, modules(shared), now));
+            let (screen, service) = match switched {
+                Ok(Some(StayConnectedAnswer { screen, service })) => (Ok(Some(screen)), service),
+                Ok(None) => (Ok(None), None),
+                Err(message) => (Err(message), None),
+            };
             let mut outs: Vec<Out> = answer(screen).into_iter().collect();
-            if stored {
-                outs.extend(stay_connected::follow(shared));
-            }
+            outs.extend(service.map(stay_connected::service));
             return outs;
         }
-        SettingsIntent::StartLogin => clock.run(|now| page.start_login(lent, now)),
+        SettingsIntent::StartLogin => clock.run(|now| page.start_login(modules(shared), now)),
         SettingsIntent::FinishLogin {
             code: PastedCode { text },
-        } => clock.run(|now| page.finish_login(LoginCode::new(text), lent, now)),
-        SettingsIntent::RetryLogin => clock.run(|now| page.retry_login(lent, now)),
-        SettingsIntent::DismissLogin => clock.run(|now| page.dismiss_login(lent, now)),
+        } => clock.run(|now| page.finish_login(LoginCode::new(text), modules(shared), now)),
+        SettingsIntent::RetryLogin => clock.run(|now| page.retry_login(modules(shared), now)),
+        SettingsIntent::DismissLogin => clock.run(|now| page.dismiss_login(modules(shared), now)),
+        SettingsIntent::LoginNotOpened { reason } => page
+            .login_not_opened(reason)
+            .map_err(|error| error.to_string()),
     };
     answer(screen).into_iter().collect()
 }
@@ -94,13 +99,14 @@ pub(crate) fn refresh(shared: &Shared, page: &mut SettingsPage, clock: Clock) ->
     if !page.is_open() {
         return None;
     }
-    answer(clock.run(|now| Ok::<_, SettingsPageError>(page.synced(modules(shared), now))))
+    let (core, preferences) = (&shared.core, &shared.preferences);
+    answer(clock.run(|now| Ok::<_, SettingsPageError>(page.synced(core, preferences, now))))
 }
 
-fn modules(shared: &Shared) -> SettingsModules<'_> {
+fn modules(shared: &mut Shared) -> SettingsModules<'_> {
     SettingsModules {
-        core: &shared.core,
-        preferences: &shared.preferences,
+        core: &mut shared.core,
+        preferences: &mut shared.preferences,
     }
 }
 
@@ -115,27 +121,27 @@ fn answer(screen: Result<Option<SettingsScreen>, String>) -> Option<Out> {
 fn shown(screen: SettingsScreen) -> SettingsShown {
     SettingsShown::Settings {
         modes: screen.modes.into_iter().map(mode_choice).collect(),
-        default_mode: screen.default_mode.map(mode_view),
+        default_mode: screen.default_mode.map(Into::into),
         default_mode_label: screen.default_mode_label,
         safety_check: screen.safety_check,
         rules: screen.rules.into_iter().map(trusted).collect(),
+        rules_note: screen.rules_note.to_owned(),
         notifications_label: screen.notifications.to_owned(),
         stay_connected: screen.stay_connected,
         blob_policy: screen.blob_policy.into(),
-        blob_policy_label: screen.blob_policy_label.to_owned(),
         server: screen.server,
         server_addresses: screen.server_addresses,
         device: screen.device,
         fingerprint: screen.fingerprint,
         login_expiry: screen.login_expiry,
         login: screen.login.map(login_panel),
-        version: skywave_version::VERSION.to_owned(),
+        version: screen.version.to_owned(),
     }
 }
 
 fn mode_choice(choice: ModeChoice) -> DefaultModeView {
     DefaultModeView {
-        mode: mode_view(choice.mode),
+        mode: choice.mode.into(),
         label: choice.label.to_owned(),
         detail: choice.detail.to_owned(),
         needs_confirmation: choice.needs_confirmation,
@@ -203,13 +209,13 @@ impl From<BlobPolicyView> for BlobPolicy {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use skywave_pages::preferences::PreferencesError;
-    use skywave_replica::{Action, LinkReport, PairedLink, SessionId, SyncReport};
+    use skywave_replica::{Action, LinkReport, OwnerRequest, PairedLink, SessionId};
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
-    use super::super::{Request, Worker};
+    use super::super::{Request, WallClock, Worker};
     use super::*;
     use crate::signals::{
-        NotificationSwitchView, NotificationsIntent, PermissionModeView, PlatformEffect,
+        BackgroundServiceShown, NotificationSwitchView, NotificationsIntent, PermissionModeView,
     };
 
     const OPEN: SettingsIntent = SettingsIntent::Open { epoch: 0, visit: 1 };
@@ -279,6 +285,18 @@ mod tests {
     }
 
     #[test]
+    fn a_login_page_that_did_not_open_goes_out_as_failed() {
+        let mut worker = Synced::new().worker;
+        answer(&mut worker, OPEN);
+        let reason = Some("denied".to_owned());
+        let outs = answer(&mut worker, SettingsIntent::LoginNotOpened { reason });
+        let message =
+            "The login page did not open on this device: denied. Copy its address instead."
+                .to_owned();
+        assert_eq!(settings(outs), SettingsShown::Failed { message });
+    }
+
+    #[test]
     fn an_open_page_follows_the_replica_and_the_switches() {
         let mut synced = Synced::new();
         answer(&mut synced.worker, OPEN);
@@ -295,7 +313,7 @@ mod tests {
         assert_eq!(rules[0].pending.as_deref(), Some("adding"));
         let same = synced
             .worker
-            .answer(Request::Sync(SyncReport::OutboxChanged));
+            .answer(Request::Owner(OwnerRequest::OutboxChanged));
         assert_eq!(same, [], "nothing changed since");
 
         for intent in [
@@ -340,12 +358,12 @@ mod tests {
     #[test]
     fn stay_connected_once_stored_asks_for_the_service() {
         let replica = Replica::new();
-        let mut worker = replica.worker_with(Clock::WALL, true);
+        let mut worker = replica.worker_with(WallClock::WALL, true);
         let set = |on| SettingsIntent::SetStayConnected { on };
         assert_eq!(answer(&mut worker, set(true)), [], "closed");
         answer(&mut worker, OPEN);
         let outs = answer(&mut worker, set(true));
-        let run = Out::Effect(PlatformEffect::BackgroundService { run: true });
+        let run = Out::BackgroundService(BackgroundServiceShown { run: true });
         assert_eq!(outs.last(), Some(&run));
         replica.core.db().refuse_writes().unwrap();
         let message = PreferencesError::NotSaved.to_string();

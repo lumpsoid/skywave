@@ -22,6 +22,8 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/storage/storage_page.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
+import 'package:skywave_gui/workdir/opening.dart';
+import 'package:skywave_gui/workdir/workdir_files.dart';
 import 'package:skywave_gui/workdir/workdir_page.dart';
 import 'package:skywave_gui/worktrees/worktrees_page.dart';
 
@@ -64,17 +66,10 @@ class ScreenNavigator extends StatelessWidget {
               : repair.notice.value;
           final top = notice != null ? pages.first : pages.last;
           final bottom = top == pages.first;
-          final otherTab =
-              top is SessionListRoute && routes.sessions != ListKindView.active;
           return PopScope(
-            canPop: bottom && !otherTab,
+            canPop: bottom && !routes.goesBackInside(top),
             onPopInvokedWithResult: (didPop, _) {
-              if (didPop) return;
-              if (otherTab) {
-                routes.sessions = ListKindView.active;
-              } else {
-                routes.back(top);
-              }
+              if (!didPop) routes.back(top);
             },
             child: Navigator(
               pages: [
@@ -135,8 +130,8 @@ class ScreenNavigator extends StatelessWidget {
             child: SessionListPage(
               link: link,
               channel: channels.sessions,
-              list: routes.sessions,
-              onList: (list) => routes.sessions = list,
+              onBackInside: (back, {required active}) =>
+                  routes.setBackInside(route, back, active: active),
               onTop: top,
               onOpenSession: _openSession,
               onSearch: () => routes.open(const SearchRoute(), from: route),
@@ -334,6 +329,7 @@ class ScreenNavigator extends StatelessWidget {
               onBack: () => routes.back(route),
               onBackInside: (back, {required active}) =>
                   routes.setBackInside(route, back, active: active),
+              files: platformWorkdirFiles,
             ),
           ),
         ];
@@ -383,6 +379,7 @@ class ScreenNavigator extends StatelessWidget {
         CropRoute(target.blobId, target.title, sessionId: sessionId),
         from: route,
       ),
+      openText: platformOpenTextFile,
     );
   }
 }

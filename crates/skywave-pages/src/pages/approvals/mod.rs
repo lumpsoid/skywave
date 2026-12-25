@@ -2,25 +2,19 @@
 //! session, oldest first, answered in place (D63). A question is listed, and
 //! answered in its session.
 
-use skywave_present::approval::{
-    always_label, answer_label, full_input_label, resolution, rule_text, trust_and_approve,
-};
-use skywave_present::format::approval_origin;
-use skywave_present::sections::approval_lost;
+use skywave_present::approval::{resolution, trust_and_approve};
 use skywave_present::text::clean_line;
-use skywave_replica::{
-    Action, ApprovalId, ApprovalPrompt, Asks, Core, Decision, FullView, Outgoing, SessionId,
-    WaitingApproval,
-};
+use skywave_replica::{Action, ApprovalId, Asks, Core, Decision, SessionId, WaitingApproval};
 
-/// Most lines of what a call will do that a prompt shows.
-const PREVIEW_LINES: usize = 10;
+use crate::pieces::{ApprovalAsk, LinkNotOpened};
 
 /// What the page shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApprovalsScreen {
     /// Oldest first; empty when nothing waits for the user.
     pub items: Vec<Item>,
+    /// What the page says when `items` is empty; `None` otherwise.
+    pub empty_label: Option<&'static str>,
 }
 
 /// One approval or question, and the session that waits on it.
@@ -34,44 +28,10 @@ pub struct Item {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
-    /// Answered here.
-    Here(Box<Prompt>),
+    /// Answered here, as the session page's Now strip would show it.
+    Here(Box<ApprovalAsk>),
     /// Answered in its session, as `note` says.
     InSession { note: &'static str },
-}
-
-/// A tool call to approve or deny.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Prompt {
-    /// `from subagent: Explore · open it to see the call`; `None` for the main
-    /// agent's.
-    pub from: Option<String>,
-    pub tool: String,
-    pub title: String,
-    /// The rest of what the call will do, a few lines of it.
-    pub preview: Vec<String>,
-    /// What `preview` leaves out: `… +12 lines`.
-    pub preview_note: Option<String>,
-    /// The whole input's name, when there is no preview.
-    pub input_label: Option<String>,
-    /// The server could not keep some of what the user decides on.
-    pub lost: Option<&'static str>,
-    /// The lasting rules to approve with, by index.
-    pub rules: Vec<String>,
-    /// What approving always would grant.
-    pub always_label: Option<String>,
-    /// The simple commands of a shell call, each to trust from its first word
-    /// on (D61).
-    pub commands: Vec<Vec<String>>,
-    /// This device's answer, refused in a way that leaves it open to another.
-    pub answer: Option<GivenAnswer>,
-}
-
-/// An answer of this device's, in words and how it stands.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GivenAnswer {
-    pub label: String,
-    pub outgoing: Outgoing,
 }
 
 /// Why an answer was not given.
@@ -79,12 +39,13 @@ pub struct GivenAnswer {
 pub enum ApprovalsPageError {
     #[error("Your answer to “{session}” could not be saved on this device. Answer it again.")]
     NotSaved { session: String },
+    #[error(transparent)]
+    LinkNotOpened(#[from] LinkNotOpened),
 }
 
-/// The shared modules an approvals operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules an approvals operation writes, lent for one call.
 pub struct ApprovalsModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 /// The approvals page.
@@ -110,8 +71,8 @@ pub type Answer = Result<Option<ApprovalsScreen>, ApprovalsPageError>;
 
 impl ApprovalsPage {
     /// Opens the page for `visit`.
-    pub fn open(&mut self, visit: u32, modules: ApprovalsModules<'_>) -> ApprovalsScreen {
-        let shown = look(modules);
+    pub fn open(&mut self, visit: u32, core: &Core) -> ApprovalsScreen {
+        let shown = look(core);
         self.state = State::Open {
             visit,
             shown: shown.clone(),
@@ -128,8 +89,8 @@ impl ApprovalsPage {
     }
 
     /// Queues the answer to `approval`, stored before this returns; `rule`
-    /// grants that offered rule with an approval. One no longer waiting (a
-    /// second tap, another device's answer), a question approved or a rule not
+    /// grants that offered rule with an approval. One no longer waiting or
+    /// answered here already (a second tap, another device's answer), a question approved or a rule not
     /// offered changes nothing.
     pub fn resolve(
         &mut self,
@@ -140,13 +101,12 @@ impl ApprovalsPage {
     ) -> Answer {
         self.run(approval, modules, |_, prompt| {
             resolution(approval, decision, rule, prompt.rules.len())
-                .into_iter()
-                .collect()
         })
     }
 
-    /// Queues the trust in each of `rules`, then the approval, which a rule
-    /// alone would leave waiting. Each rule is the first words of a command
+    /// Queues the trust in each of `rules` and the approval, which a rule
+    /// alone would leave waiting, in one write: a refused one stores none.
+    /// Each rule is the first words of a command
     /// `approval` offers; if one is not, or there is none, nothing changes, as
     /// for an approval no longer waiting.
     pub fn trust_and_approve(
@@ -156,57 +116,71 @@ impl ApprovalsPage {
         modules: ApprovalsModules<'_>,
     ) -> Answer {
         self.run(approval, modules, |session_id, prompt| {
-            trust_and_approve(session_id, approval, &prompt.commands, rules).unwrap_or_default()
+            trust_and_approve(session_id, approval, &prompt.commands, rules)
         })
+    }
+
+    /// The head could not open a link in a prompt, for the system's
+    /// `reason` (`None`: no app opens it): answers with why. Changes
+    /// nothing; `None` while closed.
+    pub fn link_not_opened(&self, reason: Option<String>) -> Answer {
+        match self.state {
+            State::Open { .. } => Err(LinkNotOpened::of(reason).into()),
+            State::Closed => Ok(None),
+        }
     }
 
     /// The screen after the replica changed; `None` while closed, and when it
     /// is the one already shown.
-    pub fn synced(&mut self, modules: ApprovalsModules<'_>) -> Option<ApprovalsScreen> {
+    pub fn synced(&mut self, core: &Core) -> Option<ApprovalsScreen> {
         let State::Open { shown, .. } = &mut self.state else {
             return None;
         };
-        let next = look(modules);
+        let next = look(core);
         (*shown != next).then(|| {
             shown.clone_from(&next);
             next
         })
     }
 
-    /// Dispatches what `actions` makes of the prompt of `approval`, if it still
+    /// Dispatches what `action` makes of the prompt of `approval`, if it still
     /// waits here, and shows what follows.
     fn run(
         &mut self,
         approval: ApprovalId,
         modules: ApprovalsModules<'_>,
-        actions: impl FnOnce(SessionId, &Prompt) -> Vec<Action>,
+        action: impl FnOnce(SessionId, &ApprovalAsk) -> Option<Action>,
     ) -> Answer {
         let State::Open { shown, .. } = &mut self.state else {
             return Ok(None);
         };
         // As it waits now: another device may have answered since.
-        let items = look(modules).items;
-        if let Some((item, prompt)) = items.iter().find_map(|item| match &item.ask {
-            Ask::Here(prompt) if item.approval == approval => Some((item, prompt)),
-            Ask::Here(_) | Ask::InSession { .. } => None,
-        }) {
-            for action in actions(item.session, prompt) {
-                modules.core.dispatch(action).map_err(|error| {
-                    tracing::warn!(approval = %approval.0, %error, "approval not answered");
-                    ApprovalsPageError::NotSaved {
-                        session: item.session_title.clone(),
-                    }
-                })?;
+        let items = look(modules.core).items;
+        let waiting = items.iter().find_map(|item| match &item.ask {
+            Ask::Here(prompt) if item.approval == approval && prompt.can_answer => {
+                Some((item, prompt))
             }
+            Ask::Here(_) | Ask::InSession { .. } => None,
+        });
+        let answer = waiting.and_then(|(item, prompt)| Some((item, action(item.session, prompt)?)));
+        if let Some((item, action)) = answer {
+            modules.core.dispatch(action).map_err(|error| {
+                tracing::warn!(approval = %approval.0, %error, "approval not answered");
+                ApprovalsPageError::NotSaved {
+                    session: item.session_title.clone(),
+                }
+            })?;
         }
-        *shown = look(modules);
+        *shown = look(modules.core);
         Ok(Some(shown.clone()))
     }
 }
 
-fn look(modules: ApprovalsModules<'_>) -> ApprovalsScreen {
+fn look(core: &Core) -> ApprovalsScreen {
+    let items: Vec<Item> = core.approvals().items.iter().map(item).collect();
     ApprovalsScreen {
-        items: modules.core.approvals().items.iter().map(item).collect(),
+        empty_label: items.is_empty().then_some("Nothing waits for you"),
+        items,
     }
 }
 
@@ -216,7 +190,7 @@ fn item(waiting: &WaitingApproval) -> Item {
         session_title: clean_line(&waiting.session_title),
         approval: waiting.id,
         ask: match &waiting.asks {
-            Asks::Approval(asked) => Ask::Here(Box::new(prompt(asked))),
+            Asks::Approval(asked) => Ask::Here(Box::new(ApprovalAsk::of(asked, None))),
             Asks::Question => Ask::InSession {
                 note: "a question · answer it in its session",
             },
@@ -224,48 +198,6 @@ fn item(waiting: &WaitingApproval) -> Item {
                 note: "open its session to see it",
             },
         },
-    }
-}
-
-/// Tools, summaries and rules are the server's text.
-fn prompt(asked: &ApprovalPrompt) -> Prompt {
-    let rest: Vec<&str> = asked.summary.lines().skip(1).collect();
-    let more = rest.len().saturating_sub(PREVIEW_LINES);
-    Prompt {
-        from: asked
-            .from
-            .as_deref()
-            .map(|from| clean_line(&approval_origin(from, false))),
-        tool: clean_line(&asked.tool),
-        title: clean_line(&asked.summary),
-        input_label: match &asked.input {
-            Some(FullView::Blob(blob)) if rest.is_empty() => Some(full_input_label(blob)),
-            Some(
-                FullView::Blob(_) | FullView::Inline(_) | FullView::Lost | FullView::Deleted { .. },
-            )
-            | None => None,
-        },
-        preview: rest
-            .into_iter()
-            .take(PREVIEW_LINES)
-            .map(clean_line)
-            .collect(),
-        preview_note: (more > 0)
-            .then(|| format!("… +{more} {}", if more == 1 { "line" } else { "lines" })),
-        lost: approval_lost(asked, &[]),
-        rules: asked.suggestions.iter().map(rule_text).collect(),
-        always_label: always_label(&asked.suggestions),
-        commands: asked
-            .shell
-            .as_deref()
-            .map(skywave_safety::simple_commands)
-            .unwrap_or_default(),
-        answer: asked.answer.as_ref().and_then(|answer| {
-            Some(GivenAnswer {
-                label: answer_label(asked)?,
-                outgoing: answer.outgoing,
-            })
-        }),
     }
 }
 

@@ -46,8 +46,37 @@ pub enum Notification {
         session: SessionId,
     },
     /// Take it down if it is up: its session no longer waits on an approval,
-    /// its idle session works again, or the session is gone.
+    /// its idle session works again, the session is gone, or the app that
+    /// [`stopped`] was opened again.
     Dismiss { id: NotificationId },
+    /// Show that the app stopped, replacing the one with the same `id`. Of
+    /// no session: a tap opens the app.
+    Stopped {
+        id: NotificationId,
+        title: String,
+        body: String,
+    },
+}
+
+/// The notification saying the app stopped off screen: negative, apart from
+/// every session's, and not -1, the background service's
+/// (`StayConnectedService.NOTIFICATION_ID`).
+const STOPPED: NotificationId = NotificationId(-2);
+
+/// That an internal error stopped the app in the background, for when it
+/// failed off screen again and gave up restarting itself. Opening it
+/// restarts it.
+pub fn stopped() -> Notification {
+    Notification::Stopped {
+        id: STOPPED,
+        title: "Skywave stopped".to_owned(),
+        body: "An internal error stopped it in the background. Open it to restart.".to_owned(),
+    }
+}
+
+/// Takes [`stopped`]'s notification down, if it is up: the app opened again.
+pub fn restarted() -> Notification {
+    Notification::Dismiss { id: STOPPED }
 }
 
 /// The alerts since the worker started: what the replica counted that was

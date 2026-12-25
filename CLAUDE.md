@@ -216,6 +216,19 @@ cargo test --workspace
 - `skywave-claude-compat` calls `skywaved`'s adapter internals
   (`agent::claude_code::protocol`). A change to a `pub` item there must
   pass `cargo clippy --workspace`; `-p skywaved` alone misses the break.
+- Lints are one table, `[workspace.lints]` in the root `Cargo.toml`, and
+  every crate opts in with `[lints] workspace = true` (a crate can't add to
+  or relax it there). `clippy.toml` lets unit tests unwrap, expect and
+  panic; integration test roots and `skywave-testkit` allow those at the
+  crate root. An `expect` outside tests sits under
+  `#[expect(clippy::expect_used, reason = "<why it holds>")]`.
+- Unsafe code: `unsafe_code` is `deny`, not the arch file's `forbid`, since
+  an inheriting crate can't relax a `forbid`. `skywaved` allows it crate-wide
+  (libc for process groups, the shell host, rlimits, free space, socket
+  queues; each block states its SAFETY); the replica's data-dir lock
+  (`flock`: std's lock is `Unsupported` on Android), `skywave-replica-https`'s
+  TCP options and `skywave-claude-compat`'s group kill expect it on the one
+  item.
 - Tests run on CI, never on this machine: not the full suite, not one
   crate (`cargo test -p`, `agent-check test`), not `flutter test`. While
   iterating, check locally at most that it compiles or analyzes

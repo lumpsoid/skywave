@@ -9,7 +9,7 @@ use skywave_replica::{
 };
 
 use super::frame::on_its_way;
-use crate::link::{can_retry, offline_label};
+use crate::link::offline_label;
 
 /// What the agent does right now, with what can be stopped of it. Nothing in it
 /// counts time.
@@ -235,7 +235,7 @@ fn offline(now: &SessionNowView, link: &Link) -> Option<Offline> {
         Link::Reconnecting { reason, .. } => Some(Offline {
             label: offline_label(*reason),
             queued_label: (now.waiting > 0).then(|| format!("{} queued", now.waiting)),
-            can_retry: can_retry(link),
+            can_retry: link.can_retry(),
         }),
         Link::Unpaired
         | Link::Connecting

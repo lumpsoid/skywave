@@ -1574,8 +1574,10 @@ N` (absent = 0 = restart) and appends; any other N answers
   the partial.
 - The device starts at the held bytes (0 if more than the file), re-PUTs
   from 0 once after a `HashMismatch` to a resumed PUT, and gives up after
-  3 PUTs with a retryable transport error, so the next attempt starts
-  from the HEAD again.
+  3 PUTs (`Uploaded::GaveUp`), so the next attempt starts from the HEAD
+  again. Until coreaudit-05 (2026-12-24) giving up was a made-up
+  retryable transport error; it is its own verdict, which each caller's
+  rule handles.
 
 **Rejected:**
 - A `Range`-style `Content-Range` on PUT. A custom header with one meaning
@@ -1923,16 +1925,15 @@ low-fps live mode for good links.
 
 A session's search and the search over every session are one page with a
 scope. Its controller (`skywave_pages::pages::search`, D72) holds the query
-and the newest results; the engine runs each search (`Request::Search`). A hit opens its session at the item, and the in-place
+and the newest results; the worker runs each search, a session a step. A hit opens its session at the item, and the in-place
 search marks the matches there, so the results only lead into a session.
 
 - **One system for both scopes.** What is searched, the cap, the order and
   the partial note are the same whichever scope is open, so they cannot
   drift apart.
-- **The lock per session.** Each session's timeline is built under the state
-  lock, one session at a time. Matching and reading downloaded outputs happen
-  outside it. A long search takes the lock in pieces, so sync is not stalled
-  for its whole length.
+- **A session per step.** The worker searches one session per step, when
+  nothing else is queued, so sync and the pages wait at most one session's
+  search. A new query, scope, close or stop drops the search under way.
 - **Bounded.** At most 200 item hits (`search::SEARCH_HITS_MAX`), with `more`
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and
@@ -2213,15 +2214,21 @@ replaces most of D24; each says how.
     `Open` also takes over `AppReady`'s resend (D27).
 - **Notifications** (user decision). An `alerts` concept owns the watchers
   (D64), the preference check and the ids it posted. It runs on every sync,
-  with or without a page open, and sends one `AlertShown`, the only signal
-  that belongs to no page. Dart turns it into a notification or a dismissal.
+  with or without a page open, and sends one `AlertShown`. Dart turns it
+  into a notification or a dismissal.
+- **Signals of no page**, which C2 asks the project to name (coreaudit-15,
+  2026-12-25): `AlertShown`, decided by the `alerts` concept, and
+  `BackgroundServiceShown`, what the preferences ask of Android's
+  stay-connected service (D21); the hub's `run::Recovery` also asks it to
+  stop when it gives up. Dart performs each and keeps nothing. `Booted`,
+  `BootFailed` and `HubFailed` answer the boot and the hub's failures (C6,
+  C7), and `LifecycleIntent` is the one channel in of no page.
 - **The link banner** is a page of its own, `LinkIntent`/`LinkShown`.
 - **Page lifetime.** A page opens and closes with its widget. The widgets of
   the link banner and the session list live as long as the app.
 - **Navigation** is Dart's (`ARCH-CORE-HEAD.md` C11), no longer the core's.
-  While pages move, Dart's route stack holds Rust's screen as an entry among
-  its own. The stack is Dart state that lives as long as the engine; no route
-  is stored.
+  Dart's route stack holds only Dart's pages. The stack is Dart state that
+  lives as long as the engine; no route is stored.
 - **Problem text** is the core's English `Display`; the app has one language.
 - **Reference page** (user decision): worktrees moves first, and is named the
   reference once it is finished and CI passes.
@@ -2232,6 +2239,31 @@ replaces most of D24; each says how.
   own `Snapshot` of the replica's `screen()`, `link_facts()` and
   `attention()`; the replica's `Screen`, `Route` and `Action::Back` stay for
   it. Porting it onto `skywave-pages` is a decision of its own, filed apart.
+- **The app's lifecycle stays on the hub's loop**, an exception to C6 and
+  C7 (coreaudit-07, 2026-12-24). Who holds the link (`lifecycle::Awake`:
+  on screen, the background service) and what a hub failure does
+  (`run::Recovery`: wait, restart once off screen, give up) are pure rules
+  with plain tests, but they live in the hub and run on its tokio loop, not
+  in a concept on the worker. Both must outlive the worker: a failure
+  restarts off screen from the holders the failed loop had, and the
+  engine's `suspend`/`resume` must still follow the app while the worker is
+  gone. The worker hears only the outcome, `OnScreen` and `RetryNow`.
+  Everything a failure posts is still worded by a concept
+  (`alerts::stopped`).
+- **A follow sends only a screen that changed**, an optimization C2 asks
+  the project to name (coreaudit-11, 2026-12-24). A page's `synced` may
+  answer `None` when its screen is the one it last answered with: a working
+  agent changes the replica all the time, and most pages' screens seldom
+  move with it, so sending each again would rebuild every open page in Dart
+  per event. Such a page keeps its last screen to compare; a screen it
+  sends is still whole, never a diff. The reference page always answers.
+- **The crop page is handed its title** with the blob's id, an exception to
+  principle 10 (coreaudit-11, 2026-12-24). What an output is called depends
+  on where it was opened: a timeline item's title, a run's command, or a
+  storage row's name, which comes from the server's report that the storage
+  page holds, for a session that may not be on this device. No shared
+  concept can load it. The page cleans the title and uses it only in its
+  own sentences.
 - **Migration** goes page by page. The new worker runs beside the old
   `Head` over one replica, and each step deletes what it replaced, so the
   app works at every commit.
@@ -2250,7 +2282,8 @@ replaces most of D24; each says how.
   `chrono` (when the agent's login expires), `thiserror`, `tracing`.
 - `skywave-present`: `pulldown-cmark` (markdown blocks, D48), `chrono`
   (durations and ages).
-- `hub`: `skywave-version` (the settings page), `tracing-subscriber` (it is
+- `hub`: `skywave-version` (the version it gives the settings page, so
+  that only binaries rebuild on each commit), `tracing-subscriber` (it is
   the composition root). `chrono` and `uuid` only as dev-dependencies, for
   the views and replies its tests build; it parses the ids Dart sends
   through their `FromStr`.
@@ -2263,11 +2296,17 @@ page's failure shows as a snackbar over another.
 **Rejected:**
 - A sync engine inside the core, or a replica it writes behind its own lock,
   as exceptions to C5 and C7 (user decision): they describe the code before
-  the refactor. A page's long work (a large search) that would hold up the
-  worker, and so the link, becomes a job (C9). Giving this device's free space
-  back is not one: a `VACUUM` on another thread would still hold the one
-  connection, and so the worker. It runs on the worker in short steps, each a
-  request of its own.
+  the refactor. A page's long work that would hold up the worker, and so the
+  link, becomes a job (C9) when its length lies outside the replica: the
+  server, a file, a small copy. Work whose length is reading the replica is
+  not one. Its copy would itself be read on the worker, and a read on another
+  thread would still hold the one connection. Giving this device's free space
+  back, reading its storage report, and the search page's search (D66) run on
+  the worker in short steps. The search takes one session a step, whenever
+  nothing else is queued. Measured on a real replica (174 MB, 135k events,
+  119 MB of event JSON, 332 sessions, largest 4.5 MB), a copy would decode all
+  119 MB at once, while a step reads one session. (Amended 2026-12-24,
+  coreaudit-04, the user.)
 - Keeping the timeline diffs as an exception from the start (user decision):
   one shape first, and an optimization only where it is shown to be needed.
 - Controllers inside the replica crate: the TUI would carry the GUI's pages.

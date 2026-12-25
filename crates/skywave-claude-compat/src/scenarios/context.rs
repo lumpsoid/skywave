@@ -43,7 +43,7 @@ fn on_main() -> Setup {
 
 /// Three turns, a `/compact`, and a turn after it. Its recording is the
 /// fixture `context_fill.ndjson`.
-pub fn context_fill(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn context_fill(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(on_main())?;
     measured(
         ctx,
@@ -121,7 +121,7 @@ pub fn context_fill(ctx: &mut Ctx) -> Result<(), Stop> {
 /// Long tool outputs with the auto-compact threshold lowered, until the
 /// CLI compacts on its own, then one more turn. Its recording is the
 /// fixture `context_autocompact.ndjson`.
-pub fn context_autocompact(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn context_autocompact(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup {
         env: vec![("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT)],
         ..on_main()
@@ -216,7 +216,7 @@ pub fn context_autocompact(ctx: &mut Ctx) -> Result<(), Stop> {
 
 /// A foreground subagent on sonnet, then two background ones at once.
 /// Its recording is the fixture `subagent_context.ndjson`.
-pub fn subagent_context(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn subagent_context(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(on_main())?;
     let from = s.mark();
     let (end, _) = measured(
@@ -343,6 +343,10 @@ pub fn subagent_context(ctx: &mut Ctx) -> Result<(), Stop> {
             run_usage(&s.seen[at].msg),
         );
     }
+    #[expect(
+        clippy::expect_used,
+        reason = "two tasks passed the check above; each sets `first`"
+    )]
     self_started_turn(ctx, &mut s, first.expect("two tasks"))?;
     if s.protocol.turn_open() {
         s.turn_end(s.mark(), TURN)?;

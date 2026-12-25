@@ -3,8 +3,7 @@
 //!
 //! It is the edge: it has the runtime, the timers, the files and, through the
 //! [`Connector`](skywave_replica::Connector) it is started with, the network.
-//! What to do next is decided by the pure rules of
-//! [`skywave_replica::engine`]. It holds no handle to the replica:
+//! What to do next is decided by the replica's pure rules. It holds no handle to the replica:
 //! [`Request`](skywave_replica::Request)s come in,
 //! [`SyncReport`](skywave_replica::SyncReport)s go out to the replica's owner,
 //! who writes them ([`SyncInbox`](skywave_replica::SyncInbox)).

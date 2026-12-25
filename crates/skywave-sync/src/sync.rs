@@ -9,8 +9,6 @@
 //!   outcome ([`SyncReport::Pairing`]); storing it asks for `Connect`.
 //! - `Connect` (re)starts the link to the server it names, also after
 //!   `Rejected`.
-//! - `OutboxChanged` is passed on to the replica's owner, which decides what
-//!   to send ([`SyncReport::OutboxChanged`]).
 //! - `Link` is an order of the replica's owner; it goes to the running link.
 //! - `RetryNow` cuts short the link's backoff wait, if it is waiting, to
 //!   [`Backoff::RETRY_NOW_MIN`] after the failure.
@@ -27,10 +25,8 @@
 //! - `ListConversations`, `Storage`, `ReclaimStorage`, `Worktrees`,
 //!   `UsageLimits`, `LoginStart`, `LoginFinish` and `Workdir` ask the server
 //!   the same way, each within its own timeout.
-//! - `DeviceStorage`, `IndexLines`, `ReadLines`, `Search` and `PrepareAttachment`
-//!   use this device's disk alone, on a blocking thread, and report the same way.
-//! - `ReclaimDeviceStorage` is passed on to the replica's owner, who gives the
-//!   database's free pages back a step at a time ([`SyncReport::ReclaimDeviceSpace`]).
+//! - `IndexLines`, `ReadLines`, `Search` and `PrepareAttachment` use this
+//!   device's disk alone, on a blocking thread, and report the same way.
 //! - `PushWorkdirFile` and `Transcribe` each run on a task of their own, over
 //!   the side transport, and report as an answer too.
 //!
@@ -100,10 +96,12 @@
 //! `retry_at` it showed, and a `RetryNow` after a long sleep retries at once.
 //!
 //! What to do next is decided by pure rules, which the loops here ask and
-//! carry out: [`skywave_replica::engine::link`] when a connection ends,
-//! [`skywave_replica::engine::outbox`] when a send fails, [`skywave_replica::engine::upload`] when
-//! an upload or a workdir write is answered, [`skywave_replica::engine::downloads`]
-//! which blob is next and what a failed try at one means.
+//! carry out, all the replica's: [`Reconnect`](skywave_replica::Reconnect)
+//! when a connection ends, [`Resends`](skywave_replica::Resends) when a send
+//! fails, [`Uploaded`](skywave_replica::Uploaded) and its kin when an upload
+//! or a workdir write is answered, [`BlobQueue`](skywave_replica::BlobQueue)
+//! and [`BlobTries`](skywave_replica::BlobTries) which blob is next and what
+//! a failed try at one means.
 //!
 //! [`SyncEngine::suspend`](crate::SyncEngine::suspend) stops the link and the
 //! downloader (in-flight requests are dropped; an unanswered command is
@@ -118,9 +116,10 @@
 //! have their writes refused from then on, until the `Connect` that follows
 //! restarts them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -131,27 +130,27 @@ use skywave_proto::limits::ATTACHMENT_MAX_BYTES;
 use skywave_proto::{
     Command, CommandKind, ContentHash, EventsQuery, RunId, Seq, SessionId, WriteFileRequest,
 };
-use skywave_replica::attachment::{attach, attachment_path};
-use skywave_replica::engine::backoff::Backoff;
-use skywave_replica::engine::link::{Ended, LinkError, Next, Reconnect, synced};
-use skywave_replica::engine::outbox::{AfterFailure, Resends};
-use skywave_replica::engine::upload::{
-    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, Resume, Uploaded, check_size,
+use skywave_replica::Backoff;
+use skywave_replica::Identity;
+use skywave_replica::{
+    AfterPut, AfterWrite, FileSend, FileWrite, ImageStaging, UploadResume, Uploaded,
+    check_upload_size,
 };
-use skywave_replica::identity::Identity;
-use skywave_replica::model::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
-use skywave_replica::transport::{
+use skywave_replica::{AttachedFile, AttachmentRefusal, OutboxFile, ServerAddress};
+use skywave_replica::{
+    CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, EngineStart, LOGIN_TIMEOUT, LineIndex,
+    LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request, STORAGE_TIMEOUT,
+    SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
+};
+use skywave_replica::{CommandId, LinkRejection, PairedLink};
+use skywave_replica::{
     Connector, ExpectedRun, StagedUpload, Transport, TransportError, UploadFile,
 };
-use skywave_replica::view::{CommandId, LinkRejection, PairedLink};
-use skywave_replica::workdir::{
-    PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk, not_connected,
-};
-use skywave_replica::{
-    CONVERSATIONS_TIMEOUT, ConnectionId, DIRS_TIMEOUT, DeviceReader, EngineStart, LOGIN_TIMEOUT,
-    LineIndex, LinkOrder, LinkReport, LinkServer, PageAnswer, RECLAIM_TIMEOUT, Request,
-    STORAGE_TIMEOUT, Searcher, SendOutcome, SyncReport, USAGE_LIMITS_TIMEOUT, WORKTREES_TIMEOUT,
-};
+use skywave_replica::{DraftStaging, DraftStep, MessagePosting, MessageStaged};
+use skywave_replica::{LinkEnded, LinkError, LinkNext, Reconnect, synced_link};
+use skywave_replica::{PUSH_MAX_BYTES, PushOutcome, WORKDIR_TIMEOUT, WorkdirAnswer, WorkdirAsk};
+use skywave_replica::{Resends, SendAfterFailure};
+use skywave_replica::{attach, attachment_path};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -163,8 +162,7 @@ use crate::sync_engine::EngineTasks;
 /// Long-poll wait the engine asks for by default; the server caps it at 60.
 pub const DEFAULT_WAIT_SECS: u32 = 30;
 
-/// How the sync engine talks to the server; [`EngineConfig::new`] is what
-/// heads use.
+/// How the sync engine talks to the server; [`Default`] is what heads use.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     /// Seconds a pull waits for new events (`wait=`).
@@ -177,29 +175,21 @@ pub struct EngineConfig {
     /// Name sent when pairing, shown by `skywaved devices list`; `None`
     /// uses [`default_device_name`].
     pub device_name: Option<String>,
-    /// Pairs, and builds the transports to the paired server.
-    pub connector: Arc<dyn Connector>,
     /// Where the link reads wall time.
     pub wall_clock: WallClock,
 }
 
-impl EngineConfig {
-    /// The engine as heads run it, reaching the server through `connector`.
-    pub fn new(connector: impl Connector + 'static) -> EngineConfig {
+/// The engine as heads run it.
+impl Default for EngineConfig {
+    fn default() -> EngineConfig {
         EngineConfig {
             wait_secs: DEFAULT_WAIT_SECS,
             limit: None,
             backoff: Backoff::default(),
             jitter: Jitter::random(),
             device_name: None,
-            connector: Arc::new(connector),
             wall_clock: WallClock::system(),
         }
-    }
-
-    /// The wait after failure number `failures` in a row, freshly jittered.
-    pub(crate) fn backoff_delay(&self, failures: u32) -> Duration {
-        self.backoff.delay(failures, self.jitter.sample())
     }
 }
 
@@ -247,13 +237,12 @@ pub fn default_device_name() -> String {
 }
 
 /// The engine's state between requests. Runs on the core's runtime.
-pub(crate) struct Engine {
+pub(crate) struct Engine<C: Connector> {
     tasks: EngineTasks,
+    /// Pairs, and builds the transports to the paired server.
+    connector: Arc<C>,
     /// Where this device's files are.
     data_dir: PathBuf,
-    /// Reads this device's storage report.
-    device: DeviceReader,
-    searcher: Searcher,
     /// The server of the last [`Request::Connect`], or the one the core
     /// opened with; `None` before pairing.
     server: Option<LinkServer>,
@@ -279,7 +268,7 @@ pub(crate) struct Engine {
     /// The transport kept for listings and workdir reads, built on the
     /// first; dropped whenever the link restarts, as the identity may have
     /// changed.
-    side: Option<Arc<dyn Transport>>,
+    side: Option<Arc<C::Transport>>,
     /// The run the current link expects, read by the link's, the
     /// downloader's and the side transport. A new one per link start, so a
     /// link to another server never inherits the last one's run.
@@ -316,25 +305,26 @@ struct Transcribing {
     cancel: Option<oneshot::Sender<()>>,
 }
 
-impl Engine {
-    /// An engine that goes on from `start`.
+impl<C: Connector + 'static> Engine<C> {
+    /// An engine that goes on from `start`, reaching the server through
+    /// `connector`.
     pub(crate) fn new(
         start: EngineStart,
         reports: SyncReports,
         tasks: EngineTasks,
+        connector: C,
         config: EngineConfig,
         requests: mpsc::UnboundedReceiver<Request>,
         suspended: watch::Receiver<bool>,
-    ) -> Engine {
+    ) -> Engine<C> {
         let device_name = config
             .device_name
             .clone()
             .unwrap_or_else(default_device_name);
         Engine {
             tasks,
+            connector: Arc::new(connector),
             data_dir: start.data_dir,
-            device: start.device,
-            searcher: start.searcher,
             server: start.server,
             blobs: Downloads::new(start.downloads, reports.clone()),
             reports,
@@ -376,19 +366,12 @@ impl Engine {
 
     fn handle(&mut self, request: Request) {
         match request {
-            Request::Pair {
-                address,
-                code,
-                fingerprint,
-            } => {
+            Request::Pair(to) => {
                 let reports = self.reports.clone();
-                let config = self.config.clone();
+                let connector = self.connector.clone();
                 let name = self.device_name.clone();
                 self.tasks.spawn("pairing", async move {
-                    let outcome = config
-                        .connector
-                        .pair(&address, &code, &fingerprint, &name)
-                        .await;
+                    let outcome = connector.pair(&to, &name).await;
                     reports.send(SyncReport::Pairing(outcome));
                 });
             }
@@ -397,7 +380,6 @@ impl Engine {
                 self.rejected = watch::Sender::new(false);
                 self.start_link();
             }
-            Request::OutboxChanged => self.reports.send(SyncReport::OutboxChanged),
             Request::DraftImagesChanged => self.drafts.notify_one(),
             // Only a link already waiting is woken: no permit is stored, so
             // a press that lands mid-connect cannot skip the next wait.
@@ -440,19 +422,6 @@ impl Engine {
                 |transport| async move { transport.storage_report().await },
                 PageAnswer::Storage,
             ),
-            // The scan of the events can take seconds.
-            Request::DeviceStorage { req } => {
-                let device = self.device.clone();
-                self.read_device(
-                    "a device storage report",
-                    req,
-                    move || device.read(),
-                    PageAnswer::DeviceStorage,
-                );
-            }
-            Request::ReclaimDeviceStorage { req } => {
-                self.reports.send(SyncReport::ReclaimDeviceSpace { req });
-            }
             Request::ReclaimStorage { req } => self.ask(
                 "a storage reclaim",
                 RECLAIM_TIMEOUT,
@@ -515,7 +484,7 @@ impl Engine {
                     reports.send(SyncReport::Answer { req, answer });
                 };
                 let Some(transport) = self.side_transport() else {
-                    answer(path, Err(not_connected()));
+                    answer(path, Err(TransportError::not_connected()));
                     return;
                 };
                 let (cancel, cancelled) = oneshot::channel();
@@ -561,7 +530,7 @@ impl Engine {
             Request::DiscardRecording(path) => {
                 self.tasks.spawn("a recording's removal", async move {
                     let _ = tokio::task::spawn_blocking(move || {
-                        skywave_replica::transcription::discard(&path)
+                        skywave_replica::discard_recording(&path)
                     })
                     .await;
                 });
@@ -578,15 +547,6 @@ impl Engine {
                 move || index.texts(window.start.into()..window.end.into()),
                 PageAnswer::LinesRead,
             ),
-            Request::Search { req, query, scope } => {
-                let searcher = self.searcher.clone();
-                self.read_device(
-                    "a search",
-                    req,
-                    move || searcher.search(&query, scope),
-                    PageAnswer::Searched,
-                );
-            }
             Request::PrepareAttachment { req, source } => {
                 let data_dir = self.data_dir.clone();
                 self.read_device(
@@ -607,13 +567,13 @@ impl Engine {
         what: &'static str,
         limit: Duration,
         req: u64,
-        call: impl FnOnce(Arc<dyn Transport>) -> F + Send + 'static,
+        call: impl FnOnce(Arc<C::Transport>) -> F + Send + 'static,
         answer: impl FnOnce(Result<T, TransportError>) -> PageAnswer + Send + 'static,
     ) where
         F: Future<Output = Result<T, TransportError>> + Send,
     {
         let Some(transport) = self.side_transport() else {
-            let answer = answer(Err(not_connected()));
+            let answer = answer(Err(TransportError::not_connected()));
             self.reports.send(SyncReport::Answer { req, answer });
             return;
         };
@@ -691,7 +651,7 @@ impl Engine {
 
     /// The side transport, for listings and workdir reads, if the link may
     /// run.
-    fn side_transport(&mut self) -> Option<Arc<dyn Transport>> {
+    fn side_transport(&mut self) -> Option<Arc<C::Transport>> {
         if *self.suspended.borrow() || *self.rejected.borrow() {
             return None;
         }
@@ -701,7 +661,6 @@ impl Engine {
         let pairing = &self.server.as_ref()?.pairing;
         let address = pairing.addresses.current().clone();
         let transport = self
-            .config
             .connector
             .connect(&address, pairing.as_ref(), &self.run)
             .inspect_err(|error| tracing::debug!(%error, "no side transport"))
@@ -728,8 +687,9 @@ impl Engine {
             self.config.clone(),
             self.run.clone(),
         );
+        let connector = self.connector.clone();
         let downloader = self.tasks.spawn("the blob downloader", async move {
-            match run_downloader(blobs).await {}
+            match run_downloader(blobs, &*connector).await {}
         });
         let stop_downloader = downloader.abort_handle();
         self.downloader = Some(downloader);
@@ -747,8 +707,9 @@ impl Engine {
         };
         let rejected = self.rejected.clone();
         let (orders, ordered) = mpsc::unbounded_channel();
+        let connector = self.connector.clone();
         let task = self.tasks.spawn("the link", async move {
-            let rejection = run_link(ctx, ordered).await;
+            let rejection = run_link(ctx, &*connector, ordered).await;
             tracing::warn!(?rejection, "the server refused this device; sync stopped");
             stop_downloader.abort();
             rejected.send_replace(true);
@@ -776,7 +737,7 @@ impl Engine {
 
 /// One workdir read, as `ask` says.
 async fn read_workdir(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     ask: &WorkdirAsk,
 ) -> Result<WorkdirAnswer, TransportError> {
     let query = ask.query();
@@ -853,14 +814,19 @@ impl LinkReporter {
     }
 }
 
-/// Keeps the link up until the server rejects the device, and returns why.
-pub(crate) async fn run_link(ctx: LinkCtx, mut orders: Orders) -> LinkRejection {
+/// Keeps the link up, over the transports `connector` builds, until the
+/// server rejects the device, and returns why.
+pub(crate) async fn run_link<C: Connector>(
+    ctx: LinkCtx,
+    connector: &C,
+    mut orders: Orders,
+) -> LinkRejection {
     let mut reporter = LinkReporter::default();
     let mut id = ctx.next_connection();
     reporter.set(&ctx, id, PairedLink::Connecting);
     let mut reconnect = Reconnect::default();
     let mut resends = Resends::default();
-    let mut transport: Option<Arc<dyn Transport>> = None;
+    let mut transport: Option<Arc<C::Transport>> = None;
     loop {
         let ended = match &transport {
             Some(transport) => {
@@ -873,19 +839,13 @@ pub(crate) async fn run_link(ctx: LinkCtx, mut orders: Orders) -> LinkRejection 
                     .run(&mut orders, &mut reporter, &mut resends)
                     .await
             }
-            None => {
-                match ctx
-                    .config
-                    .connector
-                    .connect(&ctx.address, ctx.identity.as_ref(), &ctx.run)
-                {
-                    Ok(built) => {
-                        transport = Some(built);
-                        continue;
-                    }
-                    Err(error) => LinkError::from(error).into(),
+            None => match connector.connect(&ctx.address, ctx.identity.as_ref(), &ctx.run) {
+                Ok(built) => {
+                    transport = Some(built);
+                    continue;
                 }
-            }
+                Err(error) => LinkError::from(error).into(),
+            },
         };
         let error = &ended.error;
         // Both clocks are read once, so every snapshot of this wait carries
@@ -894,8 +854,8 @@ pub(crate) async fn run_link(ctx: LinkCtx, mut orders: Orders) -> LinkRejection 
         let unit = ctx.config.jitter.sample();
         let now = ctx.config.wall_clock.now();
         let mut wait = match reconnect.after(&ended, now, &ctx.config.backoff, unit) {
-            Next::Wait(wait) => wait,
-            Next::Stop(rejection) => {
+            LinkNext::Wait(wait) => wait,
+            LinkNext::Stop(rejection) => {
                 tracing::warn!(%error, "link stopped");
                 reporter.set(&ctx, id, PairedLink::Rejected(rejection));
                 return rejection;
@@ -922,7 +882,7 @@ pub(crate) async fn run_link(ctx: LinkCtx, mut orders: Orders) -> LinkRejection 
     }
 }
 
-/// How far a connection got ([`Ended`]).
+/// How far a connection got ([`LinkEnded`]).
 #[derive(Default)]
 struct Reached {
     up: AtomicBool,
@@ -930,14 +890,22 @@ struct Reached {
 }
 
 /// One connection attempt of a link.
-#[derive(Clone, Copy)]
-struct Connection<'a> {
+struct Connection<'a, T> {
     ctx: &'a LinkCtx,
     id: ConnectionId,
-    transport: &'a dyn Transport,
+    transport: &'a T,
 }
 
-impl Connection<'_> {
+// Derived, both would need `T: Copy`; a connection only borrows its transport.
+impl<T> Clone for Connection<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Connection<'_, T> {}
+
+impl<T: Transport> Connection<'_, T> {
     fn report(&self, report: LinkReport) {
         self.ctx.report(self.id, report);
     }
@@ -949,7 +917,7 @@ impl Connection<'_> {
         orders: &mut Orders,
         reporter: &mut LinkReporter,
         resends: &mut Resends,
-    ) -> Ended {
+    ) -> LinkEnded {
         let (routes, inlets) = inlets();
         let reached = Reached::default();
         // Biased, so an order already given is heard before a loop acts.
@@ -958,7 +926,7 @@ impl Connection<'_> {
             error = route(self.id, orders, routes) => error,
             Err(error) = self.sync(inlets, reporter, &reached, resends) => error,
         };
-        Ended {
+        LinkEnded {
             error,
             up: reached.up.load(Ordering::Relaxed),
             progressed: reached.progressed.load(Ordering::Relaxed),
@@ -1128,7 +1096,7 @@ async fn next<T>(queue: &mut mpsc::UnboundedReceiver<T>) -> T {
 /// The pull loop: long-polls from `after` on and reports each batch, asking
 /// for the next once it is stored. Sets `progress` once a pull returns.
 async fn pull(
-    connection: Connection<'_>,
+    connection: Connection<'_, impl Transport>,
     stored: &mut mpsc::UnboundedReceiver<bool>,
     reporter: &mut LinkReporter,
     progress: &AtomicBool,
@@ -1140,7 +1108,7 @@ async fn pull(
     let wait = ctx.config.wait_secs;
     let mut cursor = after;
     loop {
-        reporter.set(ctx, id, synced(cursor, head, latency_ms));
+        reporter.set(ctx, id, synced_link(cursor, head, latency_ms));
         let batch = transport
             .events(EventsQuery {
                 after: cursor,
@@ -1172,7 +1140,7 @@ async fn pull(
 ///
 /// Sets `progress` once the server settles a command.
 async fn send(
-    connection: Connection<'_>,
+    connection: Connection<'_, impl Transport>,
     commands: &mut mpsc::UnboundedReceiver<HandedOver>,
     taken_back: &TakenBack,
     progress: &AtomicBool,
@@ -1183,46 +1151,16 @@ async fn send(
         let handed_over = next(commands).await;
         let id = handed_over.command.id;
         let outcome = send_command(connection, &handed_over, taken_back, resends).await?;
-        if settles(&outcome) {
+        if outcome.settles() {
             progress.store(true, Ordering::Relaxed);
         }
         connection.report(LinkReport::Sent { id, outcome });
     }
 }
 
-/// Whether the command is over by what the server or the device said of it.
-/// One the log is to settle is not: the pull that settles it is progress of
-/// its own.
-fn settles(outcome: &SendOutcome) -> bool {
-    match outcome {
-        SendOutcome::Answered(_)
-        | SendOutcome::AttachmentRefused(_)
-        | SendOutcome::FileExists { .. }
-        | SendOutcome::Undeliverable => true,
-        SendOutcome::ReplyLost { .. } | SendOutcome::Unsent => false,
-    }
-}
-
-/// What staging a message's images and files came to.
-enum Staged {
-    /// Post the message: its images are staged, or a low disk stopped the
-    /// uploads, and its files are in the workdir.
-    Post,
-    /// The message cannot be posted, and why.
-    Refused(AttachmentRefusal),
-    /// The user took the message back meanwhile: it is not posted.
-    Withdrawn,
-    /// The workdir holds other content at file `position`'s name, with the
-    /// hash `existing`: the message cannot be posted.
-    Exists {
-        position: usize,
-        existing: ContentHash,
-    },
-}
-
 /// Uploads the images a `SendMessage` names, in order, so the server holds
-/// them staged when the message is posted. [`Staged::Post`] means post now;
-/// [`Staged::Refused`] means the message cannot be posted, and why.
+/// them staged when the message is posted. What each image's staging means
+/// for the message is [`MessageStaged::after_image`]'s to say.
 ///
 /// Every hash is checked with a HEAD on every attempt, and the ones not
 /// staged are PUT from the local file. Nothing is remembered between
@@ -1230,42 +1168,37 @@ enum Staged {
 /// cached "staged" would post an image the server no longer holds. A local
 /// file that is missing or unreadable, or over [`ATTACHMENT_MAX_BYTES`], is
 /// refused without an upload, as is an upload the server refuses as too
-/// large, not an image or a hash mismatch. A `DiskLow` answer stops the
-/// uploads and posts the message anyway: the server then refuses it with a
-/// stored `DiskLow` rejection like any message on a low disk. Waiting here
-/// would hold up the one outbox, interrupts and approvals included. A
-/// transport error is returned for [`send_command`] to handle, as its
-/// request's error would be.
+/// large, not an image or a hash mismatch. A transport error is returned for
+/// [`send_command`] to handle, as its request's error would be.
 ///
 /// Whether the user took the message back is looked at before each image's
-/// HEAD, and [`Staged::Withdrawn`] stops everything. A PUT already in flight
+/// HEAD, and [`MessageStaged::Withdrawn`] stops everything. A PUT already in flight
 /// may still finish; nothing after it is sent.
 async fn stage_attachments(
-    connection: Connection<'_>,
+    connection: Connection<'_, impl Transport>,
     command: &Command,
     taken_back: &TakenBack,
-) -> Result<Staged, TransportError> {
+) -> Result<MessageStaged, TransportError> {
     let CommandKind::SendMessage { attachments, .. } = &command.kind else {
-        return Ok(Staged::Post);
+        return Ok(MessageStaged::Post);
     };
     for &sha in attachments {
         if taken_back.has(command.id) {
-            return Ok(Staged::Withdrawn);
+            return Ok(MessageStaged::Withdrawn);
         }
-        match stage_one(connection.transport, &connection.ctx.data_dir, sha).await? {
-            ImageStaging::Staged => {}
-            ImageStaging::DiskLow => break,
-            ImageStaging::Refused(reason) => return Ok(Staged::Refused(reason)),
+        let staging = stage_one(connection.transport, &connection.ctx.data_dir, sha).await?;
+        if let ControlFlow::Break(staged) = MessageStaged::after_image(staging) {
+            return Ok(staged);
         }
     }
-    Ok(Staged::Post)
+    Ok(MessageStaged::Post)
 }
 
 /// Stages one image: a HEAD, then, unless the server holds it, the local
 /// file is PUT. A missing, unreadable or oversized file is refused without an
 /// upload. A transport error is returned to the caller.
 async fn stage_one(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     data_dir: &Path,
     sha: ContentHash,
 ) -> Result<ImageStaging, TransportError> {
@@ -1287,7 +1220,7 @@ async fn stage_one(
             return Ok(ImageStaging::Refused(AttachmentRefusal::Missing));
         }
     };
-    if let Err(refusal) = check_size(size, ATTACHMENT_MAX_BYTES) {
+    if let Err(refusal) = check_upload_size(size, ATTACHMENT_MAX_BYTES) {
         tracing::warn!(sha256 = %sha.to_hex(), size, "attachment is over the upload limit");
         return Ok(ImageStaging::Refused(refusal.into()));
     }
@@ -1296,32 +1229,29 @@ async fn stage_one(
 }
 
 /// Writes the files a message carries into the workdir root, in order, so
-/// they are there when it is posted. [`Staged::Post`] means post now: every
-/// file is written, or the message has none. A file the workdir already holds
-/// with other content stops the message as [`Staged::Exists`], and a file
-/// that cannot be written as [`Staged::Refused`]. The user taking the message
+/// they are there when it is posted. What each file's write means for the
+/// message is [`MessageStaged::after_file`]'s to say. The user taking the message
 /// back is checked as [`stage_attachments`] checks it. A transport error is
 /// returned for [`send_command`] to handle.
 async fn write_files(
-    connection: Connection<'_>,
+    connection: Connection<'_, impl Transport>,
     HandedOver { command, files }: &HandedOver,
     taken_back: &TakenBack,
-) -> Result<Staged, TransportError> {
+) -> Result<MessageStaged, TransportError> {
     let CommandKind::SendMessage { session_id, .. } = &command.kind else {
-        return Ok(Staged::Post);
+        return Ok(MessageStaged::Post);
     };
     let Connection { ctx, transport, .. } = connection;
     for (position, file) in files.iter().enumerate() {
         if taken_back.has(command.id) {
-            return Ok(Staged::Withdrawn);
+            return Ok(MessageStaged::Withdrawn);
         }
-        match write_one(transport, &ctx.data_dir, *session_id, &file.file).await? {
-            FileWrite::Written => {}
-            FileWrite::Exists(existing) => return Ok(Staged::Exists { position, existing }),
-            FileWrite::Refused(reason) => return Ok(Staged::Refused(reason)),
+        let write = write_one(transport, &ctx.data_dir, *session_id, &file.file).await?;
+        if let ControlFlow::Break(staged) = MessageStaged::after_file(position, write) {
+            return Ok(staged);
         }
     }
-    Ok(Staged::Post)
+    Ok(MessageStaged::Post)
 }
 
 /// A file that counts the bytes read from it, so an upload can send exactly
@@ -1357,15 +1287,16 @@ pub(crate) async fn hash_file(path: &Path) -> std::io::Result<(ContentHash, u64)
 }
 
 /// Uploads `file` as `sha256` from the `held` bytes the server keeps of an
-/// interrupted upload, going on after each answer as [`Resume`] says. One it
-/// gives up on is a retryable error: the caller starts from the HEAD.
+/// interrupted upload, going on after each answer as [`UploadResume`] says, until
+/// it ends: stored, refused, or given up ([`Uploaded::GaveUp`]), which the
+/// caller's rule handles.
 pub(crate) async fn upload_resuming(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     sha256: ContentHash,
     file: UploadFile,
     held: u64,
 ) -> Result<Uploaded, TransportError> {
-    let mut resume = Resume::new(file.len, held);
+    let mut resume = UploadResume::new(file.len, held);
     loop {
         let answer = transport
             .upload_attachment(sha256, file.clone(), resume.from())
@@ -1373,9 +1304,6 @@ pub(crate) async fn upload_resuming(
         match resume.after(&answer) {
             AfterPut::Again => {}
             AfterPut::Done(uploaded) => return Ok(uploaded),
-            AfterPut::GiveUp => {
-                return Err(TransportError::Io("upload offset kept moving".to_owned()));
-            }
         }
     }
 }
@@ -1388,7 +1316,7 @@ pub(crate) async fn upload_resuming(
 /// content already there counts as written, so a resend after a lost answer
 /// carries on. A transport error is returned to the caller.
 async fn write_one(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     data_dir: &Path,
     session: SessionId,
     file: &AttachedFile,
@@ -1396,7 +1324,7 @@ async fn write_one(
     let path = attachment_path(data_dir, file.sha256);
     match tokio::fs::metadata(&path).await {
         Ok(meta) => {
-            if let Err(refusal) = check_size(meta.len(), PUSH_MAX_BYTES) {
+            if let Err(refusal) = check_upload_size(meta.len(), PUSH_MAX_BYTES) {
                 tracing::warn!(name = %file.name, "message file is over the upload limit");
                 return Ok(FileWrite::Refused(refusal.into()));
             }
@@ -1435,6 +1363,7 @@ async fn write_one(
             match upload_resuming(transport, sha, upload, held).await? {
                 Uploaded::Stored => {}
                 Uploaded::Refused(refusal) => return Ok(FileWrite::Refused(refusal.into())),
+                Uploaded::GaveUp => return Ok(FileWrite::GaveUp),
             }
         }
         let answer = transport.write_workdir_file(&request).await?;
@@ -1461,7 +1390,7 @@ async fn write_one(
 /// `cancelled` before the write is sent stops the push as
 /// [`PushOutcome::Cancelled`]; once the write is sent, a cancel no longer counts.
 pub(crate) async fn push_workdir_file(
-    transport: &dyn Transport,
+    transport: &impl Transport,
     source: &Path,
     session: SessionId,
     path: String,
@@ -1471,7 +1400,7 @@ pub(crate) async fn push_workdir_file(
     let staged = async {
         match tokio::fs::metadata(source).await {
             Ok(meta) => {
-                if let Err(refusal) = check_size(meta.len(), PUSH_MAX_BYTES) {
+                if let Err(refusal) = check_upload_size(meta.len(), PUSH_MAX_BYTES) {
                     tracing::warn!("workdir push file is over the upload limit");
                     return Ok(Err(PushOutcome::UploadRefused(refusal)));
                 }
@@ -1502,6 +1431,7 @@ pub(crate) async fn push_workdir_file(
                 Uploaded::Refused(refusal) => {
                     return Ok(Err(PushOutcome::UploadRefused(refusal)));
                 }
+                Uploaded::GaveUp => return Ok(Err(PushOutcome::UploadGaveUp)),
             }
         }
         Ok::<_, TransportError>(Ok(sha))
@@ -1536,65 +1466,40 @@ pub(crate) async fn push_workdir_file(
 /// gains as soon as it gains them, so on a bad link the bytes are usually on
 /// the server before the message is sent. It runs beside the pull and the
 /// outbox sender, and wakes when a draft gains images
-/// ([`Request::DraftImagesChanged`]).
-///
-/// Each image is staged once per connection. `done` only stops this loop
-/// from repeating itself; nothing else trusts it. The outbox still HEADs
-/// every hash before it posts a message, since the server unlinks the staged
-/// files a message uses. Abandoned drafts leave staged files behind, which
-/// the server's own cap and age eviction remove. A refused or missing image
-/// is marked done and left for the outbox to report when its message is
-/// sent. A transport error waits a backoff and tries again: it never ends
-/// the connection, as the pull is what notices a dead link.
+/// ([`Request::DraftImagesChanged`]). Which images it stages, and how long it
+/// waits after a failure, is [`DraftStaging`]'s to say. Abandoned drafts
+/// leave staged files behind, which the server's own cap and age eviction
+/// remove.
 async fn stage_drafts(
-    connection: Connection<'_>,
+    connection: Connection<'_, impl Transport>,
     draft_images: &mut mpsc::UnboundedReceiver<Vec<ContentHash>>,
 ) -> Result<Infallible, LinkError> {
     let Connection { ctx, transport, .. } = connection;
-    let mut done: HashSet<ContentHash> = HashSet::new();
-    let mut failures = 0u32;
+    let mut drafts = DraftStaging::default();
     loop {
         connection.report(LinkReport::DraftImages);
-        let wanted: Vec<ContentHash> = next(draft_images)
-            .await
-            .into_iter()
-            .filter(|sha| !done.contains(sha))
-            .collect();
+        let wanted = drafts.wanted(next(draft_images).await);
         if wanted.is_empty() {
             ctx.drafts.notified().await;
             continue;
         }
-        let mut failed = false;
         for sha in wanted {
-            match stage_one(transport, &ctx.data_dir, sha).await {
-                Ok(ImageStaging::Staged) => {}
-                Ok(ImageStaging::DiskLow) => {
-                    tracing::debug!(sha256 = %sha.to_hex(), "disk low; left for the outbox");
+            let staging = stage_one(transport, &ctx.data_dir, sha).await;
+            match &staging {
+                Ok(staged) => {
+                    tracing::debug!(?staged, sha256 = %sha.to_hex(), "draft image staged")
                 }
-                Ok(ImageStaging::Refused(reason)) => {
-                    tracing::debug!(
-                        ?reason,
-                        sha256 = %sha.to_hex(),
-                        "refused; left for the outbox"
-                    );
-                }
-                Err(error) => {
-                    tracing::debug!(%error, "staging a draft image failed; trying again later");
-                    failed = true;
-                    break;
-                }
+                Err(error) => tracing::debug!(%error, "staging a draft image failed"),
             }
-            done.insert(sha);
-        }
-        if failed {
-            failures = failures.saturating_add(1);
-            let after = ctx.config.backoff_delay(failures);
-            tokio::select! {
-                () = tokio::time::sleep(after) => {}
-                () = ctx.drafts.notified() => {}
+            let unit = ctx.config.jitter.sample();
+            if let DraftStep::Wait(after) = drafts.staged(sha, &staging, &ctx.config.backoff, unit)
+            {
+                tokio::select! {
+                    () = tokio::time::sleep(after) => {}
+                    () = ctx.drafts.notified() => {}
+                }
+                break;
             }
-        } else {
-            failures = 0;
         }
     }
 }
@@ -1614,14 +1519,13 @@ async fn stage_drafts(
 /// read after the reply came back, so it covers any event the command logged.
 ///
 /// Before the request, a message's images are staged ([`stage_attachments`]),
-/// then its files are written into the workdir ([`write_files`]). An image or
-/// file that cannot be staged or written settles the message as
-/// `AttachmentRefused`, final and never posted, and the link stays up. A
-/// transport error while staging is handled as the same error from the
-/// request itself, and the staging runs again on the resend. A command taken
-/// back before its request leaves is not posted.
+/// then its files are written into the workdir ([`write_files`]); what that
+/// came to decides whether it is posted ([`MessageStaged::posting`]), and the link
+/// stays up either way. A transport error while staging is handled as the
+/// same error from the request itself, and the staging runs again on the
+/// resend, as it does after an upload that gave up.
 async fn send_command(
-    connection: Connection<'_>,
+    connection: Connection<'_, impl Transport>,
     handed_over: &HandedOver,
     taken_back: &TakenBack,
     resends: &mut Resends,
@@ -1630,63 +1534,58 @@ async fn send_command(
     let command = &*handed_over.command;
     let id = command.id;
     let staged = match stage_attachments(connection, command, taken_back).await {
-        Ok(Staged::Post) => write_files(connection, handed_over, taken_back).await,
+        Ok(MessageStaged::Post) => write_files(connection, handed_over, taken_back).await,
         other => other,
     };
-    let answered = match staged {
-        Ok(Staged::Post) if !taken_back.has(id) => transport.send_command(command).await,
-        Ok(Staged::Post | Staged::Withdrawn) => {
-            tracing::debug!(?id, "taken back before it was posted; not posting it");
-            return Ok(SendOutcome::Unsent);
+    let backoff = &ctx.config.backoff;
+    let error = match staged.map(|staged| staged.posting(taken_back.has(id))) {
+        Ok(MessagePosting::Post) => match transport.send_command(command).await {
+            Ok(result) => return Ok(SendOutcome::Answered(result)),
+            Err(error) => error,
+        },
+        Ok(MessagePosting::Settle(outcome)) => {
+            tracing::info!(?id, ?outcome, "not posting the message");
+            return Ok(outcome);
         }
-        Ok(Staged::Refused(reason)) => {
-            tracing::warn!(
-                ?reason,
-                ?id,
-                "the outbox could not stage an attachment; giving up on the message"
-            );
-            return Ok(SendOutcome::AttachmentRefused(reason));
+        Ok(MessagePosting::StartOver) => {
+            let after = resends.upload_gave_up(id, backoff, ctx.config.jitter.sample());
+            tracing::debug!(?id, ?after, "an upload kept restarting; sending again");
+            return Ok(resend_after(after, id, taken_back).await);
         }
-        Ok(Staged::Exists { position, existing }) => {
-            tracing::warn!(
-                ?id,
-                position,
-                "a message file is in the workdir with other content; giving up on the message"
-            );
-            return Ok(SendOutcome::FileExists { position, existing });
-        }
-        Err(error) => Err(error),
-    };
-    let error = match answered {
-        Ok(result) => return Ok(SendOutcome::Answered(result)),
         Err(error) => error,
     };
     let unit = ctx.config.jitter.sample();
-    match resends.after(id, &error, &ctx.config.backoff, unit) {
-        AfterFailure::GiveUp => {
+    match resends.after(id, &error, backoff, unit) {
+        SendAfterFailure::GiveUp => {
             tracing::warn!(%error, ?id, "server refused the command; giving up on it");
             Ok(SendOutcome::Undeliverable)
         }
-        AfterFailure::AskLog => {
+        SendAfterFailure::AskLog => {
             tracing::warn!(%error, ?id, "leaving it to the log to settle the command");
             let head = transport.hello(None).await?.head;
             Ok(SendOutcome::ReplyLost { head })
         }
-        AfterFailure::Resend(after) => {
+        SendAfterFailure::Resend(after) => {
             tracing::debug!(%error, ?id, ?after, "command not answered; sending again");
-            tokio::select! {
-                () = tokio::time::sleep(after) => {}
-                () = taken_back.wait(id) => {}
-            }
-            Ok(SendOutcome::Unsent)
+            Ok(resend_after(after, id, taken_back).await)
         }
-        AfterFailure::EndConnection => Err(error.into()),
+        SendAfterFailure::EndConnection => Err(error.into()),
     }
+}
+
+/// Waits `after` before command `id` is sent again, or less if the user takes
+/// it back meanwhile: either way it is [`SendOutcome::Unsent`].
+async fn resend_after(after: Duration, id: CommandId, taken_back: &TakenBack) -> SendOutcome {
+    tokio::select! {
+        () = tokio::time::sleep(after) => {}
+        () = taken_back.wait(id) => {}
+    }
+    SendOutcome::Unsent
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, VecDeque};
+    use std::collections::{HashMap, HashSet, VecDeque};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
@@ -1699,17 +1598,21 @@ mod tests {
     };
 
     use super::*;
-    use skywave_replica::attachment::attachment_dir;
-    use skywave_replica::engine::link::WALL_CHECK;
-    use skywave_replica::engine::outbox::MAX_SERVER_ERRORS;
-    use skywave_replica::engine::search::{Query, SessionsFound};
-    use skywave_replica::engine::upload::UploadRefusal;
-    use skywave_replica::identity::PairedCredentials;
-    use skywave_replica::model::{AttachedImage, OutboxEntry, OutboxStatus};
-    use skywave_replica::store::schema::*;
-    use skywave_replica::transport::{BlobDownload, BoxFuture};
-    use skywave_replica::view::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
-    use skywave_replica::{Core, Seam, SyncInbox};
+    use skywave_proto::{
+        ChangesResult, ConversationsResult, DirsResult, FileResult, ListResult, LogResult,
+        LoginFinish, LoginFinishResult, LoginStartResult, StorageReport, UsageLimitsResult,
+        WorkdirQuery, WorktreeList,
+    };
+    use skywave_replica::BlobDownload;
+    use skywave_replica::MAX_SERVER_ERRORS;
+    use skywave_replica::PairedCredentials;
+    use skywave_replica::UploadRefusal;
+    use skywave_replica::WALL_CHECK;
+    use skywave_replica::attachment_dir;
+    use skywave_replica::{AttachedImage, OutboxEntry, OutboxStatus};
+    use skywave_replica::{Core, OwnerRequest, Seam, SyncInbox};
+    use skywave_replica::{DeviceId, FailReason, Link, LinkFailure, Outgoing, Screen};
+    use skywave_replica::{LinkEndpoints, LinkOnly, NoTransport, Offline};
 
     use crate::fakes::FakeConnector;
 
@@ -1731,60 +1634,49 @@ mod tests {
         hellos: AtomicUsize,
     }
 
-    impl Transport for FlakyServer {
-        fn hello(
+    impl LinkEndpoints for FlakyServer {
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async move {
-                self.hellos.fetch_add(1, Ordering::SeqCst);
-                if !self.up.load(Ordering::SeqCst) {
-                    return Err(TransportError::Unreachable("down".into()));
-                }
-                Ok(HelloResponse {
-                    protocol_version: PROTOCOL_VERSION,
-                    server_id: ServerId::new(),
-                    device_id: DeviceId::new(),
-                    head: Seq::ZERO,
-                    log: one_run(),
-                    devices: Vec::new(),
-                    shell: false,
-                    screen: false,
-                    bypass: false,
-                    login_expires: None,
-                    agent_login_offered: false,
-                    agent_logged_out: false,
-                    transcribe: false,
-                })
+        ) -> Result<HelloResponse, TransportError> {
+            self.hellos.fetch_add(1, Ordering::SeqCst);
+            if !self.up.load(Ordering::SeqCst) {
+                return Err(TransportError::Unreachable("down".into()));
+            }
+            Ok(HelloResponse {
+                protocol_version: PROTOCOL_VERSION,
+                server_id: ServerId::new(),
+                device_id: DeviceId::new(),
+                head: Seq::ZERO,
+                log: one_run(),
+                devices: Vec::new(),
+                shell: false,
+                screen: false,
+                bypass: false,
+                login_expires: None,
+                agent_login_offered: false,
+                agent_logged_out: false,
+                transcribe: false,
             })
         }
 
-        fn send_command<'a>(
-            &'a self,
-            _command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        async fn send_command(&self, _command: &Command) -> Result<CommandResult, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async move {
-                if !self.up.load(Ordering::SeqCst) {
-                    return Err(TransportError::Io("dropped".into()));
-                }
-                tokio::time::sleep(Duration::from_secs(u64::from(query.wait.unwrap_or(0)))).await;
-                Ok(EventBatch {
-                    from: Seq(query.after.0 + 1),
-                    events: Vec::new(),
-                })
+        async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+            if !self.up.load(Ordering::SeqCst) {
+                return Err(TransportError::Io("dropped".into()));
+            }
+            tokio::time::sleep(Duration::from_secs(u64::from(query.wait.unwrap_or(0)))).await;
+            Ok(EventBatch {
+                from: Seq(query.after.0 + 1),
+                events: Vec::new(),
             })
         }
 
-        fn blob(
-            &self,
-            _id: ProtoBlobId,
-            _from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async { Err(TransportError::NotFound) })
+        async fn blob(&self, _id: ProtoBlobId, _from: u64) -> Result<BlobDownload, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
@@ -1855,7 +1747,7 @@ mod tests {
         fn new(seam: &Seam, engine: impl Fn(Request) + Send + Sync + 'static) -> Arc<Owner> {
             Arc::new(Owner {
                 seam: seam.clone(),
-                inbox: Mutex::new(SyncInbox::new(seam.clone())),
+                inbox: Mutex::new(SyncInbox::new(seam.core())),
                 changes: Mutex::new(seam.core().changes()),
                 links: Arc::new(Mutex::new(vec![seam.core().link_facts().link])),
                 engine: Box::new(engine),
@@ -1890,33 +1782,38 @@ mod tests {
             }
         }
 
-        /// Passes on the orders, answers and outbox changes the core asked
-        /// for since the last call; other requests need an engine and are
-        /// dropped.
+        /// Passes on the orders and answers the core asked for since the
+        /// last call, and does what it asked of its owner; other requests
+        /// need an engine and are dropped.
         fn serve(&self) {
             loop {
-                let next = self.seam.next_request();
-                match next {
+                match self.seam.next_request() {
                     Some(request @ (Request::Link { .. } | Request::Blob { .. })) => {
                         (self.engine)(request);
                     }
-                    Some(Request::OutboxChanged) => self.take(SyncReport::OutboxChanged),
                     Some(_) => {}
-                    None => return,
+                    None => match self.seam.next_owner_request() {
+                        Some(request) => {
+                            self.inbox.lock().unwrap().serve(request);
+                            self.record();
+                        }
+                        None => return,
+                    },
                 }
             }
         }
     }
 
     /// A link over a detached core, with the replica's owner beside it.
-    struct TestLink {
+    struct TestLink<C> {
         owner: Arc<Owner>,
         ctx: LinkCtx,
+        connector: C,
         orders: Orders,
     }
 
-    impl TestLink {
-        fn new(seam: &Seam, config: EngineConfig) -> TestLink {
+    impl<C: Connector + 'static> TestLink<C> {
+        fn new(seam: &Seam, connector: C, config: EngineConfig) -> TestLink<C> {
             let (orders_tx, orders) = mpsc::unbounded_channel();
             let owner = Owner::new(seam, move |request| {
                 if let Request::Link { connection, order } = request {
@@ -1936,12 +1833,17 @@ mod tests {
                 identity: server.pairing,
                 run: ExpectedRun::default(),
             };
-            TestLink { owner, ctx, orders }
+            TestLink {
+                owner,
+                ctx,
+                connector,
+                orders,
+            }
         }
 
         /// The whole link, on a task of its own.
         fn spawn(self) -> JoinHandle<LinkRejection> {
-            tokio::spawn(run_link(self.ctx, self.orders))
+            tokio::spawn(async move { run_link(self.ctx, &self.connector, self.orders).await })
         }
 
         /// Runs the outbox sender alone, on a connection whose `hello` went
@@ -1949,7 +1851,7 @@ mod tests {
         /// the server settled a command.
         async fn send_for(
             &mut self,
-            transport: &dyn Transport,
+            transport: &impl Transport,
             limit: Duration,
         ) -> (Option<LinkError>, bool) {
             let connection = Connection {
@@ -2000,7 +1902,7 @@ mod tests {
 
         /// Runs the draft stager alone for a minute of paused time. It only
         /// ends on an error, so the timeout is what ends it.
-        async fn stage_for_a_minute(&mut self, transport: &dyn Transport) {
+        async fn stage_for_a_minute(&mut self, transport: &impl Transport) {
             let connection = Connection {
                 ctx: &self.ctx,
                 id: self.ctx.next_connection(),
@@ -2028,7 +1930,11 @@ mod tests {
     }
 
     impl TestEngine {
-        fn spawn(seam: &Seam, config: EngineConfig) -> TestEngine {
+        fn spawn(
+            seam: &Seam,
+            connector: impl Connector + 'static,
+            config: EngineConfig,
+        ) -> TestEngine {
             let (requests, requests_rx) = mpsc::unbounded_channel();
             let (suspended, suspended_rx) = watch::channel(false);
             let engine = requests.clone();
@@ -2039,6 +1945,7 @@ mod tests {
                 seam.engine_start(),
                 owner.reports(),
                 EngineTasks::new(|_| {}),
+                connector,
                 config,
                 requests_rx,
                 suspended_rx,
@@ -2071,12 +1978,11 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: FakeConnector::to(fake),
             wait_secs: 5,
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config);
+        let link = TestLink::new(&seam, FakeConnector::link(fake), config);
         let links = link.owner.links.clone();
         let link = link.spawn();
 
@@ -2191,10 +2097,9 @@ mod tests {
                 cap: Duration::from_secs(60),
             },
             jitter: Jitter::fixed(1.0),
-            connector: FakeConnector::to(fake),
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config);
+        let link = TestLink::new(&seam, FakeConnector::link(fake), config);
         let links = link.owner.links.clone();
         let owner = link.owner.clone();
         let retry_now = link.ctx.retry_now.clone();
@@ -2235,6 +2140,7 @@ mod tests {
         // carries the very same link value.
         let published = links.lock().unwrap().len();
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::CreateSession {
                 session_id: SessionId::new(),
                 conversation: None,
@@ -2307,62 +2213,49 @@ mod tests {
         const CUT: Duration = Duration::from_secs(3);
     }
 
-    impl Transport for CuttingServer {
-        fn hello(
+    impl LinkEndpoints for CuttingServer {
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async move {
-                self.answered.store(false, Ordering::SeqCst);
-                Ok(HelloResponse {
-                    protocol_version: PROTOCOL_VERSION,
-                    server_id: ServerId::new(),
-                    device_id: DeviceId::new(),
-                    // Its log holds what it accepted: below that, the
-                    // device would see the log lost history.
-                    head: Seq(self.seen.lock().unwrap().len() as u64),
-                    log: one_run(),
-                    devices: Vec::new(),
-                    shell: false,
-                    screen: false,
-                    bypass: false,
-                    login_expires: None,
-                    agent_login_offered: false,
-                    agent_logged_out: false,
-                    transcribe: false,
-                })
+        ) -> Result<HelloResponse, TransportError> {
+            self.answered.store(false, Ordering::SeqCst);
+            Ok(HelloResponse {
+                protocol_version: PROTOCOL_VERSION,
+                server_id: ServerId::new(),
+                device_id: DeviceId::new(),
+                // Its log holds what it accepted: below that, the
+                // device would see the log lost history.
+                head: Seq(self.seen.lock().unwrap().len() as u64),
+                log: one_run(),
+                devices: Vec::new(),
+                shell: false,
+                screen: false,
+                bypass: false,
+                login_expires: None,
+                agent_login_offered: false,
+                agent_logged_out: false,
+                transcribe: false,
             })
         }
 
-        fn send_command<'a>(
-            &'a self,
-            command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async move {
-                if self.answered.swap(true, Ordering::SeqCst) {
-                    return Err(TransportError::Io("cut".into()));
-                }
-                let mut seen = self.seen.lock().unwrap();
-                seen.push(command.id);
-                Ok(CommandResult::Accepted {
-                    seq: Seq(seen.len() as u64),
-                })
+        async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+            if self.answered.swap(true, Ordering::SeqCst) {
+                return Err(TransportError::Io("cut".into()));
+            }
+            let mut seen = self.seen.lock().unwrap();
+            seen.push(command.id);
+            Ok(CommandResult::Accepted {
+                seq: Seq(seen.len() as u64),
             })
         }
 
-        fn events(&self, _query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async {
-                tokio::time::sleep(CuttingServer::CUT).await;
-                Err(TransportError::Io("cut".into()))
-            })
+        async fn events(&self, _query: EventsQuery) -> Result<EventBatch, TransportError> {
+            tokio::time::sleep(CuttingServer::CUT).await;
+            Err(TransportError::Io("cut".into()))
         }
 
-        fn blob(
-            &self,
-            _id: ProtoBlobId,
-            _from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async { Err(TransportError::NotFound) })
+        async fn blob(&self, _id: ProtoBlobId, _from: u64) -> Result<BlobDownload, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
@@ -2388,11 +2281,10 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config);
+        let link = TestLink::new(&seam, FakeConnector::link(fake), config);
         let links = link.owner.links.clone();
         let link = link.spawn();
 
@@ -2439,7 +2331,6 @@ mod tests {
     /// server and the handle that jumps the wall clock.
     fn long_waits() -> (Arc<FlakyServer>, Arc<Mutex<TimeDelta>>, EngineConfig) {
         let server = Arc::new(FlakyServer::default());
-        let fake = server.clone();
         let (wall_clock, slept) = paused_wall();
         let config = EngineConfig {
             backoff: Backoff {
@@ -2447,7 +2338,6 @@ mod tests {
                 cap: Backoff::MAX,
             },
             jitter: Jitter::fixed(1.0),
-            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
@@ -2465,7 +2355,7 @@ mod tests {
         let (server, slept, config) = long_waits();
         // The first `hello` fails at once, on the paused clock.
         let failed = tokio::time::Instant::now();
-        let link = TestLink::new(&seam, config).spawn();
+        let link = TestLink::new(&seam, FakeConnector::link(server.clone()), config).spawn();
 
         tokio::time::sleep_until(failed + Backoff::MAX - Duration::from_millis(1)).await;
         assert_eq!(server.hellos.load(Ordering::SeqCst), 1, "full wait kept");
@@ -2493,7 +2383,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
         let (server, slept, config) = long_waits();
-        let link = TestLink::new(&seam, config);
+        let link = TestLink::new(&seam, FakeConnector::link(server.clone()), config);
         let retry_now = link.ctx.retry_now.clone();
         let link = link.spawn();
 
@@ -2519,7 +2409,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
         let (server, slept, config) = long_waits();
-        let engine = TestEngine::spawn(&seam, config);
+        let engine = TestEngine::spawn(&seam, FakeConnector::link(server.clone()), config);
         let links = engine.owner.links.clone();
 
         hellos(&server, 1).await;
@@ -2565,23 +2455,21 @@ mod tests {
         let refused = AtomicBool::new(false);
         let server = Arc::new(FlakyServer::default());
         server.up.store(true, Ordering::SeqCst);
-        let config = EngineConfig {
-            connector: FakeConnector::answering(move || {
-                if refused.swap(true, Ordering::SeqCst) {
-                    Ok(server.clone())
-                } else {
-                    Err(TransportError::Unauthorized)
-                }
-            }),
-            ..EngineConfig::default()
-        };
+        let connector = FakeConnector::answering(move || {
+            if refused.swap(true, Ordering::SeqCst) {
+                Ok(Arc::new(LinkOnly(server.clone())))
+            } else {
+                Err(TransportError::Unauthorized)
+            }
+        });
         let (_requests, requests_rx) = mpsc::unbounded_channel();
         let (_suspended, suspended_rx) = watch::channel(false);
         let mut engine = Engine::new(
             seam.engine_start(),
             sink,
             EngineTasks::new(|_| {}),
-            config,
+            connector,
+            EngineConfig::default(),
             requests_rx,
             suspended_rx,
         );
@@ -2608,14 +2496,12 @@ mod tests {
         let core = Core::open_detached(dir.path()).unwrap();
         let connects = Arc::new(AtomicUsize::new(0));
         let counted = connects.clone();
-        let config = EngineConfig {
-            connector: FakeConnector::answering(move || {
-                counted.fetch_add(1, Ordering::SeqCst);
-                Err(TransportError::Unreachable("no server here".into()))
-            }),
-            ..EngineConfig::default()
-        };
-        let engine = TestEngine::spawn(&core.seam(), config);
+        let connector = FakeConnector::<LinkOnly<NoTransport>>::answering(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err(TransportError::Unreachable("no server here".into()))
+        });
+        let config = EngineConfig::default();
+        let engine = TestEngine::spawn(&core.seam(), connector, config);
         tokio::time::sleep(Duration::from_secs(600)).await;
         assert_eq!(connects.load(Ordering::SeqCst), 0, "never tried");
         engine.task.abort();
@@ -2632,55 +2518,113 @@ mod tests {
     }
 
     impl Transport for LoginServer {
-        fn hello(
+        async fn hello(
             &self,
             since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            self.link.hello(since)
+        ) -> Result<HelloResponse, TransportError> {
+            self.link.hello(since).await
         }
 
-        fn send_command<'a>(
-            &'a self,
-            command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            self.link.send_command(command)
+        async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+            self.link.send_command(command).await
         }
 
-        fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            self.link.events(query)
+        async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+            self.link.events(query).await
         }
 
-        fn blob(
-            &self,
-            id: ProtoBlobId,
-            from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            self.link.blob(id, from)
+        async fn blob(&self, id: ProtoBlobId, from: u64) -> Result<BlobDownload, TransportError> {
+            self.link.blob(id, from).await
         }
 
-        fn login_start(
-            &self,
-        ) -> BoxFuture<'_, Result<skywave_proto::LoginStartResult, TransportError>> {
-            Box::pin(async move {
-                Ok(skywave_proto::LoginStartResult::Open {
-                    flow: self.flow,
-                    url: "https://login.example/authorize?state=s".into(),
-                })
+        async fn login_start(&self) -> Result<skywave_proto::LoginStartResult, TransportError> {
+            Ok(skywave_proto::LoginStartResult::Open {
+                flow: self.flow,
+                url: "https://login.example/authorize?state=s".into(),
             })
         }
 
-        fn login_finish<'a>(
-            &'a self,
-            finish: &'a skywave_proto::LoginFinish,
-        ) -> BoxFuture<'a, Result<skywave_proto::LoginFinishResult, TransportError>> {
-            Box::pin(async move {
-                self.finishes.lock().unwrap().push(finish.clone());
-                let answer = self.answers.lock().unwrap().remove(0);
-                match answer {
-                    Some(answer) => answer,
-                    None => std::future::pending().await,
-                }
-            })
+        async fn login_finish(
+            &self,
+            finish: &skywave_proto::LoginFinish,
+        ) -> Result<skywave_proto::LoginFinishResult, TransportError> {
+            self.finishes.lock().unwrap().push(finish.clone());
+            let answer = self.answers.lock().unwrap().remove(0);
+            match answer {
+                Some(answer) => answer,
+                None => std::future::pending().await,
+            }
+        }
+
+        async fn list_dirs(&self, _: &str) -> Result<DirsResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn list_conversations(&self) -> Result<ConversationsResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn storage_report(&self) -> Result<StorageReport, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn storage_reclaim(&self) -> Result<StorageReport, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn worktrees(&self) -> Result<WorktreeList, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn usage_limits(&self) -> Result<UsageLimitsResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn transcribe(
+            &self,
+            _: &TranscribeRequest,
+        ) -> Result<TranscribeResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_changes(&self, _: &WorkdirQuery) -> Result<ChangesResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_log(&self, _: &WorkdirQuery) -> Result<LogResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_list(&self, _: &WorkdirQuery) -> Result<ListResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_file(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_download(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn attachment_staged(&self, _: ContentHash) -> Result<StagedUpload, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn upload_attachment(
+            &self,
+            _: ContentHash,
+            _: UploadFile,
+            _: u64,
+        ) -> Result<UploadResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn write_workdir_file(
+            &self,
+            _: &WriteFileRequest,
+        ) -> Result<WriteFileResult, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
@@ -2688,8 +2632,8 @@ mod tests {
     /// is as `want` says, and returns it.
     async fn login_flow(
         core: &Core,
-        want: impl Fn(&skywave_replica::view::LoginFlowView) -> bool,
-    ) -> skywave_replica::view::LoginFlowView {
+        want: impl Fn(&skywave_replica::LoginFlowView) -> bool,
+    ) -> skywave_replica::LoginFlowView {
         loop {
             let flow = match core.screen() {
                 Screen::Settings(settings) => settings.login.flow,
@@ -2717,6 +2661,7 @@ mod tests {
             seam.engine_start(),
             sink,
             EngineTasks::new(|_| {}),
+            Offline,
             EngineConfig::default(),
             requests_rx,
             suspended_rx,
@@ -2724,7 +2669,7 @@ mod tests {
         let engine = tokio::spawn(engine.run());
 
         requests.send(Request::Worktrees { req: 7 }).unwrap();
-        let answer = PageAnswer::Worktrees(Err(not_connected()));
+        let answer = PageAnswer::Worktrees(Err(TransportError::not_connected()));
         assert_eq!(
             reports.recv().await,
             Some(SyncReport::Answer { req: 7, answer })
@@ -2765,19 +2710,7 @@ mod tests {
             Some(SyncReport::Answer { req: 10, answer })
         );
 
-        let search = Request::Search {
-            req: 11,
-            query: Query::new("fox"),
-            scope: None,
-        };
-        requests.send(search).unwrap();
-        let answer = PageAnswer::Searched(Ok(SessionsFound::default()));
-        assert_eq!(
-            reports.recv().await,
-            Some(SyncReport::Answer { req: 11, answer })
-        );
-
-        use skywave_replica::attachment::{AttachSource, Attached};
+        use skywave_replica::{AttachSource, Attached};
         let notes = dir.path().join("notes.txt");
         std::fs::write(&notes, "to read").unwrap();
         let prepare = Request::PrepareAttachment {
@@ -2806,11 +2739,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_login_finish_without_an_answer_is_resent_unchanged() {
         use skywave_replica::Action;
-        use skywave_replica::view::{LoginFlowView, LoginNoAnswer, LoginOutcome};
+        use skywave_replica::{LoginFlowView, LoginNoAnswer, LoginOutcome};
 
         let dir = tempfile::tempdir().unwrap();
         let seam = paired_seam(dir.path());
-        let core = seam.core();
+        let core = seam.core().clone();
         let flow = skywave_proto::LoginFlowId::random();
         let server = Arc::new(LoginServer {
             link: FlakyServer::default(),
@@ -2827,13 +2760,12 @@ mod tests {
         server.link.up.store(true, Ordering::SeqCst);
         let fake = server.clone();
         let config = EngineConfig {
-            connector: FakeConnector::to(fake),
             ..EngineConfig::default()
         };
-        let engine = TestEngine::spawn(&seam, config);
+        let engine = TestEngine::spawn(&seam, FakeConnector::to(fake), config);
         // What the core asks of the login goes to this engine.
         let dispatch = |action: Action| {
-            core.dispatch(action).unwrap();
+            core.clone().dispatch(action).unwrap();
             let asked: Vec<Request> = std::iter::from_fn(|| seam.next_request()).collect();
             for request in asked {
                 if matches!(
@@ -2847,13 +2779,13 @@ mod tests {
 
         dispatch(Action::Navigate(skywave_replica::Route::Settings));
         dispatch(Action::StartAgentLogin);
-        login_flow(core, |f| matches!(f, LoginFlowView::Open { .. })).await;
+        login_flow(&core, |f| matches!(f, LoginFlowView::Open { .. })).await;
 
         let sent = tokio::time::Instant::now();
         dispatch(Action::FinishAgentLogin {
             code: skywave_replica::LoginCode::new("code#state"),
         });
-        let stalled = login_flow(core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
+        let stalled = login_flow(&core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
         assert!(sent.elapsed() >= LOGIN_TIMEOUT, "gave up at the bound");
         assert!(matches!(
             stalled,
@@ -2864,7 +2796,7 @@ mod tests {
         ));
 
         dispatch(Action::RetryAgentLogin);
-        let refused = login_flow(core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
+        let refused = login_flow(&core, |f| matches!(f, LoginFlowView::NoAnswer { .. })).await;
         assert_eq!(
             refused,
             LoginFlowView::NoAnswer {
@@ -2874,7 +2806,7 @@ mod tests {
         );
 
         dispatch(Action::RetryAgentLogin);
-        login_flow(core, |f| *f == LoginFlowView::Done(LoginOutcome::LoggedIn)).await;
+        login_flow(&core, |f| *f == LoginFlowView::Done(LoginOutcome::LoggedIn)).await;
         let finishes = server.finishes.lock().unwrap().clone();
         let first = skywave_proto::LoginFinish {
             flow,
@@ -2894,67 +2826,56 @@ mod tests {
     impl RecordingServer {
         fn new(dir: &std::path::Path) -> Self {
             RecordingServer {
-                db: dir.join(skywave_replica::store::DB_FILE),
+                db: dir.join(skywave_replica::DB_FILE),
                 seen: Mutex::new(Vec::new()),
             }
         }
     }
 
-    impl Transport for RecordingServer {
-        fn hello(
+    impl LinkEndpoints for RecordingServer {
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async {
-                Ok(HelloResponse {
-                    protocol_version: PROTOCOL_VERSION,
-                    server_id: ServerId::new(),
-                    device_id: DeviceId::new(),
-                    head: Seq::ZERO,
-                    log: one_run(),
-                    devices: Vec::new(),
-                    shell: false,
-                    screen: false,
-                    bypass: false,
-                    login_expires: None,
-                    agent_login_offered: false,
-                    agent_logged_out: false,
-                    transcribe: false,
-                })
+        ) -> Result<HelloResponse, TransportError> {
+            Ok(HelloResponse {
+                protocol_version: PROTOCOL_VERSION,
+                server_id: ServerId::new(),
+                device_id: DeviceId::new(),
+                head: Seq::ZERO,
+                log: one_run(),
+                devices: Vec::new(),
+                shell: false,
+                screen: false,
+                bypass: false,
+                login_expires: None,
+                agent_login_offered: false,
+                agent_logged_out: false,
+                transcribe: false,
             })
         }
 
-        fn send_command<'a>(
-            &'a self,
-            command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async move {
-                let db = rusqlite::Connection::open(&self.db).unwrap();
-                let tries: u32 = db
-                    .query_row(
-                        &format!("SELECT {TRIES} FROM {OUTBOX} WHERE {COMMAND_ID} = ?1"),
-                        [command.id.0.to_string()],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
-                let mut seen = self.seen.lock().unwrap();
-                seen.push((command.id, tries));
-                Ok(CommandResult::Accepted {
-                    seq: Seq(seen.len() as u64),
-                })
+        async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+            let db = rusqlite::Connection::open(&self.db).unwrap();
+            let tries: u32 = db
+                .query_row(
+                    "SELECT tries FROM outbox WHERE command_id = ?1",
+                    [command.id.0.to_string()],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let mut seen = self.seen.lock().unwrap();
+            seen.push((command.id, tries));
+            Ok(CommandResult::Accepted {
+                seq: Seq(seen.len() as u64),
             })
         }
 
-        fn events(&self, _query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(std::future::pending())
+        async fn events(&self, _query: EventsQuery) -> Result<EventBatch, TransportError> {
+            std::future::pending().await
         }
 
-        fn blob(
-            &self,
-            _id: ProtoBlobId,
-            _from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async { Err(TransportError::NotFound) })
+        async fn blob(&self, _id: ProtoBlobId, _from: u64) -> Result<BlobDownload, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
@@ -2995,11 +2916,10 @@ mod tests {
         let server = Arc::new(RecordingServer::new(dir.path()));
         let fake = server.clone();
         let config = EngineConfig {
-            connector: FakeConnector::to(fake),
             ..EngineConfig::default()
         };
 
-        let link = TestLink::new(&seam, config).spawn();
+        let link = TestLink::new(&seam, FakeConnector::link(fake), config).spawn();
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(!link.is_finished(), "the link stays up");
         link.abort();
@@ -3018,48 +2938,40 @@ mod tests {
         seen: Mutex<Vec<String>>,
     }
 
-    impl Transport for RefusingServer {
-        fn hello(
+    impl LinkEndpoints for RefusingServer {
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        ) -> Result<HelloResponse, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn send_command<'a>(
-            &'a self,
-            command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async move {
-                let CommandKind::CreateSession { workdir, .. } = &command.kind else {
-                    panic!("only creations are sent here");
-                };
-                let mut seen = self.seen.lock().unwrap();
-                seen.push(workdir.clone());
-                if workdir == self.workdir {
-                    return Err(self.error.clone());
-                }
-                Ok(CommandResult::Accepted {
-                    seq: Seq(seen.len() as u64),
-                })
+        async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+            let CommandKind::CreateSession { workdir, .. } = &command.kind else {
+                panic!("only creations are sent here");
+            };
+            let mut seen = self.seen.lock().unwrap();
+            seen.push(workdir.clone());
+            if workdir == self.workdir {
+                return Err(self.error.clone());
+            }
+            Ok(CommandResult::Accepted {
+                seq: Seq(seen.len() as u64),
             })
         }
 
-        fn events(&self, _query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        async fn events(&self, _query: EventsQuery) -> Result<EventBatch, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn blob(
-            &self,
-            _id: ProtoBlobId,
-            _from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async { Err(TransportError::NotFound) })
+        async fn blob(&self, _id: ProtoBlobId, _from: u64) -> Result<BlobDownload, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
     fn create(seam: &Seam, workdir: &str) {
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::CreateSession {
                 session_id: SessionId::new(),
                 conversation: None,
@@ -3077,19 +2989,20 @@ mod tests {
         let seam = paired_seam(dir.path());
         create(&seam, "/bad");
         create(&seam, "/good");
-        let server = RefusingServer {
+        let server = LinkOnly(RefusingServer {
             workdir: "/bad",
             error: TransportError::BadStatus(400),
             seen: Mutex::new(Vec::new()),
-        };
-        let mut link = TestLink::new(&seam, EngineConfig::default());
+        });
+        let mut link = TestLink::new(&seam, Offline, EngineConfig::default());
         let (ended, _) = link.send_for(&server, Duration::from_secs(1)).await;
         assert!(ended.is_none(), "the refusal does not end the sender");
-        assert_eq!(*server.seen.lock().unwrap(), ["/bad", "/good"]);
+        assert_eq!(*server.0.seen.lock().unwrap(), ["/bad", "/good"]);
         assert!(seam.pending_outbox().unwrap().is_empty());
 
         // Each create opened its session's page: back to the list to read it.
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::Navigate(
                 skywave_replica::Route::SessionList,
             ))
@@ -3131,12 +3044,12 @@ mod tests {
         let seam = paired_seam(dir.path());
         create(&seam, "/busy");
         create(&seam, "/later");
-        let server = RefusingServer {
+        let server = LinkOnly(RefusingServer {
             workdir: "/busy",
             error: TransportError::BadStatus(503),
             seen: Mutex::new(Vec::new()),
-        };
-        let mut link = TestLink::new(&seam, EngineConfig::default());
+        });
+        let mut link = TestLink::new(&seam, Offline, EngineConfig::default());
 
         let (ended, progress) = link.send_for(&server, Duration::from_secs(120)).await;
         assert!(
@@ -3148,7 +3061,7 @@ mod tests {
         );
         assert!(!progress, "a 5xx is no progress");
         assert_eq!(
-            *server.seen.lock().unwrap(),
+            *server.0.seen.lock().unwrap(),
             ["/busy"; MAX_SERVER_ERRORS as usize]
         );
         assert_eq!(seam.pending_outbox().unwrap().len(), 2);
@@ -3168,74 +3081,61 @@ mod tests {
         const STALL: Duration = Duration::from_secs(30);
     }
 
-    impl Transport for StallingServer {
-        fn hello(
+    impl LinkEndpoints for StallingServer {
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async move {
-                self.hellos.fetch_add(1, Ordering::SeqCst);
-                Ok(HelloResponse {
-                    protocol_version: PROTOCOL_VERSION,
-                    server_id: ServerId::new(),
-                    device_id: DeviceId::new(),
-                    head: Seq::ZERO,
-                    log: one_run(),
-                    devices: Vec::new(),
-                    shell: false,
-                    screen: false,
-                    bypass: false,
-                    login_expires: None,
-                    agent_login_offered: false,
-                    agent_logged_out: false,
-                    transcribe: false,
-                })
+        ) -> Result<HelloResponse, TransportError> {
+            self.hellos.fetch_add(1, Ordering::SeqCst);
+            Ok(HelloResponse {
+                protocol_version: PROTOCOL_VERSION,
+                server_id: ServerId::new(),
+                device_id: DeviceId::new(),
+                head: Seq::ZERO,
+                log: one_run(),
+                devices: Vec::new(),
+                shell: false,
+                screen: false,
+                bypass: false,
+                login_expires: None,
+                agent_login_offered: false,
+                agent_logged_out: false,
+                transcribe: false,
             })
         }
 
-        fn send_command<'a>(
-            &'a self,
-            command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async move {
-                let CommandKind::CreateSession { workdir, .. } = &command.kind else {
-                    panic!("only creations are sent here");
-                };
-                self.seen
-                    .lock()
-                    .unwrap()
-                    .push((workdir.clone(), command.id));
-                let stalled = workdir == "/slow"
-                    && self
-                        .stalls
-                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                        .is_ok();
-                if stalled {
-                    tokio::time::sleep(StallingServer::STALL).await;
-                    return Err(TransportError::Timeout);
-                }
-                let seen = self.seen.lock().unwrap().len() as u64;
-                Ok(CommandResult::Accepted { seq: Seq(seen) })
+        async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+            let CommandKind::CreateSession { workdir, .. } = &command.kind else {
+                panic!("only creations are sent here");
+            };
+            self.seen
+                .lock()
+                .unwrap()
+                .push((workdir.clone(), command.id));
+            let stalled = workdir == "/slow"
+                && self
+                    .stalls
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok();
+            if stalled {
+                tokio::time::sleep(StallingServer::STALL).await;
+                return Err(TransportError::Timeout);
+            }
+            let seen = self.seen.lock().unwrap().len() as u64;
+            Ok(CommandResult::Accepted { seq: Seq(seen) })
+        }
+
+        async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+            tokio::time::sleep(Duration::from_secs(u64::from(query.wait.unwrap_or(0)))).await;
+            self.pulled.fetch_add(1, Ordering::SeqCst);
+            Ok(EventBatch {
+                from: Seq(query.after.0 + 1),
+                events: Vec::new(),
             })
         }
 
-        fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async move {
-                tokio::time::sleep(Duration::from_secs(u64::from(query.wait.unwrap_or(0)))).await;
-                self.pulled.fetch_add(1, Ordering::SeqCst);
-                Ok(EventBatch {
-                    from: Seq(query.after.0 + 1),
-                    events: Vec::new(),
-                })
-            })
-        }
-
-        fn blob(
-            &self,
-            _id: ProtoBlobId,
-            _from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async { Err(TransportError::NotFound) })
+        async fn blob(&self, _id: ProtoBlobId, _from: u64) -> Result<BlobDownload, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
@@ -3265,11 +3165,10 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config);
+        let link = TestLink::new(&seam, FakeConnector::link(fake), config);
         let links = link.owner.links.clone();
         let link = link.spawn();
 
@@ -3388,111 +3287,54 @@ mod tests {
     }
 
     impl Transport for StagingServer {
-        fn hello(
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        ) -> Result<HelloResponse, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn send_command<'a>(
-            &'a self,
-            command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async move {
-                if let CommandKind::SendMessage {
-                    text, attachments, ..
-                } = &command.kind
+        async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+            if let CommandKind::SendMessage {
+                text, attachments, ..
+            } = &command.kind
+            {
                 {
-                    {
-                        let mut staged = self.staged.lock().unwrap();
-                        for sha256 in attachments {
-                            if self.check_staged {
-                                assert!(
-                                    staged.contains(sha256),
-                                    "posted before its images were staged"
-                                );
-                            }
-                            // The server unlinks the staged files a message used.
-                            staged.remove(sha256);
+                    let mut staged = self.staged.lock().unwrap();
+                    for sha256 in attachments {
+                        if self.check_staged {
+                            assert!(
+                                staged.contains(sha256),
+                                "posted before its images were staged"
+                            );
                         }
+                        // The server unlinks the staged files a message used.
+                        staged.remove(sha256);
                     }
-                    self.record(post_call(text));
                 }
-                let mut seq = self.seq.lock().unwrap();
-                *seq += 1;
-                Ok(CommandResult::Accepted { seq: Seq(*seq) })
-            })
+                self.record(post_call(text));
+            }
+            let mut seq = self.seq.lock().unwrap();
+            *seq += 1;
+            Ok(CommandResult::Accepted { seq: Seq(*seq) })
         }
 
-        fn events(&self, _query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async { Err(TransportError::Io("unused".into())) })
+        async fn events(&self, _query: EventsQuery) -> Result<EventBatch, TransportError> {
+            Err(TransportError::Io("unused".into()))
         }
 
-        fn blob(
-            &self,
-            _id: ProtoBlobId,
-            _from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async { Err(TransportError::NotFound) })
+        async fn blob(&self, _id: ProtoBlobId, _from: u64) -> Result<BlobDownload, TransportError> {
+            Err(TransportError::NotFound)
         }
 
-        fn attachment_staged(
+        async fn attachment_staged(
             &self,
             sha256: ContentHash,
-        ) -> BoxFuture<'_, Result<StagedUpload, TransportError>> {
-            Box::pin(async move {
-                self.record(head_call(sha256));
-                if self.staged.lock().unwrap().contains(&sha256) {
-                    Ok(StagedUpload::Staged)
-                } else {
-                    let held = self
-                        .partials
-                        .lock()
-                        .unwrap()
-                        .get(&sha256)
-                        .copied()
-                        .unwrap_or(0);
-                    Ok(StagedUpload::Missing { held })
-                }
-            })
-        }
-
-        fn upload_attachment(
-            &self,
-            sha256: ContentHash,
-            file: UploadFile,
-            from: u64,
-        ) -> BoxFuture<'_, Result<UploadResult, TransportError>> {
-            Box::pin(async move {
-                self.record(put_call(sha256));
-                self.uploads.lock().unwrap().push(file.clone());
-                self.put_froms.lock().unwrap().push(from);
-                if let Some(on_put) = &self.on_put {
-                    on_put();
-                    // An upload takes a while: the link hears its orders.
-                    tokio::task::yield_now().await;
-                }
-                {
-                    let mut failures = self.put_failures.lock().unwrap();
-                    if *failures > 0 {
-                        *failures -= 1;
-                        return Err(TransportError::Timeout);
-                    }
-                }
-                let mut bytes = std::fs::read(&file.path).unwrap();
-                bytes.truncate(file.len as usize);
-                assert!(
-                    ContentHash::of(&bytes) == sha256,
-                    "the upload does not hash to its name"
-                );
-                let scripted = self.answers.lock().unwrap().pop_front();
-                if let Some(answer) = scripted {
-                    if let UploadResult::OffsetMismatch { have } = answer {
-                        self.partials.lock().unwrap().insert(sha256, have);
-                    }
-                    return Ok(answer);
-                }
+        ) -> Result<StagedUpload, TransportError> {
+            self.record(head_call(sha256));
+            if self.staged.lock().unwrap().contains(&sha256) {
+                Ok(StagedUpload::Staged)
+            } else {
                 let held = self
                     .partials
                     .lock()
@@ -3500,70 +3342,162 @@ mod tests {
                     .get(&sha256)
                     .copied()
                     .unwrap_or(0);
-                if from != 0 && from != held {
-                    return Ok(UploadResult::OffsetMismatch { have: held });
+                Ok(StagedUpload::Missing { held })
+            }
+        }
+
+        async fn upload_attachment(
+            &self,
+            sha256: ContentHash,
+            file: UploadFile,
+            from: u64,
+        ) -> Result<UploadResult, TransportError> {
+            self.record(put_call(sha256));
+            self.uploads.lock().unwrap().push(file.clone());
+            self.put_froms.lock().unwrap().push(from);
+            if let Some(on_put) = &self.on_put {
+                on_put();
+                // An upload takes a while: the link hears its orders.
+                tokio::task::yield_now().await;
+            }
+            {
+                let mut failures = self.put_failures.lock().unwrap();
+                if *failures > 0 {
+                    *failures -= 1;
+                    return Err(TransportError::Timeout);
                 }
-                match &self.put_answer {
-                    Some(answer) => Ok(answer.clone()),
-                    None => {
-                        self.staged.lock().unwrap().insert(sha256);
-                        self.partials.lock().unwrap().remove(&sha256);
-                        Ok(UploadResult::Stored {
-                            size: bytes.len() as u64,
-                        })
-                    }
+            }
+            let mut bytes = std::fs::read(&file.path).unwrap();
+            bytes.truncate(file.len as usize);
+            assert!(
+                ContentHash::of(&bytes) == sha256,
+                "the upload does not hash to its name"
+            );
+            let scripted = self.answers.lock().unwrap().pop_front();
+            if let Some(answer) = scripted {
+                if let UploadResult::OffsetMismatch { have } = answer {
+                    self.partials.lock().unwrap().insert(sha256, have);
                 }
+                return Ok(answer);
+            }
+            let held = self
+                .partials
+                .lock()
+                .unwrap()
+                .get(&sha256)
+                .copied()
+                .unwrap_or(0);
+            if from != 0 && from != held {
+                return Ok(UploadResult::OffsetMismatch { have: held });
+            }
+            match &self.put_answer {
+                Some(answer) => Ok(answer.clone()),
+                None => {
+                    self.staged.lock().unwrap().insert(sha256);
+                    self.partials.lock().unwrap().remove(&sha256);
+                    Ok(UploadResult::Stored {
+                        size: bytes.len() as u64,
+                    })
+                }
+            }
+        }
+
+        async fn transcribe(
+            &self,
+            request: &TranscribeRequest,
+        ) -> Result<TranscribeResult, TransportError> {
+            self.record(transcribe_call(request.audio));
+            if let Some(answer) = self.transcribe_answers.lock().unwrap().pop_front() {
+                return answer;
+            }
+            Ok(if self.staged.lock().unwrap().remove(&request.audio) {
+                TranscribeResult::Text {
+                    text: "the words".into(),
+                }
+            } else {
+                TranscribeResult::NotStaged
             })
         }
 
-        fn transcribe<'a>(
-            &'a self,
-            request: &'a TranscribeRequest,
-        ) -> BoxFuture<'a, Result<TranscribeResult, TransportError>> {
-            Box::pin(async move {
-                self.record(transcribe_call(request.audio));
-                if let Some(answer) = self.transcribe_answers.lock().unwrap().pop_front() {
-                    return answer;
-                }
-                Ok(if self.staged.lock().unwrap().remove(&request.audio) {
-                    TranscribeResult::Text {
-                        text: "the words".into(),
-                    }
+        async fn write_workdir_file(
+            &self,
+            request: &WriteFileRequest,
+        ) -> Result<WriteFileResult, TransportError> {
+            self.record(write_call(request.content));
+            self.writes.lock().unwrap().push(request.clone());
+            let unstaged = {
+                let mut left = self.write_not_staged.lock().unwrap();
+                if *left > 0 {
+                    *left -= 1;
+                    true
                 } else {
-                    TranscribeResult::NotStaged
-                })
+                    false
+                }
+            };
+            if unstaged {
+                self.staged.lock().unwrap().remove(&request.content);
+                return Ok(WriteFileResult::NotStaged);
+            }
+            Ok(match &self.write_answer {
+                Some(answer) => answer.clone(),
+                None => WriteFileResult::Written {
+                    path: request.path.clone(),
+                    size: 0,
+                    seq: Seq(1),
+                },
             })
         }
 
-        fn write_workdir_file<'a>(
-            &'a self,
-            request: &'a WriteFileRequest,
-        ) -> BoxFuture<'a, Result<WriteFileResult, TransportError>> {
-            Box::pin(async move {
-                self.record(write_call(request.content));
-                self.writes.lock().unwrap().push(request.clone());
-                let unstaged = {
-                    let mut left = self.write_not_staged.lock().unwrap();
-                    if *left > 0 {
-                        *left -= 1;
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if unstaged {
-                    self.staged.lock().unwrap().remove(&request.content);
-                    return Ok(WriteFileResult::NotStaged);
-                }
-                Ok(match &self.write_answer {
-                    Some(answer) => answer.clone(),
-                    None => WriteFileResult::Written {
-                        path: request.path.clone(),
-                        size: 0,
-                        seq: Seq(1),
-                    },
-                })
-            })
+        async fn list_dirs(&self, _: &str) -> Result<DirsResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn list_conversations(&self) -> Result<ConversationsResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn storage_report(&self) -> Result<StorageReport, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn storage_reclaim(&self) -> Result<StorageReport, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn worktrees(&self) -> Result<WorktreeList, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn usage_limits(&self) -> Result<UsageLimitsResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn login_start(&self) -> Result<LoginStartResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn login_finish(&self, _: &LoginFinish) -> Result<LoginFinishResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_changes(&self, _: &WorkdirQuery) -> Result<ChangesResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_log(&self, _: &WorkdirQuery) -> Result<LogResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_list(&self, _: &WorkdirQuery) -> Result<ListResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_file(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+            Err(TransportError::NotFound)
+        }
+
+        async fn workdir_download(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
@@ -3601,7 +3535,7 @@ mod tests {
     /// Runs the sender until the outbox is drained. The sender only ends on
     /// an error, so the timeout is what ends it.
     async fn drain(seam: &Seam, server: &StagingServer) {
-        let mut link = TestLink::new(seam, EngineConfig::default());
+        let mut link = TestLink::new(seam, Offline, EngineConfig::default());
         let (ended, _) = link.send_for(server, Duration::from_secs(60)).await;
         assert!(
             ended.is_none(),
@@ -3649,7 +3583,7 @@ mod tests {
         let command = enqueue(&seam, "one");
         let id = command.id;
         let server = StagingServer::new();
-        let link = TestLink::new(&seam, EngineConfig::default());
+        let link = TestLink::new(&seam, Offline, EngineConfig::default());
         let connection = Connection {
             ctx: &link.ctx,
             id: link.ctx.next_connection(),
@@ -3824,8 +3758,8 @@ mod tests {
         );
     }
 
-    /// An offset that keeps moving is three PUTs and then a retryable error,
-    /// and the next attempt starts again from the HEAD.
+    /// An offset that keeps moving is three PUTs, then the upload gives up
+    /// and the message is sent again after a backoff, from the HEAD.
     #[tokio::test(start_paused = true)]
     async fn an_offset_that_keeps_moving_backs_off_to_the_head() {
         let dir = tempfile::tempdir().unwrap();
@@ -4011,7 +3945,7 @@ mod tests {
             once.call_once(|| {
                 taker.with_store(|store| store.withdraw(one, None, None, None).unwrap());
                 // As the dispatch that takes it back does.
-                taker.request(Request::OutboxChanged);
+                taker.core().request(OwnerRequest::OutboxChanged);
             });
         }));
 
@@ -4181,6 +4115,7 @@ mod tests {
         // The user confirms: the write from now on replaces the file.
         server.write_answer = None;
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::ResendReplacing(command.id))
             .unwrap();
         drain(&seam, &server).await;
@@ -4829,7 +4764,7 @@ mod tests {
         attach_draft_image(&seam, session, b"image a");
         attach_draft_image(&seam, session, b"image b");
 
-        let mut link = TestLink::new(&seam, EngineConfig::default());
+        let mut link = TestLink::new(&seam, Offline, EngineConfig::default());
         link.stage_for_a_minute(&server).await;
         assert_eq!(server.calls(), [head_call(a), put_call(a), head_call(b)]);
     }
@@ -4859,7 +4794,7 @@ mod tests {
             ..EngineConfig::default()
         };
 
-        let mut link = TestLink::new(&seam, config);
+        let mut link = TestLink::new(&seam, Offline, config);
         link.stage_for_a_minute(&server).await;
         assert_eq!(
             server.calls(),
@@ -4884,7 +4819,7 @@ mod tests {
         server.put_answer = Some(UploadResult::HashMismatch);
         attach_draft_image(&seam, SessionId::new(), b"not really a picture");
 
-        let mut link = TestLink::new(&seam, EngineConfig::default());
+        let mut link = TestLink::new(&seam, Offline, EngineConfig::default());
         link.stage_for_a_minute(&server).await;
         assert_eq!(server.calls(), [head_call(a), put_call(a)]);
     }
@@ -4896,7 +4831,7 @@ mod tests {
         let seam = paired_seam(dir.path());
         let a = put_file(dir.path(), b"image a");
         let server = StagingServer::new();
-        let mut link = TestLink::new(&seam, EngineConfig::default());
+        let mut link = TestLink::new(&seam, Offline, EngineConfig::default());
         let drafts = link.ctx.drafts.clone();
         let session = SessionId::new();
         let attach = async {
@@ -4935,11 +4870,10 @@ mod tests {
                 cap: Duration::from_secs(60),
             },
             jitter: Jitter::fixed(1.0),
-            connector: FakeConnector::to(fake),
             wall_clock,
             ..EngineConfig::default()
         };
-        let link = TestLink::new(&seam, config);
+        let link = TestLink::new(&seam, FakeConnector::link(fake), config);
         let owner = link.owner.clone();
         let link = link.spawn();
 
@@ -4948,6 +4882,7 @@ mod tests {
         assert_eq!(server.seen.lock().unwrap().len(), 1);
         assert!(seam.pending_outbox().unwrap()[0].tries > 0);
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::Discard(stuck))
             .unwrap();
         owner.serve();
@@ -5015,98 +4950,85 @@ mod tests {
         }
     }
 
-    impl Transport for LogServer {
-        fn hello(
+    impl LinkEndpoints for LogServer {
+        async fn hello(
             &self,
             _since: Option<skywave_proto::RunId>,
-        ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-            Box::pin(async move {
-                self.hellos.fetch_add(1, Ordering::SeqCst);
-                Ok(HelloResponse {
-                    protocol_version: PROTOCOL_VERSION,
-                    server_id: ServerId::new(),
-                    device_id: DeviceId::new(),
-                    head: Seq(self.log.lock().unwrap().len() as u64),
-                    log: one_run(),
-                    // Named, so no event asks `hello` again.
-                    devices: vec![skywave_proto::DeviceInfo {
-                        id: self.device,
-                        name: "phone".into(),
-                    }],
-                    shell: false,
-                    screen: false,
-                    bypass: false,
-                    login_expires: None,
-                    agent_login_offered: false,
-                    agent_logged_out: false,
-                    transcribe: false,
-                })
+        ) -> Result<HelloResponse, TransportError> {
+            self.hellos.fetch_add(1, Ordering::SeqCst);
+            Ok(HelloResponse {
+                protocol_version: PROTOCOL_VERSION,
+                server_id: ServerId::new(),
+                device_id: DeviceId::new(),
+                head: Seq(self.log.lock().unwrap().len() as u64),
+                log: one_run(),
+                // Named, so no event asks `hello` again.
+                devices: vec![skywave_proto::DeviceInfo {
+                    id: self.device,
+                    name: "phone".into(),
+                }],
+                shell: false,
+                screen: false,
+                bypass: false,
+                login_expires: None,
+                agent_login_offered: false,
+                agent_logged_out: false,
+                transcribe: false,
             })
         }
 
-        fn send_command<'a>(
-            &'a self,
-            command: &'a Command,
-        ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-            Box::pin(async move {
-                let CommandKind::SendMessage { text, .. } = &command.kind else {
-                    panic!("only messages are sent here");
-                };
-                self.sent.lock().unwrap().push(text.clone());
-                if text == "refused" {
-                    return Err(TransportError::Decode("garbled".into()));
-                }
-                let seq = {
-                    let mut log = self.log.lock().unwrap();
-                    let logged = log.iter().position(|e| e.command_id == Some(command.id));
-                    let at = logged.unwrap_or_else(|| {
-                        log.push(skywave_proto::Event {
-                            session_id: self.session_id,
-                            at: Utc::now(),
-                            command_id: Some(command.id),
-                            context: skywave_proto::ContextId::first_of(self.session_id),
-                            kind: skywave_proto::EventKind::UserMessage {
-                                device_id: self.device,
-                                text: text.clone(),
-                                attachments: Vec::new(),
-                            },
-                        });
-                        log.len() - 1
+        async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+            let CommandKind::SendMessage { text, .. } = &command.kind else {
+                panic!("only messages are sent here");
+            };
+            self.sent.lock().unwrap().push(text.clone());
+            if text == "refused" {
+                return Err(TransportError::Decode("garbled".into()));
+            }
+            let seq = {
+                let mut log = self.log.lock().unwrap();
+                let logged = log.iter().position(|e| e.command_id == Some(command.id));
+                let at = logged.unwrap_or_else(|| {
+                    log.push(skywave_proto::Event {
+                        session_id: self.session_id,
+                        at: Utc::now(),
+                        command_id: Some(command.id),
+                        context: skywave_proto::ContextId::first_of(self.session_id),
+                        kind: skywave_proto::EventKind::UserMessage {
+                            device_id: self.device,
+                            text: text.clone(),
+                            attachments: Vec::new(),
+                        },
                     });
-                    Seq(at as u64 + 1)
-                };
-                self.grew.notify_waiters();
-                if text == "lost" {
-                    return Err(TransportError::Decode("garbled".into()));
-                }
-                Ok(CommandResult::Accepted { seq })
-            })
+                    log.len() - 1
+                });
+                Seq(at as u64 + 1)
+            };
+            self.grew.notify_waiters();
+            if text == "lost" {
+                return Err(TransportError::Decode("garbled".into()));
+            }
+            Ok(CommandResult::Accepted { seq })
         }
 
-        fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-            Box::pin(async move {
-                // Registered before the look, so no append slips between.
-                let grew = self.grew.notified();
-                let batch = self.batch(query.after);
-                if !batch.events.is_empty() {
-                    return Ok(batch);
-                }
-                let wait = Duration::from_secs(u64::from(query.wait.unwrap_or(0)));
-                let _ = tokio::time::timeout(wait, grew).await;
-                Ok(self.batch(query.after))
-            })
+        async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+            // Registered before the look, so no append slips between.
+            let grew = self.grew.notified();
+            let batch = self.batch(query.after);
+            if !batch.events.is_empty() {
+                return Ok(batch);
+            }
+            let wait = Duration::from_secs(u64::from(query.wait.unwrap_or(0)));
+            let _ = tokio::time::timeout(wait, grew).await;
+            Ok(self.batch(query.after))
         }
 
-        fn blob(
-            &self,
-            _id: ProtoBlobId,
-            _from: u64,
-        ) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-            Box::pin(async { Err(TransportError::NotFound) })
+        async fn blob(&self, _id: ProtoBlobId, _from: u64) -> Result<BlobDownload, TransportError> {
+            Err(TransportError::NotFound)
         }
     }
 
-    fn link_to(seam: &Seam, server: &Arc<LogServer>) -> TestLink {
+    fn link_to(seam: &Seam, server: &Arc<LogServer>) -> TestLink<impl Connector + 'static> {
         let fake = server.clone();
         let (wall_clock, _) = paused_wall();
         let config = EngineConfig {
@@ -5115,16 +5037,16 @@ mod tests {
                 cap: Duration::from_secs(8),
             },
             jitter: Jitter::fixed(1.0),
-            connector: FakeConnector::to(fake),
             wait_secs: 5,
             wall_clock,
             ..EngineConfig::default()
         };
-        TestLink::new(seam, config)
+        TestLink::new(seam, FakeConnector::link(fake), config)
     }
 
     fn send_message(seam: &Seam, session_id: SessionId, text: &str) -> CommandId {
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::SendMessage {
                 session_id,
                 text: text.into(),
@@ -5184,6 +5106,7 @@ mod tests {
         assert!(outbox[0].answered_at.is_some());
 
         seam.core()
+            .clone()
             .dispatch(skywave_replica::Action::OpenSession(sid))
             .unwrap();
         let Screen::Session(view) = seam.core().screen() else {
@@ -5193,9 +5116,9 @@ mod tests {
             .timeline
             .iter()
             .filter_map(|item| match item {
-                skywave_replica::view::TimelineItem::Logged {
+                skywave_replica::TimelineItem::Logged {
                     entry:
-                        skywave_replica::view::Entry::UserMessage {
+                        skywave_replica::Entry::UserMessage {
                             command_id,
                             outgoing,
                             ..

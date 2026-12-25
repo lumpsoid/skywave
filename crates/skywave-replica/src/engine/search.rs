@@ -23,7 +23,7 @@ use crate::view::{
 };
 
 /// Most of a downloaded blob a search reads: the head of a longer one.
-pub const HEAD_BYTES: u64 = 1024 * 1024;
+pub const SEARCH_HEAD_BYTES: u64 = 1024 * 1024;
 
 /// What is searched for. Smart case: case is ignored unless the query has
 /// an upper-case letter. An empty query matches nothing.
@@ -140,19 +140,19 @@ pub struct BlobLine {
 
 /// A timeline item a query matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Hit {
+pub struct TimelineHit {
     /// The item's timeline index.
     pub index: usize,
     /// The first match in the content of the item's downloaded blobs, in
-    /// [`blobs`] order; `None` if it matches only in what the view holds.
+    /// [`entry_blobs`] order; `None` if it matches only in what the view holds.
     pub blob: Option<BlobLine>,
 }
 
 /// What a search found, and how much content it could not search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Found {
+pub struct TimelineFound {
     /// The matching items, oldest first.
-    pub hits: Vec<Hit>,
+    pub hits: Vec<TimelineHit>,
     /// Blobs behind the timeline that are not downloaded (any state short
     /// of [`BlobState::Available`]), so their content was not searched.
     pub not_downloaded: usize,
@@ -164,19 +164,19 @@ pub struct Found {
 /// downloaded blob's text: it is called only for blobs that are
 /// [`BlobState::Available`], and a blob it gives nothing for (its file
 /// cannot be read) is skipped.
-pub fn find(
+pub fn find_in_timeline(
     timeline: &[TimelineItem],
     query: &Query,
     blob_text: &mut dyn FnMut(&BlobView) -> Option<BlobText>,
-) -> Found {
-    let mut found = Found::default();
+) -> TimelineFound {
+    let mut found = TimelineFound::default();
     if query.is_empty() {
         return found;
     }
     for (index, item) in timeline.iter().enumerate() {
         let mut blob = None;
         if let TimelineItem::Logged { entry, .. } = item {
-            for view in blobs(entry) {
+            for view in entry_blobs(entry) {
                 if !matches!(view.state, BlobState::Available { .. }) {
                     found.not_downloaded += 1;
                     continue;
@@ -193,7 +193,7 @@ pub fn find(
             }
         }
         if blob.is_some() || texts(item).into_iter().any(|text| query.matches(text)) {
-            found.hits.push(Hit { index, blob });
+            found.hits.push(TimelineHit { index, blob });
         }
     }
     found
@@ -204,7 +204,7 @@ pub fn find(
 /// an inline output (the input is then all there is to see), and its
 /// approval's own input when that differs from the call's; a long
 /// message's whole text.
-pub fn blobs(entry: &Entry) -> Vec<&BlobView> {
+pub fn entry_blobs(entry: &Entry) -> Vec<&BlobView> {
     match entry {
         Entry::AgentMessage { full, .. }
         | Entry::Imported {
@@ -425,9 +425,9 @@ pub struct SessionsFound {
 /// `item` as a hit for `query`, given the hit `find` made of it and the
 /// blob texts it read: the first of the item's own texts that matches, else
 /// the blob line. `None` for an item that is not `Logged`.
-pub fn item_hit(
+pub(crate) fn item_hit(
     item: &TimelineItem,
-    hit: &Hit,
+    hit: &TimelineHit,
     query: &Query,
     blobs: &HashMap<BlobId, BlobText>,
 ) -> Option<ItemHit> {
@@ -484,6 +484,109 @@ fn cut_round_match(line: &str, query: &Query) -> String {
     out
 }
 
+/// A session a search over sessions looks through.
+#[derive(Debug, Clone)]
+pub(crate) struct SearchTarget {
+    pub id: SessionId,
+    pub title: String,
+    /// `title` is a name the user gave, not the session's first prompt.
+    pub named: bool,
+    pub workdir: Option<String>,
+    pub last_activity: DateTime<Utc>,
+}
+
+impl SearchTarget {
+    /// A hit in this session: `item`, or the session itself for `None`.
+    fn hit(&self, item: Option<ItemHit>) -> SessionHit {
+        SessionHit {
+            session: self.id,
+            title: self.title.clone(),
+            workdir: self.workdir.clone(),
+            last_activity: self.last_activity,
+            item,
+        }
+    }
+}
+
+/// What a search over sessions has found so far, taken one session at a
+/// time: the sessions whose name or workdir matches, in the order they came,
+/// and at most [`SEARCH_HITS_MAX`] item hits.
+#[derive(Debug, Default)]
+pub(crate) struct Gathering {
+    sessions: Vec<SessionHit>,
+    items: Vec<SessionHit>,
+    more: bool,
+    not_downloaded: usize,
+    cut: usize,
+}
+
+impl Gathering {
+    /// Takes `target`'s own hit when `query` matches the name the user gave
+    /// it or its workdir. Returns whether its items are still wanted: once
+    /// [`SEARCH_HITS_MAX`] item hits are in they are not, and more may match.
+    pub(crate) fn take_session(&mut self, target: &SearchTarget, query: &Query) -> bool {
+        let workdir_matches = target
+            .workdir
+            .as_deref()
+            .is_some_and(|workdir| query.matches(workdir));
+        // An unnamed session's title is its first prompt, already an item hit.
+        if (target.named && query.matches(&target.title)) || workdir_matches {
+            self.sessions.push(target.hit(None));
+        }
+        if self.items.len() >= SEARCH_HITS_MAX {
+            self.more = true;
+            return false;
+        }
+        true
+    }
+
+    /// Takes the items of `target`'s `timeline` that `found` holds, newest
+    /// first, so the cap keeps each session's newest; `texts` are the blob
+    /// texts `find` read. Counts the content it could not search.
+    pub(crate) fn take_items(
+        &mut self,
+        target: &SearchTarget,
+        timeline: &[TimelineItem],
+        found: &TimelineFound,
+        query: &Query,
+        texts: &HashMap<BlobId, BlobText>,
+    ) {
+        self.not_downloaded += found.not_downloaded;
+        self.cut += found.cut;
+        for hit in found.hits.iter().rev() {
+            if self.items.len() >= SEARCH_HITS_MAX {
+                self.more = true;
+                return;
+            }
+            let item = timeline
+                .get(hit.index)
+                .and_then(|item| item_hit(item, hit, query, texts));
+            if let Some(item) = item {
+                self.items.push(target.hit(Some(item)));
+            }
+        }
+    }
+
+    /// What was found: session hits first, then item hits newest first.
+    pub(crate) fn finish(self) -> SessionsFound {
+        let Gathering {
+            mut sessions,
+            mut items,
+            more,
+            not_downloaded,
+            cut,
+        } = self;
+        items.sort_by_key(|hit| std::cmp::Reverse(hit.item.as_ref().map(|item| item.at)));
+        sessions.extend(items);
+        SessionsFound {
+            hits: sessions,
+            more,
+            not_downloaded,
+            cut,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -498,7 +601,7 @@ mod tests {
 
     /// The matching items' indices, no blob downloaded.
     fn indices(timeline: &[TimelineItem], query: &Query) -> Vec<usize> {
-        find(timeline, query, &mut |_| panic!("nothing is downloaded"))
+        find_in_timeline(timeline, query, &mut |_| panic!("nothing is downloaded"))
             .hits
             .iter()
             .map(|hit| hit.index)
@@ -783,7 +886,7 @@ mod tests {
             indices(&timeline, &Query::new("note for the model")),
             [0, 1]
         );
-        let found = find(&timeline, &Query::new("note"), &mut |_| None);
+        let found = find_in_timeline(&timeline, &Query::new("note"), &mut |_| None);
         assert_eq!((found.not_downloaded, found.cut), (0, 0));
     }
 
@@ -812,7 +915,7 @@ mod tests {
             }),
         ];
         let mut asked = Vec::new();
-        let found = find(&timeline, &Query::new("deep finding"), &mut |view| {
+        let found = find_in_timeline(&timeline, &Query::new("deep finding"), &mut |view| {
             asked.push(view.id);
             Some(BlobText {
                 text: "# Report\n\nthe deep finding\n".into(),
@@ -823,7 +926,7 @@ mod tests {
         assert_eq!(found.not_downloaded, 1);
         assert_eq!(
             found.hits,
-            [Hit {
+            [TimelineHit {
                 index: 0,
                 blob: Some(BlobLine {
                     id: here.id,
@@ -853,7 +956,7 @@ mod tests {
             result(available.clone()),
         ];
         let mut asked = Vec::new();
-        let found = find(&timeline, &Query::new("needle"), &mut |view| {
+        let found = find_in_timeline(&timeline, &Query::new("needle"), &mut |view| {
             asked.push(view.id);
             Some(BlobText {
                 text: "hay\nhay\nthe NEEDLE\n".into(),
@@ -865,7 +968,7 @@ mod tests {
         assert_eq!(found.cut, 0);
         assert_eq!(
             found.hits,
-            [Hit {
+            [TimelineHit {
                 index: 4,
                 blob: Some(BlobLine {
                     id: available.id,
@@ -874,8 +977,8 @@ mod tests {
             }]
         );
         // An empty query reads nothing and counts nothing.
-        let found = find(&timeline, &Query::new(""), &mut |_| panic!("read"));
-        assert_eq!(found, Found::default());
+        let found = find_in_timeline(&timeline, &Query::new(""), &mut |_| panic!("read"));
+        assert_eq!(found, TimelineFound::default());
     }
 
     #[test]
@@ -908,9 +1011,9 @@ mod tests {
                 cut: view.id == output.id,
             })
         };
-        let found = find(&timeline, &Query::new("Warning"), &mut cut);
+        let found = find_in_timeline(&timeline, &Query::new("Warning"), &mut cut);
         assert!(found.hits.is_empty(), "case matches: {found:?}");
-        let found = find(&timeline, &Query::new("warning"), &mut cut);
+        let found = find_in_timeline(&timeline, &Query::new("warning"), &mut cut);
         assert_eq!(
             found.hits[0].blob,
             Some(BlobLine {
@@ -920,10 +1023,10 @@ mod tests {
         );
         assert_eq!((found.not_downloaded, found.cut), (0, 1));
         // A match in the view's own text has no blob line.
-        let found = find(&timeline, &Query::new("cargo"), &mut cut);
+        let found = find_in_timeline(&timeline, &Query::new("cargo"), &mut cut);
         assert_eq!(found.hits[0].blob, None);
         // An unreadable blob is skipped.
-        let found = find(&timeline, &Query::new("warning"), &mut |_| None);
+        let found = find_in_timeline(&timeline, &Query::new("warning"), &mut |_| None);
         assert!(found.hits.is_empty());
     }
 
@@ -955,7 +1058,7 @@ mod tests {
             })
         };
         let timeline = vec![logged(Entry::Tool(Box::new(view.clone())))];
-        let found = find(&timeline, &Query::new("rm -rf /"), &mut read);
+        let found = find_in_timeline(&timeline, &Query::new("rm -rf /"), &mut read);
         assert_eq!(
             found.hits[0].blob,
             Some(BlobLine {
@@ -965,7 +1068,7 @@ mod tests {
         );
         // The call's own input blob over again is not searched twice.
         view.approval = Some(approval(&input));
-        assert_eq!(blobs(&Entry::Tool(Box::new(view))), vec![&input]);
+        assert_eq!(entry_blobs(&Entry::Tool(Box::new(view))), vec![&input]);
     }
 
     #[test]
@@ -976,5 +1079,141 @@ mod tests {
         assert_eq!(Query::new("Three").first_line(text), Some(2));
         assert_eq!(Query::new("tHree").first_line(text), None);
         assert_eq!(Query::new("").first_line(text), None);
+    }
+
+    fn target(title: &str, named: bool, workdir: &str) -> SearchTarget {
+        SearchTarget {
+            id: crate::view::SessionId::new(),
+            title: title.into(),
+            named,
+            workdir: Some(workdir.into()),
+            last_activity: DateTime::UNIX_EPOCH,
+        }
+    }
+
+    /// Agent messages saying `texts`, the `n`th at `n` seconds.
+    fn said(texts: &[&str]) -> Vec<TimelineItem> {
+        (0..)
+            .zip(texts)
+            .map(|(n, text)| TimelineItem::Logged {
+                parent: None,
+                seq: Seq(n + 1),
+                at: DateTime::from_timestamp(i64::try_from(n).unwrap(), 0).unwrap(),
+                context: ContextId::first_of(crate::view::SessionId::new()),
+                entry: Entry::AgentMessage {
+                    text: (*text).into(),
+                    full: None,
+                },
+            })
+            .collect()
+    }
+
+    /// Takes `target` with the items of `timeline` `query` matches.
+    fn take(
+        gathering: &mut Gathering,
+        target: &SearchTarget,
+        timeline: &[TimelineItem],
+        query: &Query,
+    ) {
+        if gathering.take_session(target, query) {
+            let found = find_in_timeline(timeline, query, &mut |_| None);
+            gathering.take_items(target, timeline, &found, query, &HashMap::new());
+        }
+    }
+
+    fn lines(found: &SessionsFound) -> Vec<Option<&str>> {
+        found
+            .hits
+            .iter()
+            .map(|hit| hit.item.as_ref().map(|item| item.line.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn sessions_come_first_then_items_newest_first() {
+        let fox = Query::new("fox");
+        let named = target("Fox den", true, "/srv/a");
+        let unnamed = target("fox asked", false, "/srv/b");
+        let mut gathering = Gathering::default();
+        take(
+            &mut gathering,
+            &named,
+            &said(&["a fox", "no", "two fox"]),
+            &fox,
+        );
+        take(
+            &mut gathering,
+            &unnamed,
+            &said(&["fox asked", "fox again"]),
+            &fox,
+        );
+        let found = gathering.finish();
+
+        // An unnamed session's title is its first prompt: no session hit.
+        assert_eq!(found.hits[0].session, named.id);
+        assert_eq!(
+            lines(&found),
+            [
+                None,
+                Some("two fox"),
+                Some("fox again"),
+                Some("a fox"),
+                Some("fox asked")
+            ]
+        );
+        assert!(!found.more);
+    }
+
+    #[test]
+    fn the_cap_keeps_each_sessions_newest_items_and_says_more_may_match() {
+        let fox = Query::new("fox");
+        let many: Vec<String> = (0..SEARCH_HITS_MAX).map(|n| format!("fox {n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let first = target("one", false, "/srv/a");
+        let mut gathering = Gathering::default();
+        take(&mut gathering, &first, &said(&many), &fox);
+        assert!(!gathering.more, "exactly at the cap, nothing was left out");
+
+        let second = target("two", false, "/srv/fox");
+        assert!(
+            !gathering.take_session(&second, &fox),
+            "its items are not wanted"
+        );
+        let found = gathering.finish();
+        assert!(found.more);
+        assert_eq!(found.hits.len(), SEARCH_HITS_MAX + 1);
+        assert_eq!(
+            found.hits[0].session, second.id,
+            "its workdir still matches"
+        );
+        let newest = format!("fox {}", SEARCH_HITS_MAX - 1);
+        assert_eq!(lines(&found)[1], Some(newest.as_str()));
+    }
+
+    #[test]
+    fn a_session_past_the_cap_keeps_its_newest_items() {
+        let fox = Query::new("fox");
+        let many: Vec<String> = (0..SEARCH_HITS_MAX - 1)
+            .map(|n| format!("fox {n}"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let mut gathering = Gathering::default();
+        take(
+            &mut gathering,
+            &target("one", false, "/srv/a"),
+            &said(&many),
+            &fox,
+        );
+        take(
+            &mut gathering,
+            &target("two", false, "/srv/b"),
+            &said(&["old fox", "new fox"]),
+            &fox,
+        );
+        let found = gathering.finish();
+        assert!(found.more);
+        assert_eq!(found.hits.len(), SEARCH_HITS_MAX);
+        assert!(lines(&found).contains(&Some("new fox")));
+        assert!(!lines(&found).contains(&Some("old fox")));
     }
 }

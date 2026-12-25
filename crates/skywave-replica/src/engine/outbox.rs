@@ -24,7 +24,7 @@ pub const MAX_SERVER_ERRORS: u32 = 5;
 /// What to do about a command whose send failed.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AfterFailure {
+pub enum SendAfterFailure {
     /// The server refused it for good: it is undeliverable, and the outbox
     /// moves on.
     GiveUp,
@@ -73,26 +73,36 @@ impl Resends {
         error: &TransportError,
         backoff: &Backoff,
         unit: f64,
-    ) -> AfterFailure {
+    ) -> SendAfterFailure {
         if error.refuses_command() {
-            return AfterFailure::GiveUp;
+            return SendAfterFailure::GiveUp;
         }
         if matches!(error, TransportError::Decode(_)) {
-            return AfterFailure::AskLog;
+            return SendAfterFailure::AskLog;
         }
         if error.is_server_error() {
             let count = self.server_errors.note(id);
             return if count < MAX_SERVER_ERRORS {
-                AfterFailure::Resend(backoff.delay(count, unit))
+                SendAfterFailure::Resend(backoff.delay(count, unit))
             } else {
-                AfterFailure::AskLog
+                SendAfterFailure::AskLog
             };
         }
         if error.failed_request() {
             let count = self.failed_requests.note(id);
-            return AfterFailure::Resend(backoff.delay(count, unit));
+            return SendAfterFailure::Resend(backoff.delay(count, unit));
         }
-        AfterFailure::EndConnection
+        SendAfterFailure::EndConnection
+    }
+
+    /// How long to wait before sending command `id` again, staging from the
+    /// start, after an upload before its request gave up
+    /// ([`Uploaded::GaveUp`](crate::engine::upload::Uploaded::GaveUp)). Like
+    /// a request that failed on its own, it is no answer about the command:
+    /// it is sent again as often as it takes, with the same backoff.
+    pub fn upload_gave_up(&mut self, id: CommandId, backoff: &Backoff, unit: f64) -> Duration {
+        let count = self.failed_requests.note(id);
+        backoff.delay(count, unit)
     }
 }
 
@@ -119,7 +129,7 @@ impl HeadCount {
 /// What the log says of a command whose reply was unreadable.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogSays {
+pub(crate) enum LogSays {
     /// It is settled already, or gone from the outbox.
     Settled,
     /// The replica has not applied the log far enough to tell.
@@ -136,7 +146,7 @@ pub enum LogSays {
 ///
 /// `pending` and `cursor` must be read together: a batch applied in between
 /// would make an accepted command look never logged.
-pub fn log_says(pending: bool, cursor: Seq, head: Seq) -> LogSays {
+pub(crate) fn log_says(pending: bool, cursor: Seq, head: Seq) -> LogSays {
     if !pending {
         LogSays::Settled
     } else if cursor < head {
@@ -149,7 +159,7 @@ pub fn log_says(pending: bool, cursor: Seq, head: Seq) -> LogSays {
 /// What the replica's owner does next about the outbox.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
+pub(crate) enum Step {
     /// Claim this command on disk, then hand it to the engine and say so
     /// ([`HandOver::handed_over`]). If it can't be claimed, read the outbox
     /// again and ask again.
@@ -169,7 +179,7 @@ pub enum Step {
 /// is handed over only once the engine is done with it, so commands reach the
 /// server one at a time, oldest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HandOver(Held);
+pub(crate) struct HandOver(Held);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Held {
@@ -186,7 +196,7 @@ enum Held {
 
 impl HandOver {
     /// What to do now, with the unsettled commands `pending`, oldest first.
-    pub fn next(&mut self, pending: &[CommandId]) -> Step {
+    pub(crate) fn next(&mut self, pending: &[CommandId]) -> Step {
         match self.0 {
             Held::Nothing => pending.first().map_or(Step::Wait, |id| Step::Send(*id)),
             Held::Sending(id) if !pending.contains(&id) => {
@@ -199,13 +209,13 @@ impl HandOver {
     }
 
     /// The engine was handed `id`, claimed.
-    pub fn handed_over(&mut self, id: CommandId) {
+    pub(crate) fn handed_over(&mut self, id: CommandId) {
         self.0 = Held::Sending(id);
     }
 
     /// The engine, or the log, is done with `id`. One still pending goes out
     /// again. Changes nothing for a command other than the one held.
-    pub fn done(&mut self, id: CommandId) {
+    pub(crate) fn done(&mut self, id: CommandId) {
         if self.held() == Some(id) {
             self.0 = Held::Nothing;
         }
@@ -214,7 +224,7 @@ impl HandOver {
     /// The engine is done with `id`, whose reply was lost; `head` is the
     /// server's log head read after it. Changes nothing for a command other
     /// than the one held.
-    pub fn reply_lost(&mut self, id: CommandId, head: Seq) {
+    pub(crate) fn reply_lost(&mut self, id: CommandId, head: Seq) {
         if self.held() == Some(id) {
             self.0 = Held::AskingLog { id, head };
         }
@@ -305,12 +315,12 @@ mod tests {
         cap: Duration::from_secs(8),
     };
 
-    fn after(resends: &mut Resends, id: CommandId, error: TransportError) -> AfterFailure {
+    fn after(resends: &mut Resends, id: CommandId, error: TransportError) -> SendAfterFailure {
         resends.after(id, &error, &BACKOFF, 1.0)
     }
 
-    fn resend(secs: u64) -> AfterFailure {
-        AfterFailure::Resend(Duration::from_secs(secs))
+    fn resend(secs: u64) -> SendAfterFailure {
+        SendAfterFailure::Resend(Duration::from_secs(secs))
     }
 
     #[test]
@@ -319,11 +329,11 @@ mod tests {
         let id = CommandId::new();
         assert_eq!(
             after(resends, id, TransportError::BadStatus(400)),
-            AfterFailure::GiveUp
+            SendAfterFailure::GiveUp
         );
         assert_eq!(
             after(resends, id, TransportError::Decode("garbage".into())),
-            AfterFailure::AskLog
+            SendAfterFailure::AskLog
         );
     }
 
@@ -331,7 +341,7 @@ mod tests {
     fn server_errors_resend_up_to_the_limit_then_ask_the_log() {
         let resends = &mut Resends::default();
         let id = CommandId::new();
-        let seen: Vec<AfterFailure> = (0..MAX_SERVER_ERRORS)
+        let seen: Vec<SendAfterFailure> = (0..MAX_SERVER_ERRORS)
             .map(|_| after(resends, id, TransportError::BadStatus(503)))
             .collect();
         assert_eq!(
@@ -341,7 +351,7 @@ mod tests {
                 resend(2),
                 resend(4),
                 resend(8),
-                AfterFailure::AskLog
+                SendAfterFailure::AskLog
             ]
         );
     }
@@ -354,6 +364,23 @@ mod tests {
             let _ = after(resends, id, TransportError::Timeout);
         }
         assert_eq!(after(resends, id, TransportError::Timeout), resend(8));
+    }
+
+    #[test]
+    fn an_upload_that_gave_up_resends_as_a_failed_request_does() {
+        let resends = &mut Resends::default();
+        let id = CommandId::new();
+        let gave_up = |resends: &mut Resends| resends.upload_gave_up(id, &BACKOFF, 1.0);
+        assert_eq!(gave_up(resends), Duration::from_secs(1));
+        assert_eq!(after(resends, id, TransportError::Timeout), resend(2));
+        assert_eq!(gave_up(resends), Duration::from_secs(4));
+        assert_eq!(
+            after(resends, id, TransportError::BadStatus(500)),
+            resend(1),
+            "no server error"
+        );
+        resends.connected();
+        assert_eq!(gave_up(resends), Duration::from_secs(1));
     }
 
     #[test]
@@ -394,7 +421,7 @@ mod tests {
         ] {
             assert_eq!(
                 after(&mut Resends::default(), CommandId::new(), error.clone()),
-                AfterFailure::EndConnection,
+                SendAfterFailure::EndConnection,
                 "{error:?}"
             );
         }

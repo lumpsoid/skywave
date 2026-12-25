@@ -3,16 +3,17 @@
 
 use std::time::Instant;
 
-use skywave_replica::{PageAnswer, SyncReport};
+use skywave_replica::{OwnerRequest, PageAnswer, SyncReport};
 
 use crate::signals::{
-    ApprovalsIntent, CreatePromptIntent, CropIntent, NotificationsIntent, SearchIntent,
-    ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
-    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
+    ApprovalsIntent, CreatePromptIntent, CropIntent, LinkIntent, NotificationsIntent,
+    PairingIntent, SearchIntent, ServerAddressesIntent, SessionInfoIntent, SessionIntent,
+    SessionsIntent, SettingsIntent, StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent,
+    WorktreesIntent,
 };
 
 #[cfg(test)]
-use super::probe::{self, ProbeIntent};
+use super::probe::{self, EchoIntent, ProbeIntent};
 use super::{
     Clock, Out, Pages, Request, Shared, approvals, crop, link, pairing, search, server_addresses,
     session, session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
@@ -171,6 +172,7 @@ impl Followers {
 pub(crate) fn followers(request: &Request) -> Followers {
     match request {
         Request::Sync(report) => synced(report),
+        Request::Owner(request) => owned(*request),
         Request::RetryNow => Followers {
             link: true,
             ..Followers::default()
@@ -426,6 +428,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
             SessionsIntent::Open { .. }
             | SessionsIntent::Close { .. }
             | SessionsIntent::Show { .. }
+            | SessionsIntent::Back
             | SessionsIntent::SetPlain { .. }
             | SessionsIntent::CreateOpen
             | SessionsIntent::Create {
@@ -461,7 +464,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SettingsIntent::StartLogin
             | SettingsIntent::FinishLogin { .. }
             | SettingsIntent::RetryLogin
-            | SettingsIntent::DismissLogin,
+            | SettingsIntent::DismissLogin
+            | SettingsIntent::LoginNotOpened { .. },
         )
         | Request::Storage(
             StorageIntent::Open { .. }
@@ -508,6 +512,8 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | SessionIntent::DownloadBlob { .. }
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
+            | SessionIntent::OpenFailed { .. }
+            | SessionIntent::LinkNotOpened { .. }
             | SessionIntent::ShowCall { .. }
             | SessionIntent::ExpandShellRun { .. }
             | SessionIntent::CollapseShellRun { .. }
@@ -526,6 +532,9 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | WorkdirIntent::OpenFile { .. }
             | WorkdirIntent::CancelDownload { .. }
             | WorkdirIntent::DownloadBlob { .. }
+            | WorkdirIntent::PushPicked { .. }
+            | WorkdirIntent::OpenFailed { .. }
+            | WorkdirIntent::SaveFailed { .. }
             | WorkdirIntent::Push { .. }
             | WorkdirIntent::CancelPush { .. },
         )
@@ -537,16 +546,34 @@ pub(crate) fn followers(request: &Request) -> Followers {
             | CropIntent::SetKeep { .. }
             | CropIntent::Download,
         )
-        | Request::Approvals(ApprovalsIntent::Open { .. } | ApprovalsIntent::Close { .. })
+        | Request::Approvals(
+            ApprovalsIntent::Open { .. }
+            | ApprovalsIntent::Close { .. }
+            | ApprovalsIntent::LinkNotOpened { .. },
+        )
         | Request::Search(
             SearchIntent::Open { .. }
             | SearchIntent::Close { .. }
             | SearchIntent::Search { .. }
             | SearchIntent::SearchEverywhere,
         )
+        | Request::Link(
+            LinkIntent::Open { .. }
+            | LinkIntent::Close { .. }
+            | LinkIntent::Retry
+            | LinkIntent::ResetReplica
+            | LinkIntent::DismissLogin { .. }
+            | LinkIntent::DismissRepair { .. },
+        )
+        | Request::Pairing(
+            PairingIntent::Open { .. }
+            | PairingIntent::Close { .. }
+            | PairingIntent::Submit { .. }
+            | PairingIntent::Pasted { .. }
+            | PairingIntent::Scanned { .. },
+        )
+        | Request::SearchStep
         | Request::Booted
-        | Request::Link(_)
-        | Request::Pairing(_)
         | Request::Stop => Followers::default(),
         // The echo page shows the tally an add raises.
         #[cfg(test)]
@@ -556,7 +583,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         },
         #[cfg(test)]
         Request::Probe(ProbeIntent::Open { .. } | ProbeIntent::Close | ProbeIntent::Panic)
-        | Request::Echo(_) => Followers::default(),
+        | Request::Echo(EchoIntent::Open | EchoIntent::Close) => Followers::default(),
     }
 }
 
@@ -578,22 +605,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
 /// names the session it searches.
 fn synced(report: &SyncReport) -> Followers {
     match report {
-        SyncReport::Link { .. } | SyncReport::OutboxChanged => Followers {
-            approvals: true,
-            crop: true,
-            link: true,
-            search: true,
-            sessions: true,
-            settings: true,
-            storage: true,
-            usage: true,
-            session: true,
-            session_info: true,
-            usage_limits: true,
-            workdir: true,
-            worktrees: true,
-            ..Followers::default()
-        },
+        SyncReport::Link { .. } => replica_wide(),
         SyncReport::Pairing(_) => Followers {
             approvals: true,
             crop: true,
@@ -622,7 +634,23 @@ fn synced(report: &SyncReport) -> Followers {
             ..Followers::default()
         },
         // Otherwise an answer goes to the page that asked.
-        SyncReport::Answer { .. } => Followers {
+        SyncReport::Answer {
+            answer:
+                PageAnswer::Dirs(_)
+                | PageAnswer::Conversations(_)
+                | PageAnswer::Storage(_)
+                | PageAnswer::StorageReclaimed(_)
+                | PageAnswer::Worktrees(_)
+                | PageAnswer::UsageLimits(_)
+                | PageAnswer::LoginStarted(_)
+                | PageAnswer::LoginFinished(_)
+                | PageAnswer::Workdir { .. }
+                | PageAnswer::Pushed { .. }
+                | PageAnswer::Transcribed(_)
+                | PageAnswer::LinesIndexed(_)
+                | PageAnswer::LinesRead(_),
+            ..
+        } => Followers {
             link: true,
             settings: true,
             session_info: true,
@@ -635,19 +663,64 @@ fn synced(report: &SyncReport) -> Followers {
             workdir: true,
             ..Followers::default()
         },
-        SyncReport::LinkStopped { .. } | SyncReport::ReclaimDeviceSpace { .. } => {
+        SyncReport::LinkStopped { .. } => Followers::default(),
+    }
+}
+
+/// The pages what the core asks of its owner changes. Handing the link the
+/// outbox's next command writes the replica as a link report does; a device
+/// step answers its own page.
+fn owned(request: OwnerRequest) -> Followers {
+    match request {
+        OwnerRequest::OutboxChanged => replica_wide(),
+        OwnerRequest::DeviceStorage { .. } | OwnerRequest::ReclaimDeviceStorage { .. } => {
             Followers::default()
         }
     }
 }
 
-/// The screens of `followers`, as they stand. A closed page has none.
+/// Every page that shows what the replica holds, as the link writes it.
+fn replica_wide() -> Followers {
+    Followers {
+        approvals: true,
+        crop: true,
+        link: true,
+        search: true,
+        sessions: true,
+        settings: true,
+        storage: true,
+        usage: true,
+        session: true,
+        session_info: true,
+        usage_limits: true,
+        workdir: true,
+        worktrees: true,
+        ..Followers::default()
+    }
+}
+
+/// Has every page that follows the replica's change by asking or writing do
+/// so, after a request that changed it and before [`refresh`]: the workdir
+/// asks for a file's content and opens what came, the session page takes the
+/// draft and asks for its rows' downloads, the worktrees and storage pages ask
+/// again for what a removal or deletion made stale, and the session list's
+/// prompt, paired again, lists anew. A closed page does nothing.
+pub(crate) fn changed(shared: &mut Shared, pages: &mut Pages, now: Instant) {
+    workdir::follow(shared, &mut pages.workdir);
+    session::follow(shared, &mut pages.session, now);
+    worktrees::follow(shared, &mut pages.worktrees);
+    storage::follow(shared, &mut pages.storage);
+    sessions::follow(shared, &mut pages.sessions);
+}
+
+/// The screens of `followers`, as they stand. A closed page has none. Only
+/// reads: a page that follows a change by asking for more did so before, in
+/// its own `follow` the worker calls.
 pub(crate) fn refresh(
     followers: Followers,
     shared: &Shared,
     pages: &mut Pages,
     clock: Clock,
-    now: Instant,
 ) -> Vec<Out> {
     let mut outs = Vec::new();
     if followers.approvals {
@@ -672,7 +745,7 @@ pub(crate) fn refresh(
         ));
     }
     if followers.session {
-        outs.extend(session::refresh(shared, &mut pages.session, now));
+        outs.extend(session::refresh(shared, &mut pages.session));
     }
     if followers.session_info {
         outs.extend(session_info::refresh(
@@ -786,6 +859,70 @@ mod tests {
         };
         let outs = synced.worker.answer(Request::Session(open));
         assert_eq!(rings(&outs), Some(false), "{outs:?}");
+    }
+
+    /// The follows only read: with pages open on a replica that changed
+    /// beside the worker, sending every screen again asks nothing of the
+    /// engine or the owner and changes nothing. A page that asks for more
+    /// does it in its own follow, before.
+    #[test]
+    fn a_follow_writes_nothing() {
+        let (mut synced, session) = waiting();
+        let open = SessionIntent::Open {
+            epoch: 0,
+            visit: 1,
+            session_id: session.0.to_string(),
+            subagent: None,
+            hit: None,
+        };
+        synced.worker.answer(Request::Session(open));
+        let open = WorktreesIntent::Open { epoch: 0, visit: 1 };
+        synced.worker.answer(Request::Worktrees(open));
+        let open = StorageIntent::Open { epoch: 0, visit: 1 };
+        synced.worker.answer(Request::Storage(open));
+        let seam = synced.replica.core.seam();
+        let asked = EventKind::ApprovalRequested {
+            id: ApprovalId::new(),
+            call: None,
+            tool: "Bash".into(),
+            summary: "pwd".into(),
+            input: None,
+            suggestions: Vec::new(),
+            shell: None,
+        };
+        seam.apply_events(&EventBatch {
+            from: Seq(seam.cursor().unwrap().0 + 1),
+            events: vec![Event {
+                session_id: session,
+                at: chrono::Utc::now(),
+                command_id: None,
+                context: ContextId::first_of(session),
+                kind: asked,
+            }],
+        })
+        .unwrap();
+        synced.requests.try_iter().for_each(drop);
+        synced.owner.try_iter().for_each(drop);
+
+        let before = synced.worker.shared.core.changes();
+        let everything = Followers {
+            pairing: true,
+            server_addresses: true,
+            ..replica_wide()
+        };
+        let clock = synced.worker.clock.read();
+        let outs = refresh(
+            everything,
+            &synced.worker.shared,
+            &mut synced.worker.pages,
+            clock,
+        );
+
+        let session_shown = outs.iter().any(|out| matches!(out, Out::Session(_)));
+        assert!(session_shown, "the new approval shows: {outs:?}");
+        assert_eq!(synced.worker.shared.core.changes(), before);
+        assert_eq!(synced.requests.try_iter().count(), 0, "nothing asked");
+        assert_eq!(synced.owner.try_iter().count(), 0, "nothing asked");
     }
 
     /// A minute passing lists no link page, and moves it only once the

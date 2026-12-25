@@ -3,6 +3,13 @@
 //! The binary is a thin CLI over this library so later server pieces and
 //! integration tests share one implementation.
 
+#![allow(
+    unsafe_code,
+    reason = "the daemon calls libc for what std lacks (process groups, the \
+              shell host, rlimits, free space, socket queues); every block \
+              states its SAFETY"
+)]
+
 pub mod agent;
 pub mod api;
 pub mod attachments;

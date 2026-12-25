@@ -4,38 +4,35 @@
 use std::time::Instant;
 
 use skywave_pages::pages::session::{
-    AgentSettings, ApprovalAsk, Ask, Attachments, BackgroundWork, ComposerScreen,
-    ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, GivenAnswer,
-    HistorySearch, Now, NowState, Preview, PromptField, QuestionAsk, QuestionPart, Recreate,
-    SafetyCheck, SessionModules, SessionPage, SessionScreen, SessionShow, Shown,
-    StopTarget as PageStopTarget, ViewKind,
+    AgentSettings, Ask, Attachments, BackgroundWork, ComposerScreen, ContextMove,
+    ContextRow as PageContextRow, Contexts, CopyTarget, DraftEdit, Frame, HistorySearch,
+    Microphone, Now, NowState, PromptField, QuestionAsk, QuestionPart, Recreate, SafetyCheck,
+    SessionModules, SessionPage, SessionScreen, SessionShow, Shown, StopTarget as PageStopTarget,
+    ViewKind,
 };
 use skywave_present::sections::ItemKey;
 use skywave_present::utf16::{chars_to_utf16, utf16_to_chars};
-use skywave_replica::attachment::{AttachSource, Attached};
+use skywave_replica::{AttachSource, Attached};
 use skywave_replica::{BlobId, CommandId, ComposerMode, Seq, SessionId, SnippetId, TaskId};
 
 pub(super) mod rows;
 mod screen;
 
-use self::rows::key_string;
 use super::forward::PageIntent;
 use super::session_info::info_field;
 use super::{Out, Shared};
 use crate::intents;
-use crate::screen::{effort_view, mode_view};
 use crate::signals::{
     AgentSettingsView, AgentState, AskView, AttachmentsView, BackgroundWorkView, ComposerFile,
-    ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextRow,
-    ContextsView, CopyWhat, CreatePrompt, CreatePromptIntent, EffortOption, GivenAnswerView,
-    HistoryRowView, HistorySearchView, LoopRow, ModeOption, ModelOption, NoteView, NowBackground,
-    NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage, QuestionChoiceView,
-    QuestionPartView, SafetyCheckView, SectionLine, SectionView, SessionApprovalView,
-    SessionFrameView, SessionHit, SessionIntent, SessionQuestionView, SessionShown,
-    SessionViewKind, ShellPromptView, ShownView, SnippetView, StopHeadings, StopTarget,
-    SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
+    ComposerImage, ComposerModeView, ComposerScreenView, ComposerTranscription, ContextMoveView,
+    ContextRow, ContextsView, CopyWhat, CreatePrompt, CreatePromptIntent, EffortOption,
+    HistoryRowView, HistorySearchView, LoopRow, MicrophoneView, ModeOption, ModelOption, NoteView,
+    NowBackground, NowOffline, NowStep, NowStop, NowStrip, OwnAnswerView, PastedImage,
+    QuestionChoiceView, QuestionPartView, SafetyCheckView, SessionFrameView, SessionHit,
+    SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView, ShownView,
+    SnippetView, StopHeadings, StopTarget, SubagentHeaderView, TaskRow, Utf16Range, ViewTab, count,
 };
-use crate::views::{blob_facts, format_view, line_style_view, outgoing_view};
+use crate::views::key_string;
 
 impl PageIntent for SessionIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -104,6 +101,8 @@ impl PageIntent for SessionIntent {
             | SessionIntent::SaveSnippet { .. }
             | SessionIntent::Copy { .. }
             | SessionIntent::OpenFull { .. }
+            | SessionIntent::OpenFailed { .. }
+            | SessionIntent::LinkNotOpened { .. }
             | SessionIntent::ShowCall { .. }
             | SessionIntent::StopShell { .. }
             | SessionIntent::StopShellRun { .. }
@@ -127,7 +126,7 @@ impl PageIntent for SessionIntent {
 /// closed, or to another intent on a session not on this device. `away` says
 /// the app is off screen, where a draft is saved at once.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionPage,
     intent: SessionIntent,
     now: Instant,
@@ -141,7 +140,7 @@ pub(crate) fn handle(
 }
 
 fn screen(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionPage,
     intent: SessionIntent,
     now: Instant,
@@ -201,16 +200,14 @@ fn screen(
             page.set_following(session(&session_id)?, subagent, following);
             return Ok(None);
         }
-        SessionIntent::SetMode { session_id, mode } => page.set_mode(
-            session(&session_id)?,
-            intents::permission_mode(mode),
-            modules,
-        ),
+        SessionIntent::SetMode { session_id, mode } => {
+            page.set_mode(session(&session_id)?, mode.into(), modules)
+        }
         SessionIntent::SetModel { session_id, model } => {
             page.set_model(session(&session_id)?, &model, modules)
         }
         SessionIntent::SetEffort { session_id, effort } => {
-            page.set_effort(session(&session_id)?, intents::effort(effort), modules)
+            page.set_effort(session(&session_id)?, effort.into(), modules)
         }
         SessionIntent::SetSafetyCheck { session_id, on } => {
             page.set_safety_check(session(&session_id)?, on, modules)
@@ -222,8 +219,12 @@ fn screen(
             session_id,
             archived,
         } => page.set_archived(session(&session_id)?, archived, modules),
-        SessionIntent::CreateLike { session_id } => {
-            page.create_like(session(&session_id)?, SessionId::new(), now, modules)
+        SessionIntent::CreateLike {
+            session_id,
+            new_session_id,
+        } => {
+            let new = session(&new_session_id)?;
+            page.create_like(session(&session_id)?, new, SessionId::new(), now, modules)
         }
         SessionIntent::StartRecreate { session_id } => {
             page.start_recreate(session(&session_id)?, modules)
@@ -292,7 +293,7 @@ fn screen(
         } => page.resolve(
             session(&session_id)?,
             asked(&approval_id)?,
-            intents::decision(decision),
+            decision.into(),
             intents::rule(rule)?,
             modules,
         ),
@@ -513,6 +514,12 @@ fn screen(
             session_id,
             blob_id,
         } => page.open_full(session(&session_id)?, blob(&blob_id)?, modules),
+        SessionIntent::OpenFailed { session_id, reason } => {
+            page.open_failed(session(&session_id)?, reason)
+        }
+        SessionIntent::LinkNotOpened { session_id, reason } => {
+            page.link_not_opened(session(&session_id)?, reason)
+        }
         SessionIntent::ShowCall { session_id, key } => {
             let session = session(&session_id)?;
             match rows::logged_item(&key)? {
@@ -597,7 +604,7 @@ fn position(at: u32) -> usize {
 /// Hands the page what preparation `req` made, whether or not it is open on the
 /// session it was for; the page if that changed it.
 pub(crate) fn attachment_prepared(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionPage,
     req: u64,
     prepared: Result<Attached, String>,
@@ -610,37 +617,44 @@ pub(crate) fn attachment_prepared(
 
 /// Saves the draft whose typing paused long enough by `now`: the wake-up
 /// [`Worker::next_wake`](super::Worker::next_wake) asked for. The page itself is a follow's to send.
-pub(crate) fn wake(shared: &Shared, page: &mut SessionPage, now: Instant) {
+pub(crate) fn wake(shared: &mut Shared, page: &mut SessionPage, now: Instant) {
     page.save_due(now, modules(shared));
 }
 
 /// Saves the draft and marks what was seen read, both at once: the app leaves
 /// the screen, or the hub stops.
-pub(crate) fn away(shared: &Shared, page: &mut SessionPage, now: Instant) {
+pub(crate) fn away(shared: &mut Shared, page: &mut SessionPage, now: Instant) {
     page.away(now, modules(shared));
 }
 
 /// Marks the session the page shows read if a mark is due by `now`; true once
 /// it is marked.
-pub(crate) fn mark_due(shared: &Shared, page: &mut SessionPage, now: Instant) -> bool {
+pub(crate) fn mark_due(shared: &mut Shared, page: &mut SessionPage, now: Instant) -> bool {
     page.mark_due(now, modules(shared))
 }
 
 /// When the page has something due by itself at or after `now`.
 pub(crate) fn next_wake(shared: &Shared, page: &SessionPage, now: Instant) -> Option<Instant> {
-    page.next_wake(now, modules(shared))
+    page.next_wake(now, &shared.core)
+}
+
+/// Has the page follow the replica's change: the composer takes the core's
+/// draft, and the expanded rows ask for the downloads they need and read what
+/// came. Before the follows.
+pub(crate) fn follow(shared: &mut Shared, page: &mut SessionPage, now: Instant) {
+    page.follow(now, modules(shared));
 }
 
 /// The page if the replica's change changed it, or that its session is gone,
-/// for a follow; `None` while closed.
-pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage, now: Instant) -> Option<Out> {
-    page.synced(now, modules(shared))
-        .map(shown)
-        .map(Out::Session)
+/// for a follow; `None` while closed. Asks for nothing.
+pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage) -> Option<Out> {
+    page.synced(&shared.core).map(shown).map(Out::Session)
 }
 
-fn modules(shared: &Shared) -> SessionModules<'_> {
-    SessionModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> SessionModules<'_> {
+    SessionModules {
+        core: &mut shared.core,
+    }
 }
 
 fn shown(show: SessionShow) -> SessionShown {
@@ -690,6 +704,7 @@ fn recreate_prompt(prompt: Recreate) -> CreatePrompt {
         input_rev: prompt.rev,
         workdir_problem: prompt.workdir_problem,
         popup: None,
+        status_line: prompt.status_line,
         conversation: prompt.conversation,
         worktree: prompt.worktree,
     }
@@ -745,7 +760,11 @@ fn composer_view(composer: ComposerScreen) -> ComposerScreenView {
             when_label: prompt.when_label.map(str::to_owned),
             sigil: prompt.sigil.to_owned(),
         }),
-        microphone: composer.microphone,
+        microphone: match composer.microphone {
+            Microphone::Off => MicrophoneView::Off,
+            Microphone::Offered => MicrophoneView::Offered,
+            Microphone::Busy => MicrophoneView::Busy,
+        },
         transcription: composer
             .transcription
             .map(|transcription| ComposerTranscription {
@@ -762,6 +781,7 @@ fn composer_view(composer: ComposerScreen) -> ComposerScreenView {
                 text: snippet.text,
             })
             .collect(),
+        can_save_snippet: composer.can_save_snippet,
         can_send: composer.can_send,
         send_note: composer.send_note,
         unsaved_note: composer.unsaved_note.map(str::to_owned),
@@ -870,6 +890,7 @@ fn frame_view(frame: Frame) -> SessionFrameView {
         archived: frame.archived,
         archived_label: frame.archived_label,
         can_create_here: frame.can_create_here,
+        next_session_id: frame.next_session.0.to_string(),
         can_stop: frame.can_stop,
         stop_label: frame.stop_label,
         usage: frame.usage.into_iter().map(info_field).collect(),
@@ -895,14 +916,21 @@ fn context_row(row: PageContextRow) -> ContextRow {
         label: row.label,
         current: row.current,
         outgoing_label: row.outgoing_label,
-        moved_to_session_id: row.moved_to.map(|to| to.0.to_string()),
-        moved_label: row.moved_label,
         can_switch: row.can_switch,
         can_view: row.can_view,
-        can_move: row.can_move,
-        move_refusal: row.move_refusal,
-        move_warning: row.move_warning,
+        movement: context_move(row.movement),
         can_discard_move: row.can_discard_move,
+    }
+}
+
+fn context_move(movement: ContextMove) -> ContextMoveView {
+    match movement {
+        ContextMove::Offered { warning } => ContextMoveView::Offered { warning },
+        ContextMove::Refused { reason } => ContextMoveView::Refused { reason },
+        ContextMove::Moved { to, label } => ContextMoveView::Moved {
+            session_id: to.0.to_string(),
+            label,
+        },
     }
 }
 
@@ -954,31 +982,11 @@ impl From<NowState> for AgentState {
 fn ask_view(ask: Ask) -> AskView {
     match ask {
         Ask::Approval(approval) => AskView::Approval {
-            approval: Box::new(approval_view(*approval)),
+            approval: Box::new((*approval).into()),
         },
         Ask::Question(question) => AskView::Question {
             question: Box::new(question_view(*question)),
         },
-    }
-}
-
-fn approval_view(ask: ApprovalAsk) -> SessionApprovalView {
-    SessionApprovalView {
-        approval_id: ask.approval.0.to_string(),
-        from: ask.from,
-        call_key: ask.call.map(call_key),
-        tool: ask.tool,
-        title: ask.title,
-        detail: ask.detail,
-        preview: ask.preview.map(preview_view),
-        input_label: ask.input_label,
-        asked_label: ask.asked_label,
-        lost: ask.lost.map(str::to_owned),
-        can_answer: ask.can_answer,
-        rules: ask.rules,
-        always_label: ask.always_label,
-        commands: ask.commands,
-        answer: ask.answer.map(answer_view),
     }
 }
 
@@ -987,11 +995,12 @@ fn question_view(ask: QuestionAsk) -> SessionQuestionView {
         question_id: ask.question.0.to_string(),
         from: ask.from,
         call_key: ask.call.map(call_key),
+        title: ask.title,
         parts: ask.parts.into_iter().map(part_view).collect(),
         one_tap: ask.one_tap,
         can_answer: ask.can_answer,
         can_send: ask.can_send,
-        answer: ask.answer.map(answer_view),
+        answer: ask.answer.map(Into::into),
     }
 }
 
@@ -999,6 +1008,7 @@ fn part_view(part: QuestionPart) -> QuestionPartView {
     QuestionPartView {
         header: part.header,
         text: part.text,
+        show_text: part.show_text,
         options: part
             .options
             .into_iter()
@@ -1020,36 +1030,6 @@ fn part_view(part: QuestionPart) -> QuestionPartView {
 /// The timeline row of the call logged at `seq`.
 fn call_key(seq: Seq) -> String {
     key_string(ItemKey::Logged(seq))
-}
-
-fn answer_view(answer: GivenAnswer) -> GivenAnswerView {
-    GivenAnswerView {
-        label: answer.label,
-        outgoing: outgoing_view(&answer.outgoing),
-    }
-}
-
-/// A preview as the timeline's sections are shown.
-fn preview_view(preview: Preview) -> SectionView {
-    SectionView {
-        format: format_view(preview.format),
-        numbered: preview.numbered,
-        first_line: 1,
-        input: false,
-        label: None,
-        lines: preview
-            .lines
-            .into_iter()
-            .map(|line| SectionLine {
-                text: line.text,
-                style: line_style_view(line.style),
-            })
-            .collect(),
-        markdown: Vec::new(),
-        note: preview.note,
-        blob: preview.blob.as_ref().map(blob_facts),
-        cut_short: false,
-    }
 }
 
 fn work_view(work: BackgroundWork) -> BackgroundWorkView {
@@ -1106,7 +1086,7 @@ fn agent_view(agent: AgentSettings) -> AgentSettingsView {
             .modes
             .into_iter()
             .map(|option| ModeOption {
-                mode: mode_view(option.mode),
+                mode: option.mode.into(),
                 label: option.label.to_owned(),
                 detail: option.detail.to_owned(),
                 unasked: option.unasked,
@@ -1130,7 +1110,7 @@ fn agent_view(agent: AgentSettings) -> AgentSettingsView {
             .efforts
             .into_iter()
             .map(|option| EffortOption {
-                effort: effort_view(option.effort),
+                effort: option.effort.into(),
                 label: option.label.to_owned(),
                 current: option.current,
                 pending: option.pending,
@@ -1158,12 +1138,12 @@ mod tests {
         RuleSuggestion, ScreenImage, ScreenOutcome, ScreenShot, SessionState, ToolCall,
         ToolDisplay, ToolKind, ToolResult,
     };
-    use skywave_replica::model::{AttachedFile, AttachedImage};
     use skywave_replica::{
         Action, ApprovalId, BackgroundTask, ContentHash, ContextId, Decision, ImageType,
         LinkReport, PageAnswer, PairedLink, Question, QuestionAnswer, QuestionOption,
         Request as CoreRequest, ScreenAction, ScreenKey, SessionId, SyncReport, TaskKind,
     };
+    use skywave_replica::{AttachedFile, AttachedImage};
 
     use skywave_pages::pages::session::SessionPageError;
 
@@ -1171,10 +1151,10 @@ mod tests {
     use super::super::tests::{Synced, hello, linked, next_request, without_alerts};
     use super::*;
     use crate::signals::{
-        AppScreenKeyView, ApprovalsIntent, DecisionView, EffortView, LineHit, LinkIntent,
-        ListKindView, PermissionModeView, RowEffectKind, RowEffectView, RowKind, ScreenPaneView,
-        SearchHit, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind,
-        ShellRunView, TimelineRow, TimelineSearchView,
+        AppScreenKeyView, ApprovalPromptView, ApprovalsIntent, DecisionView, EffortView,
+        LinkIntent, PermissionModeView, RowEffectKind, RowEffectView, RowKind, ScreenPaneView,
+        SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind, ShellRunView,
+        TimelineHit, TimelineLineHit, TimelineRow, TimelineSearchView,
     };
 
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
@@ -1246,7 +1226,7 @@ mod tests {
     #[test]
     fn a_refused_create_is_recreated_from_the_page() {
         let (mut synced, _) = synced();
-        let core = &synced.replica.core;
+        let core = &mut synced.replica.core;
         core.dispatch(Action::CreateSession {
             session_id: SessionId::new(),
             workdir: "/srv/app".into(),
@@ -1467,7 +1447,13 @@ mod tests {
         };
         let outs = answer(&mut synced, stop_agent);
         assert_eq!(page(&outs).0.stop_label.as_deref(), Some("stop queued"));
-        answer(&mut synced, SessionIntent::CreateLike { session_id });
+        let create_like = SessionIntent::CreateLike {
+            session_id,
+            new_session_id: page(&outs).0.next_session_id,
+        };
+        answer(&mut synced, create_like.clone());
+        // A second tap of the same screen starts none.
+        answer(&mut synced, create_like);
         assert!(matches!(
             &queued(&synced)[..],
             [
@@ -1727,7 +1713,6 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
-                list: ListKindView::Active,
             }));
         answer(&mut synced, open(session));
         let rename = SessionsIntent::Rename {
@@ -1771,7 +1756,7 @@ mod tests {
         }
     }
 
-    fn approval(outs: &[Out]) -> &SessionApprovalView {
+    fn approval(outs: &[Out]) -> &ApprovalPromptView {
         match ask(outs) {
             AskView::Approval { approval } => approval,
             AskView::Question { .. } => panic!("expected an approval, got {outs:?}"),
@@ -1985,7 +1970,6 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
-                list: ListKindView::Active,
             }));
         answer(&mut synced, open(session));
         let session_id = session.0.to_string();
@@ -2339,12 +2323,12 @@ mod tests {
                 partial_label: Some("1 output not downloaded".into()),
                 current_key: Some("s:7".into()),
                 current_line: Some(3),
-                hits: vec![SearchHit {
+                hits: vec![TimelineHit {
                     key: "s:7".into(),
                     text: vec![range(0, 6), range(10, 16)],
                     title: Vec::new(),
                     detail: Vec::new(),
-                    lines: vec![LineHit {
+                    lines: vec![TimelineLineHit {
                         section: 1,
                         line: 3,
                         ranges: vec![range(4, 10), range(12, 18)],
@@ -2428,7 +2412,6 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
-                list: ListKindView::Active,
             }));
         answer(&mut synced, open(session));
         let moves_list = |outs: &[Out]| outs.iter().any(|out| matches!(out, Out::Sessions(_)));

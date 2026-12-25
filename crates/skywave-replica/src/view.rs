@@ -28,7 +28,7 @@ pub use skywave_proto::{
 };
 pub use skywave_proto::{LimitSeverity, LimitWindow, UsageLimit, UsageLimitsResult};
 
-pub use crate::model::{ComposerMode, Draft, SessionUsage, Snippet, SnippetId, TurnRecord};
+pub(crate) use crate::model::{ComposerMode, Draft, SessionUsage, Snippet, SnippetId, TurnRecord};
 
 use crate::model::{
     AttachedFile, AttachedImage, AttachmentRefusal, BlobPolicy, OutboxEntry, OutboxFile,
@@ -219,6 +219,21 @@ pub enum PairedLink {
         reason: LinkFailure,
     },
     Rejected(LinkRejection),
+}
+
+impl Link {
+    /// Whether [`Action::RetryNow`](crate::Action::RetryNow) does something
+    /// now: skips the wait while reconnecting, or asks the server again after
+    /// a rejection a fix on its side may clear.
+    pub fn can_retry(&self) -> bool {
+        match self {
+            Link::Reconnecting { .. } => true,
+            Link::Rejected(rejection) => rejection.can_retry(),
+            Link::Unpaired | Link::Connecting | Link::Online { .. } | Link::CatchingUp { .. } => {
+                false
+            }
+        }
+    }
 }
 
 impl From<PairedLink> for Link {

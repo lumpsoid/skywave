@@ -15,20 +15,46 @@ WaitingApprovalView waiting(
   String? previewNote,
   List<String> rules = const [],
   List<List<String>> commands = const [],
-  String? answerLabel,
+  GivenAnswerView? answer,
 }) => WaitingApprovalView(
   sessionId: 's-$id',
   sessionTitle: title,
   approvalId: id,
   ask: ApprovalAskHere(
     prompt: ApprovalPromptView(
+      approvalId: id,
       tool: 'Bash',
       title: r'$ rm -rf build',
-      preview: preview,
-      previewNote: previewNote,
+      preview: preview.isEmpty && previewNote == null
+          ? null
+          : SectionView(
+              format: SectionFormat.text,
+              numbered: false,
+              firstLine: 1,
+              input: false,
+              lines: [
+                for (final text in preview)
+                  SectionLine(text: text, style: LineStyle.plain),
+              ],
+              markdown: const [],
+              note: previewNote,
+              cutShort: false,
+            ),
+      canAnswer: true,
       rules: rules,
+      always: switch (rules) {
+        [] => null,
+        [final rule] => AlwaysAllowView(
+          label: 'Always allow $rule',
+          rule: AlwaysRule.one,
+        ),
+        _ => const AlwaysAllowView(
+          label: 'Always allow…',
+          rule: AlwaysRule.pick,
+        ),
+      },
       commands: commands,
-      answerLabel: answerLabel,
+      answer: answer,
     ),
   ),
 );
@@ -187,12 +213,16 @@ void main() {
     expect(sent, [resolve('a1', DecisionView.approve, 0)]);
   });
 
+  // The panel's line above names the offer in Rust's words, which for several
+  // rules are the button's own: tap the button.
+  final alwaysButton = find.widgetWithText(TextButton, 'Always allow…');
+
   testWidgets('always allow asks which of several rules, and dismissed grants '
       'none', (tester) async {
     await pump(tester, [
       waiting('a1', rules: const ['Bash(rm:*)', 'Bash(*)']),
     ]);
-    await tester.tap(find.text('Always allow…'));
+    await tester.tap(alwaysButton);
     await tester.pumpAndSettle();
     expect(find.text('Always allow which rule?'), findsOneWidget);
     await tester.tapAt(const Offset(4, 4));
@@ -200,7 +230,7 @@ void main() {
     expect(find.text('Always allow which rule?'), findsNothing);
     expect(sent, isEmpty);
 
-    await tester.tap(find.text('Always allow…'));
+    await tester.tap(alwaysButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bash(*)'));
     await tester.pumpAndSettle();
@@ -228,7 +258,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('Always allow…'));
+    await tester.tap(alwaysButton);
     await tester.pumpAndSettle();
     open.value = false;
     await tester.pump();
@@ -258,14 +288,26 @@ void main() {
 
   testWidgets('an answer that was refused shows, and the approval still '
       'answers', (tester) async {
-    await pump(tester, [waiting('a1', answerLabel: 'you approved · refused')]);
+    await pump(tester, [
+      waiting(
+        'a1',
+        answer: const GivenAnswerView(
+          label: 'you approved · refused',
+          outgoing: OutgoingView(state: OutgoingState.failed, label: 'refused'),
+        ),
+      ),
+    ]);
     expect(find.text('you approved · refused'), findsOneWidget);
     await tester.tap(onPanel('a1', 'Deny'));
     expect(sent, [resolve('a1', DecisionView.deny)]);
   });
 
-  testWidgets('nothing waiting says so', (tester) async {
-    await pump(tester, const []);
+  testWidgets("nothing waiting says so in Rust's words", (tester) async {
+    await tester.pumpWidget(MaterialApp(home: page()));
+    shown.add(
+      const ApprovalsShownList(items: [], emptyLabel: 'Nothing waits for you'),
+    );
+    await tester.pump();
     expect(find.byKey(const Key('approvals-empty')), findsOneWidget);
     expect(find.text('Nothing waits for you'), findsOneWidget);
   });

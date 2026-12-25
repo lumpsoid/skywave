@@ -30,16 +30,19 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 
+use skywave_pages::alerts;
+
 use crate::boot::{self, Running};
 use crate::lifecycle::{Awake, Call, Holder, Moved};
 use crate::panics::panic_message;
 use crate::signals::{
-    AlertShown, ApprovalsIntent, Boot, CropIntent, HubFailed, LifecycleIntent, LinkIntent,
-    NotificationsIntent, NotifyKind, PairingIntent, PlatformEffect, SearchIntent,
-    ServerAddressesIntent, SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent,
-    StorageIntent, UsageIntent, UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
+    ApprovalsIntent, BackgroundServiceShown, Boot, CropIntent, HubFailed, LifecycleIntent,
+    LinkIntent, NotificationsIntent, PairingIntent, SearchIntent, ServerAddressesIntent,
+    SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent,
+    UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
 use crate::worker::Request;
+use crate::worker::alerts::shown;
 use crate::worker::forward::forward;
 
 /// How often "N min ago" on a page is brought up to date.
@@ -50,7 +53,7 @@ const AGES_TICK: Duration = Duration::from_secs(60);
 /// a panic, answers `HubFailed`, then reopens the core itself or waits for
 /// `Boot` again, as [`Recovery`] says. Returns once `stop` fires (or its
 /// sender goes), with the core closed.
-pub async fn boot_then_run(stop: oneshot::Receiver<()>) {
+pub(crate) async fn boot_then_run(stop: oneshot::Receiver<()>) {
     let mut stop = Stop::new(stop);
     // rinf keeps one receiver per signal type: these, handed on to the
     // loop, are the only ones. Intents sent before the loop are queued.
@@ -289,25 +292,13 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
     }
 }
 
-/// The notification saying the hub stopped off screen: negative, apart from
-/// every session's (`NotificationId` is positive), and not -1, the background
-/// service's (`StayConnectedService.NOTIFICATION_ID`).
-const STOPPED: i32 = -2;
-
 /// Stops the background service, whose notification would claim a link
 /// that is gone, and says the hub stopped. The Restart page waits for the
 /// user; a successful boot takes the notification down.
 fn give_up() {
     tracing::error!("hub failed off screen again: stopping the background service");
-    PlatformEffect::BackgroundService { run: false }.send_signal_to_dart();
-    AlertShown::Post {
-        id: STOPPED,
-        title: "Skywave stopped".to_owned(),
-        body: "An internal error stopped it in the background. Open it to restart.".to_owned(),
-        session_id: None,
-        kind: NotifyKind::Stopped,
-    }
-    .send_signal_to_dart();
+    BackgroundServiceShown { run: false }.send_signal_to_dart();
+    shown(alerts::stopped()).send_signal_to_dart();
 }
 
 /// The hub's failures in this process. Each page's channel drops what Dart
@@ -320,11 +311,12 @@ struct Failures {
 }
 
 impl Failures {
-    /// The hub failed with `message`: what Dart is told, under a new epoch.
+    /// The hub failed with the panic's `message`: what Dart is told, under a
+    /// new epoch.
     fn failed(&mut self, message: String) -> HubFailed {
         self.epoch = self.epoch.wrapping_add(1);
         HubFailed {
-            message,
+            message: format!("Skywave stopped after an internal error: {message}"),
             epoch: self.epoch,
         }
     }
@@ -374,7 +366,7 @@ async fn open_on_boot(
                         booted(&running);
                         // Up if the hub gave up off screen; the user has
                         // restarted it now.
-                        AlertShown::Dismiss { id: STOPPED }.send_signal_to_dart();
+                        shown(alerts::restarted()).send_signal_to_dart();
                         return Some((running, again));
                     }
                     Err(failed) => {
@@ -939,9 +931,14 @@ mod tests {
     }
 
     #[test]
-    fn each_failure_counts_a_new_epoch() {
+    fn each_failure_counts_a_new_epoch_and_says_what_stopped() {
         let mut failures = Failures::default();
-        assert_eq!(failures.failed("first".into()).epoch, 1);
+        let first = failures.failed("first".into());
+        assert_eq!(first.epoch, 1);
+        assert_eq!(
+            first.message,
+            "Skywave stopped after an internal error: first"
+        );
         assert_eq!(failures.failed("second".into()).epoch, 2);
         assert_eq!(failures.epoch, 2);
     }

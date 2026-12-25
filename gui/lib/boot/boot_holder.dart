@@ -91,20 +91,15 @@ class BootHolder extends ChangeNotifier {
   void fail(String message, {bool unreadable = false}) =>
       _set(BootError(message, unreadable: unreadable));
 
-  /// Rust answered [HubFailed]: its hub panicked with [panic] and closed
-  /// the core; nothing sent reaches it until the next [Boot]. Each page's
+  /// Rust answered [HubFailed]: its hub panicked, as [message] says, and
+  /// closed the core; nothing sent reaches it until the next [Boot]. Each page's
   /// `Open` carries [epoch] from then on: Rust drops a page's intents until
   /// an `Open` of the failure's epoch, as meant for the hub that failed.
   /// Off screen with the background service running, Rust reopens
   /// the core itself and answers [Booted] (or [BootFailed]) unasked.
-  void crashed(String panic, {required int epoch}) {
+  void crashed(String message, {required int epoch}) {
     _epoch.value = epoch;
-    _set(
-      BootError(
-        'Skywave stopped after an internal error: $panic',
-        crashed: true,
-      ),
-    );
+    _set(BootError(message, crashed: true));
   }
 
   void _set(BootStatus status) {

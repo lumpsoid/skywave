@@ -8,6 +8,13 @@
 //! the server log's notifier; nothing relies on a fixed sleep, except the
 //! one quiet period that checks a rejected device stays silent.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 mod support;
 
 use std::sync::Arc;
@@ -16,15 +23,19 @@ use std::time::Duration;
 
 use chrono::Utc;
 use skywave_proto::{
-    BlobId, Command, CommandId, CommandKind, CommandResult, ConversationsResult, Event, EventBatch,
-    EventKind, EventsQuery, HelloResponse, RejectReason, Seq, SessionId, SessionState,
+    BlobId, ChangesResult, Command, CommandId, CommandKind, CommandResult, ContentHash,
+    ConversationsResult, DirsResult, Event, EventBatch, EventKind, EventsQuery, FileResult,
+    HelloResponse, ListResult, LogResult, LoginFinish, LoginFinishResult, LoginStartResult,
+    RejectReason, Seq, SessionId, SessionState, StorageReport, TranscribeRequest, TranscribeResult,
+    UploadResult, UsageLimitsResult, WorkdirQuery, WorktreeList, WriteFileRequest, WriteFileResult,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, BlobDownload, BlobStatus, BoxFuture, Core, Decision, Entry, FailReason,
-    Link, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing, PendingChange, Route, Screen,
-    SessionRow, TimelineItem, Transport, TransportError,
+    Action, ApprovalStatus, BlobDownload, BlobStatus, Core, Decision, Entry, FailReason, Link,
+    LinkEndpoints, LinkOnly, LinkRejection, MAX_SERVER_ERRORS, OutboxStatus, Outgoing,
+    PendingChange, Route, Screen, SessionRow, StagedUpload, TimelineItem, Transport,
+    TransportError, UploadFile,
 };
-use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
 use skywave_sync::EngineConfig;
 use skywave_testkit::{LinkProfile, LinkProxy, seed};
 use skywaved::agent::fake::{FakeAgent, FakeScript, Gate, Step};
@@ -49,12 +60,12 @@ async fn an_unpaired_device_is_unpaired_until_it_pairs() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
+    let mut client = Client::open(config());
     assert_eq!(client.core.link_facts().link, Link::Unpaired);
     client.dispatch(Action::RetryNow);
     assert_eq!(client.core.link_facts().link, Link::Unpaired);
 
-    daemon.pair(&client, &proxy.address()).await;
+    daemon.pair(&mut client, &proxy.address()).await;
 
     client
         .wait("online", |_, view| matches!(view.link, Link::Online { .. }))
@@ -89,8 +100,8 @@ async fn offline_queue_drains_exactly_once() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
 
     proxy.down();
@@ -204,8 +215,8 @@ async fn a_message_queued_behind_an_offline_create_lands_after_it() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
 
     proxy.down();
     client
@@ -271,8 +282,8 @@ async fn dropped_link_catches_up_without_gaps() {
     let agent = FakeAgent::new(FakeScript::new().turn(turn));
     let daemon = Daemon::start(agent).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
 
     client
@@ -336,9 +347,9 @@ async fn dropped_link_catches_up_without_gaps() {
     assert_same_log(&daemon.events(), &client.local_events());
 }
 
-/// Counts every request made through the wrapped transport.
+/// Counts every request made through the wrapped transport, as it is made.
 struct Counting {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     calls: Arc<AtomicUsize>,
 }
 
@@ -348,29 +359,36 @@ impl Counting {
     }
 }
 
-impl Transport for Counting {
+impl LinkEndpoints for Counting {
     fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
+    ) -> impl Future<Output = Result<HelloResponse, TransportError>> + Send {
         self.tick();
         self.inner.hello(since)
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
+    fn send_command(
+        &self,
+        command: &Command,
+    ) -> impl Future<Output = Result<CommandResult, TransportError>> + Send {
         self.tick();
         self.inner.send_command(command)
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
+    fn events(
+        &self,
+        query: EventsQuery,
+    ) -> impl Future<Output = Result<EventBatch, TransportError>> + Send {
         self.tick();
         self.inner.events(query)
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
+    fn blob(
+        &self,
+        id: BlobId,
+        from: u64,
+    ) -> impl Future<Output = Result<BlobDownload, TransportError>> + Send {
         self.tick();
         self.inner.blob(id, from)
     }
@@ -384,16 +402,16 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
     let proxy = proxy(&daemon).await;
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
-    let client = Client::open(EngineConfig {
-        connector: wrapping(transport(), move |inner| {
-            Arc::new(Counting {
+    let mut client = Client::open_via(
+        wrapping(transport(), move |inner| {
+            LinkOnly(Counting {
                 inner,
                 calls: counter.clone(),
             })
         }),
-        ..config()
-    });
-    daemon.pair(&client, &proxy.address()).await;
+        config(),
+    );
+    daemon.pair(&mut client, &proxy.address()).await;
     let device = client.seam.pairing().unwrap().credentials.device_id;
 
     devices::revoke(daemon.storage.db.conn(), device, Utc::now()).unwrap();
@@ -447,7 +465,7 @@ async fn revoked_device_is_rejected_until_it_re_pairs() {
         .core
         .dispatch(Action::Navigate(skywave_replica::Route::Pairing))
         .unwrap();
-    daemon.pair(&client, &proxy.address()).await;
+    daemon.pair(&mut client, &proxy.address()).await;
     assert_ne!(client.seam.pairing().unwrap().credentials.device_id, device);
     client
         .wait("the queue to drain", |c, view| {
@@ -485,8 +503,8 @@ async fn rejection(client: &Client) -> LinkRejection {
 async fn a_server_with_another_ca_stops_the_link_until_re_paired() {
     let daemon = Daemon::start(FakeAgent::new(FakeScript::new())).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
 
     let other = Daemon::start(FakeAgent::new(FakeScript::new())).await;
     assert_ne!(
@@ -519,8 +537,8 @@ async fn a_server_with_another_ca_stops_the_link_until_re_paired() {
 async fn a_damaged_identity_stops_the_link_until_re_paired() {
     let daemon = Daemon::start(FakeAgent::new(FakeScript::new())).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
 
     let dir = client.stop();
     let record = dir.path().join("pairing.json");
@@ -528,7 +546,7 @@ async fn a_damaged_identity_stops_the_link_until_re_paired() {
         serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
     pairing["device_key_pem"] = "not a key".into();
     std::fs::write(&record, serde_json::to_vec(&pairing).unwrap()).unwrap();
-    let client = Client::open_in(dir, config());
+    let mut client = Client::open_in(dir, config());
     let rejected = rejection(&client).await;
     assert_eq!(rejected, LinkRejection::BadIdentity);
     assert!(rejected.needs_repair());
@@ -540,7 +558,7 @@ async fn a_damaged_identity_stops_the_link_until_re_paired() {
     );
 
     client.dispatch(Action::Navigate(skywave_replica::Route::Pairing));
-    daemon.pair(&client, &proxy.address()).await;
+    daemon.pair(&mut client, &proxy.address()).await;
 }
 
 /// Messages taken back while offline — discarded, or pulled into the draft
@@ -551,8 +569,8 @@ async fn withdrawn_message_never_reaches_the_server() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
 
     proxy.down();
@@ -625,8 +643,8 @@ async fn withdrawn_message_never_reaches_the_server() {
 async fn suspend_pauses_and_resume_syncs() {
     let daemon = Daemon::start(FakeAgent::new(FakeScript::new())).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
 
     client.running.engine.suspend();
     client
@@ -668,12 +686,12 @@ async fn renames_converge_on_the_last_in_log_order() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent).await;
     let (proxy_a, proxy_b) = (proxy(&daemon).await, proxy(&daemon).await);
-    let (a, b) = (Client::open(config()), Client::open(config()));
-    daemon.pair(&a, &proxy_a.address()).await;
-    daemon.pair(&b, &proxy_b.address()).await;
+    let (mut a, mut b) = (Client::open(config()), Client::open(config()));
+    daemon.pair(&mut a, &proxy_a.address()).await;
+    daemon.pair(&mut b, &proxy_b.address()).await;
     let older = a.create_session(&daemon).await;
     let newer = a.create_session(&daemon).await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     let order = |rows: &[SessionRow]| rows.iter().map(|r| r.id).collect::<Vec<_>>();
     assert_eq!(order(&b.session_list().await), vec![newer, older]);
 
@@ -702,9 +720,9 @@ async fn renames_converge_on_the_last_in_log_order() {
     daemon
         .wait_log("b's rename", |events| renames(events) == 2)
         .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
 
-    for client in [&a, &b] {
+    for client in [&mut a, &mut b] {
         let rows = client.session_list().await;
         assert_eq!(order(&rows), vec![newer, older], "a rename is not activity");
         let renamed = row(rows);
@@ -713,7 +731,7 @@ async fn renames_converge_on_the_last_in_log_order() {
         assert_eq!(renamed.rename, None);
         assert_eq!(renamed.unread, 0);
     }
-    assert_same_view(&a, &b).await;
+    assert_same_view(&mut a, &mut b).await;
 }
 
 /// One device archives a session online while the other is offline; the
@@ -726,13 +744,13 @@ async fn archiving_converges_and_a_message_brings_a_session_back() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent).await;
     let (proxy_a, proxy_b) = (proxy(&daemon).await, proxy(&daemon).await);
-    let (a, b) = (Client::open(config()), Client::open(config()));
-    daemon.pair(&a, &proxy_a.address()).await;
-    daemon.pair(&b, &proxy_b.address()).await;
+    let (mut a, mut b) = (Client::open(config()), Client::open(config()));
+    daemon.pair(&mut a, &proxy_a.address()).await;
+    daemon.pair(&mut b, &proxy_b.address()).await;
     let older = a.create_session(&daemon).await;
     let newer = a.create_session(&daemon).await;
     let kept = a.create_session(&daemon).await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     let ids = |rows: Vec<SessionRow>| rows.iter().map(|r| r.id).collect::<Vec<_>>();
     let archive = |session_id| Action::SetSessionArchived {
         session_id,
@@ -747,8 +765,8 @@ async fn archiving_converges_and_a_message_brings_a_session_back() {
     daemon
         .wait_log("a's archiving", |events| archived(events) == 1)
         .await;
-    daemon.settle(&[&a, &b], SOON).await;
-    for client in [&a, &b] {
+    daemon.settle(&[&mut a, &mut b], SOON).await;
+    for client in [&mut a, &mut b] {
         assert_eq!(ids(client.session_list().await), vec![kept, newer]);
         assert_eq!(ids(client.archived_list().await), vec![older]);
     }
@@ -776,9 +794,9 @@ async fn archiving_converges_and_a_message_brings_a_session_back() {
             archived(events) == 2 && user_messages(events).len() == 2
         })
         .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
 
-    for client in [&a, &b] {
+    for client in [&mut a, &mut b] {
         assert!(client.archived_list().await.is_empty());
         let mut active = ids(client.session_list().await);
         active.sort_by_key(|id| id.0);
@@ -786,7 +804,7 @@ async fn archiving_converges_and_a_message_brings_a_session_back() {
         all.sort_by_key(|id| id.0);
         assert_eq!(active, all);
     }
-    assert_same_view(&a, &b).await;
+    assert_same_view(&mut a, &mut b).await;
 }
 
 /// One device deletes an archived session everywhere: the server erases it,
@@ -797,20 +815,20 @@ async fn deleting_everywhere_drops_the_session_on_every_device() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent).await;
     let (proxy_a, proxy_b) = (proxy(&daemon).await, proxy(&daemon).await);
-    let (a, b) = (Client::open(config()), Client::open(config()));
-    daemon.pair(&a, &proxy_a.address()).await;
-    daemon.pair(&b, &proxy_b.address()).await;
+    let (mut a, mut b) = (Client::open(config()), Client::open(config()));
+    daemon.pair(&mut a, &proxy_a.address()).await;
+    daemon.pair(&mut b, &proxy_b.address()).await;
     let doomed = a.create_session(&daemon).await;
     let kept = a.create_session(&daemon).await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     let ids = |rows: Vec<SessionRow>| rows.iter().map(|r| r.id).collect::<Vec<_>>();
 
     a.dispatch(Action::SetSessionArchived {
         session_id: doomed,
         archived: true,
     });
-    daemon.settle(&[&a, &b], SOON).await;
-    for client in [&a, &b] {
+    daemon.settle(&[&mut a, &mut b], SOON).await;
+    for client in [&mut a, &mut b] {
         assert_eq!(ids(client.archived_list().await), vec![doomed]);
     }
 
@@ -822,9 +840,9 @@ async fn deleting_everywhere_drops_the_session_on_every_device() {
             })
         })
         .await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
 
-    for client in [&a, &b] {
+    for client in [&mut a, &mut b] {
         assert!(client.archived_list().await.is_empty());
         assert_eq!(ids(client.session_list().await), vec![kept]);
         assert_eq!(client.sessions(), vec![kept]);
@@ -835,7 +853,7 @@ async fn deleting_everywhere_drops_the_session_on_every_device() {
         }),
         "the deleting device keeps no command for it"
     );
-    assert_same_view(&a, &b).await;
+    assert_same_view(&mut a, &mut b).await;
 }
 
 /// An answer given while the server was down, to an approval the server
@@ -854,8 +872,8 @@ async fn an_answer_to_an_approval_cancelled_while_offline_is_shown_refused() {
     );
     let mut daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
     client.dispatch(Action::SendMessage {
         session_id: session,
@@ -974,9 +992,9 @@ async fn an_approval_pulled_while_offline_alerts_once_after_a_cold_start() {
     );
     let daemon = Daemon::start(agent.clone()).await;
     let (proxy_a, proxy_b) = (proxy(&daemon).await, proxy(&daemon).await);
-    let (a, b) = (Client::open(config()), Client::open(config()));
-    daemon.pair(&a, &proxy_a.address()).await;
-    daemon.pair(&b, &proxy_b.address()).await;
+    let (mut a, mut b) = (Client::open(config()), Client::open(config()));
+    daemon.pair(&mut a, &proxy_a.address()).await;
+    daemon.pair(&mut b, &proxy_b.address()).await;
     let dir = a.stop();
 
     // Another device starts a turn that waits on an approval.
@@ -1035,8 +1053,8 @@ async fn a_context_cleared_offline_takes_the_message_queued_after_it() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
     client
         .open_session(session, |s| !s.contexts.is_empty())
@@ -1154,11 +1172,11 @@ async fn a_message_refused_for_a_changed_context_is_edited_and_resent() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent).await;
     let (proxy_a, proxy_b) = (proxy(&daemon).await, proxy(&daemon).await);
-    let (a, b) = (Client::open(config()), Client::open(config()));
-    daemon.pair(&a, &proxy_a.address()).await;
-    daemon.pair(&b, &proxy_b.address()).await;
+    let (mut a, mut b) = (Client::open(config()), Client::open(config()));
+    daemon.pair(&mut a, &proxy_a.address()).await;
+    daemon.pair(&mut b, &proxy_b.address()).await;
     let session = a.create_session(&daemon).await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
     a.open_session(session, |s| !s.contexts.is_empty()).await;
 
     proxy_a.down();
@@ -1236,8 +1254,8 @@ async fn moving_the_current_context_opens_it_in_a_new_session() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
     let start = skywave_proto::ContextId::first_of(session);
     client.dispatch(Action::SendMessage {
@@ -1367,9 +1385,9 @@ async fn a_move_of_a_context_made_current_meanwhile_is_refused_and_discarded() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent).await;
     let (proxy_a, proxy_b) = (proxy(&daemon).await, proxy(&daemon).await);
-    let (a, b) = (Client::open(config()), Client::open(config()));
-    daemon.pair(&a, &proxy_a.address()).await;
-    daemon.pair(&b, &proxy_b.address()).await;
+    let (mut a, mut b) = (Client::open(config()), Client::open(config()));
+    daemon.pair(&mut a, &proxy_a.address()).await;
+    daemon.pair(&mut b, &proxy_b.address()).await;
     let session = a.create_session(&daemon).await;
     let start = skywave_proto::ContextId::first_of(session);
     a.dispatch(Action::SendMessage {
@@ -1475,8 +1493,8 @@ async fn the_shell_flag_from_hello_is_kept_for_offline() {
         let agent = FakeAgent::new(FakeScript::new());
         let daemon = Daemon::start_with_shell(agent, shell).await;
         let proxy = proxy(&daemon).await;
-        let client = Client::open(config());
-        daemon.pair(&client, &proxy.address()).await;
+        let mut client = Client::open(config());
+        daemon.pair(&mut client, &proxy.address()).await;
         let session = client.create_session(&daemon).await;
         client.dispatch(Action::OpenSession(session));
         let view = client
@@ -1486,7 +1504,7 @@ async fn the_shell_flag_from_hello_is_kept_for_offline() {
         let dir = client.stop();
 
         let offline = std::thread::spawn(move || {
-            let core = Core::open_detached(dir.path()).unwrap();
+            let mut core = Core::open_detached(dir.path()).unwrap();
             core.dispatch(Action::OpenSession(session)).unwrap();
             let view = Shown::read(&core);
             core.close().unwrap();
@@ -1504,44 +1522,39 @@ async fn the_shell_flag_from_hello_is_kept_for_offline() {
 /// `hold` first waits for a permit of its semaphore. Everything else goes
 /// to the real server.
 struct ServerErrorFor {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     text: &'static str,
     sends: Arc<AtomicUsize>,
     hold: Option<(usize, Arc<tokio::sync::Semaphore>)>,
 }
 
-impl Transport for ServerErrorFor {
-    fn hello(
+impl LinkEndpoints for ServerErrorFor {
+    async fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        self.inner.hello(since)
+    ) -> Result<HelloResponse, TransportError> {
+        self.inner.hello(since).await
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
+    async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
         if !matches!(&command.kind, CommandKind::SendMessage { text, .. } if text == self.text) {
-            return self.inner.send_command(command);
+            return self.inner.send_command(command).await;
         }
-        Box::pin(async move {
-            let n = self.sends.fetch_add(1, Ordering::SeqCst) + 1;
-            if let Some((at, gate)) = &self.hold
-                && n == *at
-            {
-                gate.acquire().await.unwrap().forget();
-            }
-            Err(TransportError::BadStatus(503))
-        })
+        let n = self.sends.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some((at, gate)) = &self.hold
+            && n == *at
+        {
+            gate.acquire().await.unwrap().forget();
+        }
+        Err(TransportError::BadStatus(503))
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-        self.inner.events(query)
+    async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+        self.inner.events(query).await
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        self.inner.blob(id, from)
+    async fn blob(&self, id: BlobId, from: u64) -> Result<BlobDownload, TransportError> {
+        self.inner.blob(id, from).await
     }
 }
 
@@ -1552,17 +1565,17 @@ fn server_error_for(
     sends: Arc<AtomicUsize>,
     hold: Option<(usize, Arc<tokio::sync::Semaphore>)>,
 ) -> Client {
-    Client::open(EngineConfig {
-        connector: wrapping(transport(), move |inner| {
-            Arc::new(ServerErrorFor {
+    Client::open_via(
+        wrapping(transport(), move |inner| {
+            LinkOnly(ServerErrorFor {
                 inner,
                 text,
                 sends: sends.clone(),
                 hold: hold.clone(),
             })
         }),
-        ..config()
-    })
+        config(),
+    )
 }
 
 /// The pending item for the command `id` in `session`'s timeline, as
@@ -1590,8 +1603,8 @@ async fn a_message_the_server_keeps_failing_becomes_undeliverable_and_the_next_g
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
     let sends = Arc::new(AtomicUsize::new(0));
-    let client = server_error_for("poison", sends.clone(), None);
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = server_error_for("poison", sends.clone(), None);
+    daemon.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&daemon).await;
 
     for text in ["poison", "after"] {
@@ -1669,12 +1682,12 @@ async fn a_server_error_on_a_send_does_not_stop_the_pull() {
     let (proxy_a, proxy_b) = (proxy(&daemon).await, proxy(&daemon).await);
     let sends = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let a = server_error_for("poison", sends.clone(), Some((2, gate.clone())));
-    let b = Client::open(config());
-    daemon.pair(&a, &proxy_a.address()).await;
-    daemon.pair(&b, &proxy_b.address()).await;
+    let mut a = server_error_for("poison", sends.clone(), Some((2, gate.clone())));
+    let mut b = Client::open(config());
+    daemon.pair(&mut a, &proxy_a.address()).await;
+    daemon.pair(&mut b, &proxy_b.address()).await;
     let session = a.create_session(&daemon).await;
-    daemon.settle(&[&a, &b], SOON).await;
+    daemon.settle(&[&mut a, &mut b], SOON).await;
 
     let before = a.running.links().len();
     a.dispatch(Action::SendMessage {
@@ -1771,8 +1784,8 @@ async fn a_log_restored_from_an_older_backup_stops_the_link_until_the_replica_is
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let kept = client.create_session(&daemon).await;
     daemon.settle(&[&client], SOON).await;
     let backup = daemon.backup();
@@ -1799,8 +1812,7 @@ async fn a_log_restored_from_an_older_backup_stops_the_link_until_the_replica_is
 
     // A reset that cannot be stored keeps the link stopped, so it can be
     // tried again, rather than showing a connect that was never sent.
-    let db = rusqlite::Connection::open(client.dir.path().join(skywave_replica::store::DB_FILE))
-        .unwrap();
+    let db = rusqlite::Connection::open(client.dir.path().join(skywave_replica::DB_FILE)).unwrap();
     db.execute_batch(
         "CREATE TRIGGER full BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )
@@ -1839,8 +1851,8 @@ async fn a_restored_log_grown_past_the_cursor_still_stops_the_link() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     client.create_session(&daemon).await;
     daemon.settle(&[&client], SOON).await;
     let backup = daemon.backup();
@@ -1879,8 +1891,8 @@ async fn a_restored_log_grown_and_restarted_again_still_stops_the_link() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     client.create_session(&daemon).await;
     daemon.settle(&[&client], SOON).await;
     let backup = daemon.backup();
@@ -1917,8 +1929,8 @@ async fn another_log_behind_the_same_server_stops_the_link() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     client.create_session(&daemon).await;
     daemon.settle(&[&client], SOON).await;
     let have = client.cursor();
@@ -1949,8 +1961,8 @@ async fn a_restart_with_the_whole_log_carries_on() {
     let agent = FakeAgent::new(FakeScript::new());
     let daemon = Daemon::start(agent.clone()).await;
     let proxy = proxy(&daemon).await;
-    let client = Client::open(config());
-    daemon.pair(&client, &proxy.address()).await;
+    let mut client = Client::open(config());
+    daemon.pair(&mut client, &proxy.address()).await;
     let first = client.create_session(&daemon).await;
     daemon.settle(&[&client], SOON).await;
     let before = client.local_events();
@@ -1972,20 +1984,22 @@ async fn a_restart_with_the_whole_log_carries_on() {
 /// long-poll waits as long as the server lets it: the one in flight stays
 /// on the server it reached while the next request goes wherever the proxy
 /// points.
-fn fresh_connections() -> EngineConfig {
-    EngineConfig {
-        wait_secs: 60,
-        connector: Arc::new(HttpsConnector::new(TransportConfig {
+fn fresh_connections() -> Client {
+    Client::open_via(
+        HttpsConnector::new(TransportConfig {
             max_idle: 0,
             ..transport()
-        })),
-        ..config()
-    }
+        }),
+        EngineConfig {
+            wait_secs: 60,
+            ..config()
+        },
+    )
 }
 
 /// Queues a session the device creates, without waiting for it, and
 /// returns its command.
-fn queue_session(client: &Client, daemon: &Daemon) -> CommandId {
+fn queue_session(client: &mut Client, daemon: &Daemon) -> CommandId {
     client.dispatch(Action::CreateSession {
         session_id: SessionId::new(),
         conversation: None,
@@ -2006,8 +2020,8 @@ async fn a_command_reaching_a_rolled_back_run_is_refused_and_the_link_stops() {
     let agent = FakeAgent::new(FakeScript::new());
     let old = Daemon::start(agent.clone()).await;
     let proxy = proxy(&old).await;
-    let client = Client::open(fresh_connections());
-    old.pair(&client, &proxy.address()).await;
+    let mut client = fresh_connections();
+    old.pair(&mut client, &proxy.address()).await;
     client.create_session(&old).await;
     old.settle(&[&client], SOON).await;
     let backup = old.backup();
@@ -2020,7 +2034,7 @@ async fn a_command_reaching_a_rolled_back_run_is_refused_and_the_link_stops() {
     // The old server runs on, so the long-poll on it neither ends nor fails.
     let rolled_back = Daemon::start_from(backup, agent.clone()).await;
     proxy.retarget(rolled_back.addr);
-    let command = queue_session(&client, &rolled_back);
+    let command = queue_session(&mut client, &rolled_back);
     let view = client
         .wait("the link to stop on the lost history", |_, view| {
             history_lost(&view.link).is_some()
@@ -2052,15 +2066,15 @@ async fn a_command_reaching_a_restarted_run_is_sent_again_after_its_hello() {
     let agent = FakeAgent::new(FakeScript::new());
     let old = Daemon::start(agent.clone()).await;
     let proxy = proxy(&old).await;
-    let client = Client::open(fresh_connections());
-    old.pair(&client, &proxy.address()).await;
+    let mut client = fresh_connections();
+    old.pair(&mut client, &proxy.address()).await;
     client.create_session(&old).await;
     old.settle(&[&client], SOON).await;
     let backup = old.backup();
 
     let restarted = Daemon::start_from(backup, agent.clone()).await;
     proxy.retarget(restarted.addr);
-    let command = queue_session(&client, &restarted);
+    let command = queue_session(&mut client, &restarted);
     client
         .wait("the session in the replica", |c, _| {
             c.created_session(command).is_some()
@@ -2111,10 +2125,11 @@ impl PollHold {
     }
 }
 
-/// Passes everything on, noting how every blob download and conversation
-/// listing went, and holding long-polls as `polls` says.
+/// Passes the link's endpoints and conversation listings on, noting how
+/// every blob download and conversation listing went, and holding
+/// long-polls as `polls` says. It serves no other endpoint.
 struct Answered {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     answers: Arc<Answers>,
     polls: Arc<PollHold>,
 }
@@ -2127,45 +2142,108 @@ impl Answered {
 }
 
 impl Transport for Answered {
-    fn hello(
+    async fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        self.inner.hello(since)
+    ) -> Result<HelloResponse, TransportError> {
+        self.inner.hello(since).await
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-        self.inner.send_command(command)
+    async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+        self.inner.send_command(command).await
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-        Box::pin(async move {
-            let mut released = self.polls.hold.subscribe();
-            if *released.borrow_and_update() {
-                self.polls.held.send_modify(|n| *n += 1);
-                let _ = released.wait_for(|hold| !*hold).await;
-            }
-            self.inner.events(query).await
-        })
+    async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+        let mut released = self.polls.hold.subscribe();
+        if *released.borrow_and_update() {
+            self.polls.held.send_modify(|n| *n += 1);
+            let _ = released.wait_for(|hold| !*hold).await;
+        }
+        self.inner.events(query).await
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        Box::pin(async move {
-            let result = self.inner.blob(id, from).await;
-            self.note("blob", &result);
-            result
-        })
+    async fn blob(&self, id: BlobId, from: u64) -> Result<BlobDownload, TransportError> {
+        let result = self.inner.blob(id, from).await;
+        self.note("blob", &result);
+        result
     }
 
-    fn list_conversations(&self) -> BoxFuture<'_, Result<ConversationsResult, TransportError>> {
-        Box::pin(async move {
-            let result = self.inner.list_conversations().await;
-            self.note("conversations", &result);
-            result
-        })
+    async fn list_conversations(&self) -> Result<ConversationsResult, TransportError> {
+        let result = self.inner.list_conversations().await;
+        self.note("conversations", &result);
+        result
+    }
+
+    async fn list_dirs(&self, _: &str) -> Result<DirsResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn storage_report(&self) -> Result<StorageReport, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn storage_reclaim(&self) -> Result<StorageReport, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn worktrees(&self) -> Result<WorktreeList, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn usage_limits(&self) -> Result<UsageLimitsResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn login_start(&self) -> Result<LoginStartResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn login_finish(&self, _: &LoginFinish) -> Result<LoginFinishResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn transcribe(&self, _: &TranscribeRequest) -> Result<TranscribeResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_changes(&self, _: &WorkdirQuery) -> Result<ChangesResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_log(&self, _: &WorkdirQuery) -> Result<LogResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_list(&self, _: &WorkdirQuery) -> Result<ListResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_file(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn workdir_download(&self, _: &WorkdirQuery) -> Result<FileResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn attachment_staged(&self, _: ContentHash) -> Result<StagedUpload, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn upload_attachment(
+        &self,
+        _: ContentHash,
+        _: UploadFile,
+        _: u64,
+    ) -> Result<UploadResult, TransportError> {
+        Err(TransportError::NotFound)
+    }
+
+    async fn write_workdir_file(
+        &self,
+        _: &WriteFileRequest,
+    ) -> Result<WriteFileResult, TransportError> {
+        Err(TransportError::NotFound)
     }
 }
 
@@ -2215,17 +2293,15 @@ async fn blobs_and_listings_follow_the_run_the_link_expects() {
         max_idle: 0,
         ..transport()
     };
-    let client = Client::open(EngineConfig {
-        connector: wrapping(fresh, move |inner| {
-            Arc::new(Answered {
-                inner,
-                answers: noted.clone(),
-                polls: holding.clone(),
-            })
+    let mut client = Client::open_via(
+        wrapping(fresh, move |inner| Answered {
+            inner,
+            answers: noted.clone(),
+            polls: holding.clone(),
         }),
-        ..config()
-    });
-    old.pair(&client, &proxy.address()).await;
+        config(),
+    );
+    old.pair(&mut client, &proxy.address()).await;
     let session = client.create_session(&old).await;
     let idle = |events: &[Event]| {
         count(events, |kind| {
@@ -2276,7 +2352,7 @@ async fn blobs_and_listings_follow_the_run_the_link_expects() {
     // refused, and the next connection's `hello` has the link meet the new
     // run, which every transport then names.
     polls.release();
-    let command = queue_session(&client, &restarted);
+    let command = queue_session(&mut client, &restarted);
     client
         .wait("the session in the replica", |c, _| {
             c.created_session(command).is_some()

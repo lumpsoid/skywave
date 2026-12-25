@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show monoText;
 import 'package:skywave_gui/link/link_status.dart';
@@ -109,17 +110,21 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.channel.send(intent);
   }
 
-  /// Opens the agent's login page in a browser.
+  /// Opens the agent's login page in a browser. A failure goes to Rust with
+  /// the system's reason (none when it only says no app opens the page), and
+  /// Rust answers with why.
   Future<void> _openLogin(String url) async {
     setState(() => _failure = null);
-    final uri = Uri.tryParse(url);
-    final opened =
-        uri != null &&
-        await launchUrl(
-          uri,
-          mode: LaunchMode.externalApplication,
-        ).catchError((_) => false);
-    if (!opened && mounted) setState(() => _failure = 'Could not open $url');
+    String? reason;
+    try {
+      final uri = Uri.parse(url);
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on FormatException catch (error) {
+      reason = error.message;
+    } on Exception catch (error) {
+      reason = '$error';
+    }
+    if (mounted) _send(SettingsIntentLoginNotOpened(reason: reason));
   }
 
   Future<void> _pickBlobPolicy(BlobPolicyView current) async {
@@ -197,13 +202,7 @@ class _SettingsPageState extends State<SettingsPage> {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Text(
-          screen.rules.isEmpty
-              ? 'None yet. In every session with the safety check on, '
-                    'a trusted command runs without asking. To trust '
-                    'one, pick "Trust command…" in a shell command\'s '
-                    'menu, or "Trust…" on its approval.'
-              : 'In every session with the safety check on, these run '
-                    'without asking.',
+          screen.rulesNote,
           key: const Key('safety-rules-note'),
           style: muted,
         ),
@@ -282,7 +281,8 @@ class _SettingsPageState extends State<SettingsPage> {
         leading: const Icon(Icons.download_outlined),
         title: const Text('Download tool details'),
         subtitle: Text(
-          screen.blobPolicyLabel,
+          '${blobPolicyLabel(screen.blobPolicy)} · '
+          '${blobPolicyDetail(screen.blobPolicy)}',
           key: const Key('blob-policy-label'),
         ),
         trailing: const Icon(Icons.chevron_right),
@@ -455,10 +455,8 @@ Future<BlobPolicyView?> _askBlobPolicy(
             _defaultChoice(
               context,
               key: const Key('blob-policy-on-demand'),
-              label: 'When opened',
-              detail:
-                  'Saves data and space; opening one needs a connection '
-                  'the first time',
+              label: blobPolicyLabel(BlobPolicyView.onDemand),
+              detail: blobPolicyDetail(BlobPolicyView.onDemand),
               current: policy == BlobPolicyView.onDemand,
               warn: false,
               onTap: () => Navigator.of(context).pop(BlobPolicyView.onDemand),
@@ -466,8 +464,8 @@ Future<BlobPolicyView?> _askBlobPolicy(
             _defaultChoice(
               context,
               key: const Key('blob-policy-eager'),
-              label: 'Right away',
-              detail: 'Ready offline; uses more data and disk',
+              label: blobPolicyLabel(BlobPolicyView.eager),
+              detail: blobPolicyDetail(BlobPolicyView.eager),
               current: policy == BlobPolicyView.eager,
               warn: false,
               onTap: () => Navigator.of(context).pop(BlobPolicyView.eager),

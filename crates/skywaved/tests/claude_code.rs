@@ -7,6 +7,13 @@
 //! `tests/support/fake-claude.sh`, a stand-in that replies only to what it
 //! reads, so they are deterministic.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

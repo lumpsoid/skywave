@@ -1,7 +1,7 @@
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::search::Utf16Range;
+use super::Utf16Range;
 
 /// A search-page intent from Dart, answered with a [`SearchShown`] while the
 /// page is open. The hits of a search follow once it has run.

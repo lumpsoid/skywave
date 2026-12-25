@@ -1,43 +1,53 @@
-//! The background service behind Stay connected (D21): when Dart is asked to
-//! start or stop it. What holds the link is Kotlin's report that it runs,
-//! never the preference.
+//! The background service behind Stay connected (D21): what the preferences
+//! ask of it, as the signal Dart carries out. What holds the link is
+//! Kotlin's report that it runs, never the preference.
+
+use skywave_pages::preferences::ServiceAsk;
 
 use super::{Out, Shared};
-use crate::signals::PlatformEffect;
+use crate::signals::BackgroundServiceShown;
 
-/// Asks for the service while it is wanted: after a boot and on coming back on
-/// screen, as the system may have stopped it. Starting a running service
+/// What the preferences ask of the service after a boot and on coming back on
+/// screen ([`Preferences::service_on_wake`]). Starting a running service
 /// starts nothing, but Kotlin reports `running` again, which a fresh head
 /// needs.
+///
+/// [`Preferences::service_on_wake`]: skywave_pages::preferences::Preferences::service_on_wake
 pub(crate) fn ask(shared: &Shared) -> Vec<Out> {
-    if shared.preferences.stay_connected() == Some(true) {
-        vec![service(true)]
-    } else {
-        Vec::new()
+    shared
+        .preferences
+        .service_on_wake()
+        .map(service)
+        .into_iter()
+        .collect()
+}
+
+/// `ask` as the signal Dart carries out.
+pub(crate) fn service(ask: ServiceAsk) -> Out {
+    Out::BackgroundService(ask.into())
+}
+
+impl From<ServiceAsk> for BackgroundServiceShown {
+    fn from(ask: ServiceAsk) -> Self {
+        let run = match ask {
+            ServiceAsk::Run => true,
+            ServiceAsk::Stop => false,
+        };
+        Self { run }
     }
-}
-
-/// Asks for the service to follow the preference just stored: to run or to
-/// stop. Nothing where it is not offered.
-pub(crate) fn follow(shared: &Shared) -> Option<Out> {
-    shared.preferences.stay_connected().map(service)
-}
-
-fn service(run: bool) -> Out {
-    Out::Effect(PlatformEffect::BackgroundService { run })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::super::tests::Replica;
-    use super::super::{Clock, Request, Worker};
+    use super::super::{Request, WallClock, Worker};
     use super::*;
     use crate::signals::SettingsIntent;
 
     /// A worker on a device with the background service, with Settings open.
     fn android(replica: &Replica) -> Worker {
-        opened(replica.worker_with(Clock::WALL, true))
+        opened(replica.worker_with(WallClock::WALL, true))
     }
 
     fn opened(mut worker: Worker) -> Worker {
@@ -64,11 +74,14 @@ mod tests {
     #[test]
     fn switching_it_asks_for_the_service_to_follow_and_is_kept() {
         let replica = Replica::new();
-        assert_eq!(switch(&mut android(&replica), true), [service(true)]);
+        assert_eq!(
+            switch(&mut android(&replica), true),
+            [service(ServiceAsk::Run)]
+        );
         // The next worker finds it stored.
         let mut worker = android(&replica);
-        assert_eq!(booted(&mut worker), [service(true)]);
-        assert_eq!(switch(&mut worker, false), [service(false)]);
+        assert_eq!(booted(&mut worker), [service(ServiceAsk::Run)]);
+        assert_eq!(switch(&mut worker, false), [service(ServiceAsk::Stop)]);
     }
 
     #[test]
@@ -77,9 +90,12 @@ mod tests {
         let mut worker = android(&replica);
         assert_eq!(booted(&mut worker), []);
         switch(&mut worker, true);
-        assert_eq!(booted(&mut worker), [service(true)]);
+        assert_eq!(booted(&mut worker), [service(ServiceAsk::Run)]);
         assert_eq!(worker.answer(Request::OnScreen(false)), []);
-        assert_eq!(worker.answer(Request::OnScreen(true)), [service(true)]);
+        assert_eq!(
+            worker.answer(Request::OnScreen(true)),
+            [service(ServiceAsk::Run)]
+        );
 
         switch(&mut worker, false);
         assert_eq!(booted(&mut worker), []);
@@ -100,7 +116,7 @@ mod tests {
     fn where_it_is_not_offered_nothing_asks_for_the_service() {
         let replica = Replica::new();
         switch(&mut android(&replica), true);
-        let mut worker = opened(replica.worker(Clock::WALL));
+        let mut worker = opened(replica.worker(WallClock::WALL));
         assert_eq!(booted(&mut worker), []);
         assert_eq!(worker.answer(Request::OnScreen(true)), []);
         assert_eq!(switch(&mut worker, true), []);

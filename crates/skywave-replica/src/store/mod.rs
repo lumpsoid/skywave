@@ -42,10 +42,10 @@ use crate::workdir::{WorkdirAnswer, WorkdirAsk};
 mod db;
 mod device;
 mod migrations;
-pub mod schema;
+pub(crate) mod schema;
 
 pub use db::{DB_FILE, Db};
-pub use device::DeviceReader;
+pub use device::{DeviceScan, DeviceScanStep};
 pub use migrations::SCHEMA_VERSION;
 
 use db::{ask_reclaimable_pages, connect};
@@ -60,17 +60,24 @@ const WAL_FILES: [&str; 2] = ["core.db-wal", "core.db-shm"];
 const FRESH_DB_FILE: &str = "core.db.new";
 const FRESH_JOURNAL_FILE: &str = "core.db.new-journal";
 
-#[derive(Debug, thiserror::Error)]
+/// Why the store failed, in the replica's words: SQLite's, serde's and the
+/// file system's errors are turned into these where they arise, their cause
+/// kept as text.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StoreError {
-    #[error("sqlite: {0}")]
-    Sqlite(#[from] rusqlite::Error),
-    #[error("json: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("cannot create data directory {path}: {source}")]
-    DataDir {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    /// The database failed for a reason of the moment (a busy lock, I/O),
+    /// not because of what it holds.
+    #[error("the local database failed: {0}")]
+    Database(String),
+    /// A stored value no longer decodes, or the database file is damaged:
+    /// this build cannot read the replica.
+    #[error("the local data cannot be read: {0}")]
+    Undecodable(String),
+    /// The device's disk, or the user's quota, is full.
+    #[error("the device's disk is full")]
+    DiskFull,
+    #[error("cannot create data directory {path}: {reason}")]
+    DataDir { path: PathBuf, reason: String },
     #[error("database schema version {found} is newer than supported version {SCHEMA_VERSION}")]
     NewerSchema { found: i64 },
     /// The replica was written by a protocol version this build cannot
@@ -86,11 +93,8 @@ pub enum StoreError {
     #[error("the replica is corrupt: {0}")]
     Corrupt(&'static str),
     /// Replacing the database file ([`Store::reset_replica`]) failed.
-    #[error("cannot replace {path}: {source}")]
-    Replace {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    #[error("cannot replace {path}: {reason}")]
+    Replace { path: PathBuf, reason: String },
     /// The batch starts after `cursor + 1`; applying it would leave a hole.
     #[error("event batch from {from:?} leaves a gap after cursor {cursor:?}")]
     Gap { cursor: Seq, from: Seq },
@@ -120,9 +124,6 @@ pub enum StoreError {
         "the database cannot give its free space back until the app starts with more free disk"
     )]
     NotReclaimable,
-    /// A [`DeviceReader`] outlived the store it reads.
-    #[error("the replica is closed")]
-    Closed,
 }
 
 impl StoreError {
@@ -132,24 +133,24 @@ impl StoreError {
     /// a failure of the moment (I/O, a busy lock) or of the call. Only
     /// [`Store::reset_replica`] gets past it.
     pub fn unreadable(&self) -> bool {
-        use rusqlite::Error as Sql;
         match self {
             StoreError::ProtocolMismatch { .. }
             | StoreError::NewerSchema { .. }
             | StoreError::Corrupt(_)
-            | StoreError::Json(_) => true,
-            StoreError::Sqlite(err) => match err {
-                Sql::FromSqlConversionFailure(..)
-                | Sql::InvalidColumnType(..)
-                | Sql::IntegralValueOutOfRange(..)
-                | Sql::QueryReturnedNoRows => true,
-                Sql::SqliteFailure(failure, _) => matches!(
-                    failure.code,
-                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
-                ),
-                _ => false,
-            },
-            _ => false,
+            | StoreError::Undecodable(_) => true,
+            StoreError::Database(_)
+            | StoreError::DiskFull
+            | StoreError::DataDir { .. }
+            | StoreError::Replace { .. }
+            | StoreError::Gap { .. }
+            | StoreError::BatchFromZero
+            | StoreError::OutOfRange(_)
+            | StoreError::NotWithdrawable(_)
+            | StoreError::NotResendable(_)
+            | StoreError::UnknownBlob(_)
+            | StoreError::NonUtf8Path(_)
+            | StoreError::WorkdirMismatch
+            | StoreError::NotReclaimable => false,
         }
     }
 
@@ -157,15 +158,70 @@ impl StoreError {
     /// quota) is full: SQLite's `SQLITE_FULL`, or a file the store writes
     /// failing as [`io_disk_full`] says.
     pub fn disk_full(&self) -> bool {
-        match self {
-            StoreError::Sqlite(rusqlite::Error::SqliteFailure(failure, _)) => {
-                failure.code == rusqlite::ErrorCode::DiskFull
-            }
-            StoreError::DataDir { source, .. } | StoreError::Replace { source, .. } => {
-                io_disk_full(source)
-            }
-            _ => false,
+        *self == StoreError::DiskFull
+    }
+
+    /// A file system error at `path`: [`StoreError::DiskFull`] when it says
+    /// the disk is full, else what `at` makes of its text.
+    fn io(
+        error: &std::io::Error,
+        path: PathBuf,
+        at: fn(PathBuf, String) -> StoreError,
+    ) -> StoreError {
+        if io_disk_full(error) {
+            StoreError::DiskFull
+        } else {
+            at(path, error.to_string())
         }
+    }
+
+    /// Cannot create the data directory `path`.
+    pub(crate) fn data_dir(path: PathBuf, error: &std::io::Error) -> StoreError {
+        StoreError::io(error, path, |path, reason| StoreError::DataDir {
+            path,
+            reason,
+        })
+    }
+
+    /// Cannot replace the file `path`.
+    fn replace(path: PathBuf, error: &std::io::Error) -> StoreError {
+        StoreError::io(error, path, |path, reason| StoreError::Replace {
+            path,
+            reason,
+        })
+    }
+}
+
+/// SQLite's error, sorted by what it says of the replica: a value that no
+/// longer decodes and a damaged file are [`StoreError::Undecodable`], a
+/// full disk is [`StoreError::DiskFull`], and the rest
+/// [`StoreError::Database`].
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> StoreError {
+        use rusqlite::Error as Sql;
+        use rusqlite::ErrorCode as Code;
+        match &error {
+            Sql::FromSqlConversionFailure(..)
+            | Sql::InvalidColumnType(..)
+            | Sql::IntegralValueOutOfRange(..)
+            | Sql::QueryReturnedNoRows => StoreError::Undecodable(error.to_string()),
+            Sql::SqliteFailure(failure, _) => match failure.code {
+                Code::DatabaseCorrupt | Code::NotADatabase => {
+                    StoreError::Undecodable(error.to_string())
+                }
+                Code::DiskFull => StoreError::DiskFull,
+                _ => StoreError::Database(error.to_string()),
+            },
+            _ => StoreError::Database(error.to_string()),
+        }
+    }
+}
+
+/// Stored JSON that no longer decodes (or, never in practice, a value that
+/// does not encode).
+impl From<serde_json::Error> for StoreError {
+    fn from(error: serde_json::Error) -> StoreError {
+        StoreError::Undecodable(error.to_string())
     }
 }
 
@@ -230,6 +286,10 @@ impl Settings {
 }
 
 /// What [`Store::take_server_log`] found.
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogCheck {
     /// The log holds everything the replica has seen of it.
@@ -270,6 +330,10 @@ pub enum Reclaim {
 }
 
 /// Result of a [`Store::put_workdir`] that wrote.
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkdirStored {
     /// Blobs the answer names that the replica did not know, now registered
@@ -281,6 +345,10 @@ pub struct WorkdirStored {
 }
 
 /// Result of [`Store::apply_batch`].
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Applied {
     /// Cursor after the batch.
@@ -311,6 +379,10 @@ pub struct Applied {
 
 /// Everything the replica holds except the events themselves, as read on
 /// startup.
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub cursor: Seq,
@@ -366,10 +438,18 @@ pub struct Snapshot {
 }
 
 /// Handle to the replica database.
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 pub struct Store {
     db: Db,
 }
 
+#[cfg_attr(
+    not(feature = "fakes"),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 impl Store {
     /// Opens (creating if needed) the replica in `data_dir` and migrates it
     /// to the current schema.
@@ -399,6 +479,7 @@ impl Store {
 
     /// A replica that lives only in memory, for tests of components above
     /// the store.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn open_in_memory() -> Result<Store, StoreError> {
         Store::over(Db::open_in_memory()?)
     }
@@ -845,6 +926,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    #[cfg(any(test, feature = "fakes"))]
     pub fn session(&self, id: SessionId) -> Result<Option<SessionSummary>, StoreError> {
         read_session(&self.db.lock(), id)
     }
@@ -934,12 +1016,6 @@ impl Store {
         Ok(Reclaim::Done)
     }
 
-    /// What reads this device's storage report, for whoever runs off the
-    /// thread that owns the store.
-    pub fn device_reader(&self, data_dir: &Path) -> DeviceReader {
-        DeviceReader::new(&self.db, data_dir)
-    }
-
     /// Every stored turn's usage, in log order.
     pub fn turns(&self) -> Result<Vec<TurnRecord>, StoreError> {
         let conn = self.db.lock();
@@ -984,36 +1060,18 @@ impl Store {
     pub fn enqueue(&self, command: &Command, files: &[AttachedFile]) -> Result<(), StoreError> {
         let mut conn = self.db.lock();
         let tx = conn.transaction()?;
-        let written = match &command.kind {
-            CommandKind::SendMessage { session_id, .. } => Some((session_id, ComposerMode::Agent)),
-            CommandKind::RunShell { session_id, .. } => Some((session_id, ComposerMode::Shell)),
-            _ => None,
-        };
-        if let Some((session_id, mode)) = written {
-            tx.execute(
-                &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1 AND {MODE} = ?2"),
-                params![session_id.0.to_string(), mode_sql(mode)],
-            )?;
-            if mode == ComposerMode::Agent {
-                tx.execute(
-                    &format!("DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1"),
-                    [session_id.0.to_string()],
-                )?;
-                tx.execute(
-                    &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
-                    [session_id.0.to_string()],
-                )?;
-            }
-        }
-        let inserted = tx.execute(
-            &format!(
-                "INSERT INTO {OUTBOX} ({COMMAND_ID}, {COMMAND}) VALUES (?1, ?2)
-             ON CONFLICT ({COMMAND_ID}) DO NOTHING"
-            ),
-            params![command.id.0.to_string(), to_json(command)?],
-        )?;
-        if inserted == 1 {
-            insert_outbox_files(&tx, command.id, files)?;
+        enqueue_in(&tx, command, files)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Persists `commands` as [`Store::enqueue`] does, with no files, in
+    /// one transaction: a refused one leaves none queued.
+    pub fn enqueue_all(&self, commands: &[Command]) -> Result<(), StoreError> {
+        let mut conn = self.db.lock();
+        let tx = conn.transaction()?;
+        for command in commands {
+            enqueue_in(&tx, command, &[])?;
         }
         tx.commit()?;
         Ok(())
@@ -2348,11 +2406,11 @@ fn setting_rows(conn: &Connection) -> rusqlite::Result<Vec<SettingRow>> {
 /// rename, never after, so SQLite never replays old frames into the new
 /// file; a crash before the rename leaves the old database, to reset again.
 fn recreate_replica(data_dir: &Path) -> Result<(), StoreError> {
-    let replace = |path: PathBuf| move |source| StoreError::Replace { path, source };
+    let replace = |path: PathBuf| move |error| StoreError::replace(path, &error);
     let remove = |path: PathBuf| match fs::remove_file(&path) {
         Ok(()) => Ok(()),
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(StoreError::Replace { path, source }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(StoreError::replace(path, &error)),
     };
     let settings = salvage_settings(data_dir);
     let fresh = data_dir.join(FRESH_DB_FILE);
@@ -2577,6 +2635,46 @@ fn outbox_files(conn: &Connection, id: CommandId) -> Result<Vec<OutboxFile>, Sto
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// [`Store::enqueue`]'s writes, inside `tx`.
+fn enqueue_in(
+    tx: &Transaction<'_>,
+    command: &Command,
+    files: &[AttachedFile],
+) -> Result<(), StoreError> {
+    let written = match &command.kind {
+        CommandKind::SendMessage { session_id, .. } => Some((session_id, ComposerMode::Agent)),
+        CommandKind::RunShell { session_id, .. } => Some((session_id, ComposerMode::Shell)),
+        _ => None,
+    };
+    if let Some((session_id, mode)) = written {
+        tx.execute(
+            &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1 AND {MODE} = ?2"),
+            params![session_id.0.to_string(), mode_sql(mode)],
+        )?;
+        if mode == ComposerMode::Agent {
+            tx.execute(
+                &format!("DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1"),
+                [session_id.0.to_string()],
+            )?;
+            tx.execute(
+                &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
+                [session_id.0.to_string()],
+            )?;
+        }
+    }
+    let inserted = tx.execute(
+        &format!(
+            "INSERT INTO {OUTBOX} ({COMMAND_ID}, {COMMAND}) VALUES (?1, ?2)
+             ON CONFLICT ({COMMAND_ID}) DO NOTHING"
+        ),
+        params![command.id.0.to_string(), to_json(command)?],
+    )?;
+    if inserted == 1 {
+        insert_outbox_files(tx, command.id, files)?;
+    }
+    Ok(())
 }
 
 /// Writes `files` as the entry `id`'s files, in order, within `tx`.

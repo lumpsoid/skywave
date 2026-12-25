@@ -8,6 +8,13 @@
 //! Waits are bounded and driven by `Shown` snapshots, the server log's
 //! notifier or the file system; nothing relies on a fixed sleep.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,10 +29,11 @@ use skywave_proto::{
 };
 use skywave_replica::{
     Action, Backoff, BlobBody, BlobChange, BlobDownload, BlobPolicy, BlobState, BlobStatus,
-    BoxFuture, Connector, Core, DeviceRef, Entry, ExpectedRun, FullView, Identity, Link, PairError,
-    Paired, Screen, Seam, ServerAddress, Store, TimelineItem, Transport, TransportError, blob_dir,
+    BoxFuture, Connector, Core, DeviceRef, Entry, ExpectedRun, FullView, Identity, Link,
+    LinkEndpoints, LinkOnly, PairError, PairUri, Paired, Screen, Seam, ServerAddress, Store,
+    TimelineItem, Transport, TransportError, blob_dir,
 };
-use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::Rng;
 use skywaved::agent::fake::{FakeAgent, FakeOutside, FakeScript, Step};
@@ -117,7 +125,7 @@ impl Daemon {
         Seq(self.events().len() as u64)
     }
 
-    async fn pair(&self, client: &Client, proxy: &Proxy) {
+    async fn pair(&self, client: &mut Client, proxy: &Proxy) {
         let code = pairing::issue_code(self.storage.db.conn(), Utc::now(), pairing::DEFAULT_TTL)
             .unwrap()
             .code;
@@ -160,7 +168,7 @@ impl Daemon {
     /// Creates a session from `client`, sends one message and waits until
     /// the turn it starts has ended and the client holds the whole log.
     /// Returns the session.
-    async fn session_with_turn(&self, client: &Client) -> SessionId {
+    async fn session_with_turn(&self, client: &mut Client) -> SessionId {
         client
             .core
             .dispatch(Action::CreateSession {
@@ -185,7 +193,7 @@ impl Daemon {
 
     /// Sends a message and waits until its turn has ended and the client
     /// holds the whole log.
-    async fn turn(&self, client: &Client, session: SessionId) {
+    async fn turn(&self, client: &mut Client, session: SessionId) {
         let turns_before = self.turns_ended();
         client
             .core
@@ -390,7 +398,7 @@ struct Spy {
     dropped: Arc<Mutex<Vec<BlobId>>>,
     /// The newest transport the engine built, to send commands the core
     /// has no action for yet.
-    transport: Arc<Mutex<Option<Arc<dyn Transport>>>>,
+    transport: Arc<Mutex<Option<Arc<HttpsTransport>>>>,
 }
 
 impl Spy {
@@ -440,71 +448,64 @@ fn https() -> HttpsConnector {
 }
 
 impl Connector for Spy {
+    type Transport = LinkOnly<Spied>;
+
     fn connect(
         &self,
         address: &ServerAddress,
         identity: &dyn Identity,
         run: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
+    ) -> Result<Arc<LinkOnly<Spied>>, TransportError> {
         let inner = https().connect(address, identity, run)?;
         *self.transport.lock().unwrap() = Some(inner.clone());
-        Ok(Arc::new(Spied {
+        Ok(Arc::new(LinkOnly(Spied {
             inner,
             spy: self.clone(),
-        }))
+        })))
     }
 
-    fn pair<'a>(
-        &'a self,
-        address: &'a ServerAddress,
-        code: &'a str,
-        fingerprint: &'a str,
-        device_name: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        Box::pin(async move { https().pair(address, code, fingerprint, device_name).await })
+    async fn pair(&self, to: &PairUri, device_name: &str) -> Result<Paired, PairError> {
+        https().pair(to, device_name).await
     }
 }
 
+/// Serves the link's endpoints from the real server, noting every blob
+/// request; no other endpoint.
 struct Spied {
-    inner: Arc<dyn Transport>,
+    inner: Arc<HttpsTransport>,
     spy: Spy,
 }
 
-impl Transport for Spied {
-    fn hello(
+impl LinkEndpoints for Spied {
+    async fn hello(
         &self,
         since: Option<skywave_proto::RunId>,
-    ) -> BoxFuture<'_, Result<HelloResponse, TransportError>> {
-        self.inner.hello(since)
+    ) -> Result<HelloResponse, TransportError> {
+        self.inner.hello(since).await
     }
 
-    fn send_command<'a>(
-        &'a self,
-        command: &'a Command,
-    ) -> BoxFuture<'a, Result<CommandResult, TransportError>> {
-        self.inner.send_command(command)
+    async fn send_command(&self, command: &Command) -> Result<CommandResult, TransportError> {
+        self.inner.send_command(command).await
     }
 
-    fn events(&self, query: EventsQuery) -> BoxFuture<'_, Result<EventBatch, TransportError>> {
-        self.inner.events(query)
+    async fn events(&self, query: EventsQuery) -> Result<EventBatch, TransportError> {
+        self.inner.events(query).await
     }
 
-    fn blob(&self, id: BlobId, from: u64) -> BoxFuture<'_, Result<BlobDownload, TransportError>> {
-        Box::pin(async move {
-            self.spy.froms.lock().unwrap().push(from);
-            self.spy.ids.lock().unwrap().push(id);
-            let mut download = self.inner.blob(id, from).await?;
-            if let Some(flowing) = &self.spy.flowing {
-                download.body = Box::new(Held {
-                    inner: download.body,
-                    flowing: flowing.clone(),
-                    chunks: 0,
-                    id,
-                    dropped: self.spy.dropped.clone(),
-                });
-            }
-            Ok(download)
-        })
+    async fn blob(&self, id: BlobId, from: u64) -> Result<BlobDownload, TransportError> {
+        self.spy.froms.lock().unwrap().push(from);
+        self.spy.ids.lock().unwrap().push(id);
+        let mut download = self.inner.blob(id, from).await?;
+        if let Some(flowing) = &self.spy.flowing {
+            download.body = Box::new(Held {
+                inner: download.body,
+                flowing: flowing.clone(),
+                chunks: 0,
+                id,
+                dropped: self.spy.dropped.clone(),
+            });
+        }
+        Ok(download)
     }
 }
 
@@ -558,9 +559,9 @@ impl Client {
             },
             jitter: Jitter::random(),
             device_name: Some("blob test".into()),
-            ..EngineConfig::new(spy.clone())
+            ..EngineConfig::default()
         };
-        let (core, running) = Running::open(dir, config);
+        let (core, running) = Running::open(dir, spy.clone(), config);
         let views = running.views();
         Client {
             seam: core.seam(),
@@ -722,9 +723,9 @@ async fn on_demand_downloads_only_when_asked() {
     let proxy = Proxy::start(daemon.addr).await;
     let dir = tempfile::tempdir().unwrap();
     let spy = Spy::default();
-    let client = Client::open(dir.path(), &spy);
-    daemon.pair(&client, &proxy).await;
-    let session = daemon.session_with_turn(&client).await;
+    let mut client = Client::open(dir.path(), &spy);
+    daemon.pair(&mut client, &proxy).await;
+    let session = daemon.session_with_turn(&mut client).await;
 
     client.core.dispatch(Action::OpenSession(session)).unwrap();
     let view = client
@@ -764,9 +765,9 @@ async fn a_download_comes_compressed() {
     let proxy = Proxy::start(daemon.addr).await;
     let dir = tempfile::tempdir().unwrap();
     let spy = Spy::default();
-    let client = Client::open(dir.path(), &spy);
-    daemon.pair(&client, &proxy).await;
-    let session = daemon.session_with_turn(&client).await;
+    let mut client = Client::open(dir.path(), &spy);
+    daemon.pair(&mut client, &proxy).await;
+    let session = daemon.session_with_turn(&mut client).await;
     client.core.dispatch(Action::OpenSession(session)).unwrap();
     let view = client
         .wait("the tool output", |_, view| {
@@ -800,9 +801,9 @@ async fn interrupted_download_resumes() {
     let proxy = Proxy::start(daemon.addr).await;
     let dir = tempfile::tempdir().unwrap();
     let spy = Spy::default();
-    let client = Client::open(dir.path(), &spy);
-    daemon.pair(&client, &proxy).await;
-    let session = daemon.session_with_turn(&client).await;
+    let mut client = Client::open(dir.path(), &spy);
+    daemon.pair(&mut client, &proxy).await;
+    let session = daemon.session_with_turn(&mut client).await;
     client.core.dispatch(Action::OpenSession(session)).unwrap();
     let view = client
         .wait("the tool output", |_, view| {
@@ -839,15 +840,15 @@ async fn eager_downloads_in_the_background_without_blocking_sync() {
     let dir = tempfile::tempdir().unwrap();
     let (flowing, held) = watch::channel(false);
     let spy = Spy::holding(held);
-    let client = Client::open(dir.path(), &spy);
-    daemon.pair(&client, &proxy).await;
+    let mut client = Client::open(dir.path(), &spy);
+    daemon.pair(&mut client, &proxy).await;
     client
         .core
         .dispatch(Action::SetBlobPolicy(BlobPolicy::Eager))
         .unwrap();
 
     // The first turn's blob starts downloading on its own, and stalls.
-    let session = daemon.session_with_turn(&client).await;
+    let session = daemon.session_with_turn(&mut client).await;
     client.core.dispatch(Action::OpenSession(session)).unwrap();
     let view = client
         .wait("the first blob downloading", |_, view| {
@@ -861,7 +862,7 @@ async fn eager_downloads_in_the_background_without_blocking_sync() {
     wait_part(dir.path(), first).await;
 
     // A second turn syncs completely while the first blob is still held.
-    daemon.turn(&client, session).await;
+    daemon.turn(&mut client, session).await;
     let view = client
         .wait("online with both tool outputs", |_, view| {
             matches!(view.link, Link::Online { .. }) && Client::shown_blobs(view).len() == 2
@@ -936,10 +937,10 @@ async fn imported_blobs_download_under_eager_and_wait_under_on_demand() {
     let proxy = Proxy::start(daemon.addr).await;
     let (eager_dir, lazy_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (eager_spy, lazy_spy) = (Spy::default(), Spy::default());
-    let eager = Client::open(eager_dir.path(), &eager_spy);
-    let lazy = Client::open(lazy_dir.path(), &lazy_spy);
-    daemon.pair(&eager, &proxy).await;
-    daemon.pair(&lazy, &proxy).await;
+    let mut eager = Client::open(eager_dir.path(), &eager_spy);
+    let mut lazy = Client::open(lazy_dir.path(), &lazy_spy);
+    daemon.pair(&mut eager, &proxy).await;
+    daemon.pair(&mut lazy, &proxy).await;
     eager
         .core
         .dispatch(Action::SetBlobPolicy(BlobPolicy::Eager))
@@ -1004,9 +1005,9 @@ async fn imported_blobs_download_under_eager_and_wait_under_on_demand() {
 /// progress.
 async fn stop_mid_download(daemon: &Daemon, proxy: &Proxy, dir: &Path) -> (BlobId, u64) {
     let (_flowing, held) = watch::channel(false);
-    let client = Client::open(dir, &Spy::holding(held));
-    daemon.pair(&client, proxy).await;
-    let session = daemon.session_with_turn(&client).await;
+    let mut client = Client::open(dir, &Spy::holding(held));
+    daemon.pair(&mut client, proxy).await;
+    let session = daemon.session_with_turn(&mut client).await;
     client.core.dispatch(Action::OpenSession(session)).unwrap();
     let view = client
         .wait("the tool output", |_, view| {
@@ -1109,7 +1110,7 @@ fn line_count(output: &[u8]) -> u32 {
 }
 
 /// Waits until the open session holds the whole log, then shows it.
-async fn open_at_head(daemon: &Daemon, client: &Client, session: SessionId) {
+async fn open_at_head(daemon: &Daemon, client: &mut Client, session: SessionId) {
     let head = daemon.head();
     client
         .wait("the whole log", |c, _| c.seam.cursor().unwrap() >= head)
@@ -1128,16 +1129,16 @@ async fn a_server_delete_purges_every_copy_and_leaves_the_tombstone() {
     let proxy = Proxy::start(daemon.addr).await;
     let dirs: Vec<TempDir> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
     let spies: Vec<Spy> = (0..4).map(|_| Spy::default()).collect();
-    let (mine, theirs, never) = (
+    let (mut mine, mut theirs, mut never) = (
         Client::open(dirs[0].path(), &spies[0]),
         Client::open(dirs[1].path(), &spies[1]),
         Client::open(dirs[2].path(), &spies[2]),
     );
-    for client in [&mine, &theirs, &never] {
+    for client in [&mut mine, &mut theirs, &mut never] {
         daemon.pair(client, &proxy).await;
     }
-    let session = daemon.session_with_turn(&mine).await;
-    for client in [&mine, &theirs, &never] {
+    let session = daemon.session_with_turn(&mut mine).await;
+    for client in [&mut mine, &mut theirs, &mut never] {
         open_at_head(&daemon, client, session).await;
     }
     let view = never
@@ -1147,7 +1148,7 @@ async fn a_server_delete_purges_every_copy_and_leaves_the_tombstone() {
         .await;
     let id = Client::shown_blobs(&view)[0].0;
     let mut copies = Vec::new();
-    for client in [&mine, &theirs] {
+    for client in [&mut mine, &mut theirs] {
         client.core.dispatch(Action::DownloadBlob(id)).unwrap();
         copies.push(client.wait_available(0).await);
     }
@@ -1172,16 +1173,16 @@ async fn a_server_delete_purges_every_copy_and_leaves_the_tombstone() {
     assert_eq!(spies[1].ids(), [id]);
 
     // A device paired since pulls the whole log and shows the same.
-    let fresh = Client::open(dirs[3].path(), &spies[3]);
-    daemon.pair(&fresh, &proxy).await;
-    open_at_head(&daemon, &fresh, session).await;
+    let mut fresh = Client::open(dirs[3].path(), &spies[3]);
+    daemon.pair(&mut fresh, &proxy).await;
+    open_at_head(&daemon, &mut fresh, session).await;
     assert!(!fresh.wait_tombstone().await.me);
 
     // So does a replica reset, pulling it all again.
     never.stop();
     Store::reset_replica(dirs[2].path()).unwrap();
-    let never = Client::open(dirs[2].path(), &spies[2]);
-    open_at_head(&daemon, &never, session).await;
+    let mut never = Client::open(dirs[2].path(), &spies[2]);
+    open_at_head(&daemon, &mut never, session).await;
     assert!(!never.wait_tombstone().await.me);
     assert!(spies[2].ids().is_empty(), "it never fetched it");
 }
@@ -1197,9 +1198,9 @@ async fn a_crop_mid_download_stops_it_and_shows_the_cropped_blob() {
     let dir = tempfile::tempdir().unwrap();
     let (flowing, held) = watch::channel(false);
     let spy = Spy::holding(held);
-    let client = Client::open(dir.path(), &spy);
-    daemon.pair(&client, &proxy).await;
-    let session = daemon.session_with_turn(&client).await;
+    let mut client = Client::open(dir.path(), &spy);
+    daemon.pair(&mut client, &proxy).await;
+    let session = daemon.session_with_turn(&mut client).await;
     client.core.dispatch(Action::OpenSession(session)).unwrap();
     let view = client
         .wait("the tool output", |_, view| {
@@ -1287,9 +1288,9 @@ async fn a_fresh_eager_device_fetches_only_what_a_crop_of_a_crop_left() {
     let proxy = Proxy::start(daemon.addr).await;
     let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     let (spy, eager_spy) = (Spy::default(), Spy::default());
-    let client = Client::open(dirs[0].path(), &spy);
-    daemon.pair(&client, &proxy).await;
-    let session = daemon.session_with_turn(&client).await;
+    let mut client = Client::open(dirs[0].path(), &spy);
+    daemon.pair(&mut client, &proxy).await;
+    let session = daemon.session_with_turn(&mut client).await;
     let original = daemon
         .events()
         .iter()
@@ -1330,13 +1331,13 @@ async fn a_fresh_eager_device_fetches_only_what_a_crop_of_a_crop_left() {
         CommandResult::Accepted { .. }
     ));
 
-    let eager = Client::open(dirs[1].path(), &eager_spy);
+    let mut eager = Client::open(dirs[1].path(), &eager_spy);
     eager
         .core
         .dispatch(Action::SetBlobPolicy(BlobPolicy::Eager))
         .unwrap();
-    daemon.pair(&eager, &proxy).await;
-    open_at_head(&daemon, &eager, session).await;
+    daemon.pair(&mut eager, &proxy).await;
+    open_at_head(&daemon, &mut eager, session).await;
     let path = eager.wait_available(0).await;
     let view = Shown::read(&eager.core);
     let FullView::Blob(shown) = &Client::shown_outputs(&view)[0] else {
@@ -1379,9 +1380,9 @@ impl Cropping {
         let proxy = Proxy::start(daemon.addr).await;
         let mine_dir = tempfile::tempdir().unwrap();
         let spy = Spy::default();
-        let mine = Client::open(mine_dir.path(), &spy);
-        daemon.pair(&mine, &proxy).await;
-        let session = daemon.session_with_turn(&mine).await;
+        let mut mine = Client::open(mine_dir.path(), &spy);
+        daemon.pair(&mut mine, &proxy).await;
+        let session = daemon.session_with_turn(&mut mine).await;
         let original = daemon
             .events()
             .iter()
@@ -1408,10 +1409,10 @@ impl Cropping {
     /// `Available`, and its spy.
     async fn holder(&self, dir: &Path, policy: BlobPolicy) -> (Client, Spy) {
         let spy = Spy::default();
-        let client = Client::open(dir, &spy);
+        let mut client = Client::open(dir, &spy);
         client.core.dispatch(Action::SetBlobPolicy(policy)).unwrap();
-        self.daemon.pair(&client, &self.proxy).await;
-        open_at_head(&self.daemon, &client, self.session).await;
+        self.daemon.pair(&mut client, &self.proxy).await;
+        open_at_head(&self.daemon, &mut client, self.session).await;
         // Eager fetches it unasked. Asking too would queue it again once
         // fetched, and a core stopped while that claim reads the file
         // system fails the blob (a known shutdown race, not a crop's).
@@ -1550,8 +1551,8 @@ async fn a_tampered_copy_is_fetched_under_eager() {
     let into = c.crop(c.original.id, &keep).await;
 
     let spy = Spy::default();
-    let eager = Client::open(dir.path(), &spy);
-    open_at_head(&c.daemon, &eager, c.session).await;
+    let mut eager = Client::open(dir.path(), &spy);
+    open_at_head(&c.daemon, &mut eager, c.session).await;
     let path = wait_local_crop(&eager, into.id, c.original.id).await;
     assert_eq!(
         std::fs::read(path).unwrap(),
@@ -1581,8 +1582,8 @@ async fn a_crop_of_a_crop_in_one_batch_runs_both_locally() {
     let last = c.crop(middle.id, &second).await;
 
     let spy = Spy::default();
-    let theirs = Client::open(dir.path(), &spy);
-    open_at_head(&c.daemon, &theirs, c.session).await;
+    let mut theirs = Client::open(dir.path(), &spy);
+    open_at_head(&c.daemon, &mut theirs, c.session).await;
     let path = wait_local_crop(&theirs, last.id, middle.id).await;
     assert_eq!(
         std::fs::read(path).unwrap(),
@@ -1619,8 +1620,8 @@ async fn a_pending_local_crop_runs_after_a_restart() {
     }
 
     let spy = Spy::default();
-    let theirs = Client::open(dir.path(), &spy);
-    open_at_head(&c.daemon, &theirs, c.session).await;
+    let mut theirs = Client::open(dir.path(), &spy);
+    open_at_head(&c.daemon, &mut theirs, c.session).await;
     let path = wait_local_crop(&theirs, into.id, c.original.id).await;
     assert_eq!(
         std::fs::read(path).unwrap(),
@@ -1670,8 +1671,8 @@ async fn deleting_a_pending_crops_blob_purges_both() {
     }
 
     let spy = Spy::default();
-    let theirs = Client::open(dir.path(), &spy);
-    open_at_head(&c.daemon, &theirs, c.session).await;
+    let mut theirs = Client::open(dir.path(), &spy);
+    open_at_head(&c.daemon, &mut theirs, c.session).await;
     assert!(!theirs.wait_tombstone().await.me);
     assert!(theirs.seam.blob(c.original.id).unwrap().is_none());
     assert!(theirs.seam.blob(into.id).unwrap().is_none());

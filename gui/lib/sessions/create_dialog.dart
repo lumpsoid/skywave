@@ -195,14 +195,8 @@ class _CreateDialogState extends State<CreateDialog> {
     );
   }
 
-  /// The line under the box: the popup's status when it has one, else the
-  /// keys that apply to the highlight. Always one line tall.
-  Widget _statusLine(CompletionPopup? popup, ThemeData theme) {
-    final text =
-        popup?.statusLabel ??
-        (popup?.selected == null
-            ? '↓ choose · Tab complete · Enter create'
-            : 'Enter open · Esc unselect');
+  /// The line under the box, as Rust words it. Always one line tall.
+  Widget _statusLine(String text, ThemeData theme) {
     return SizedBox(
       height: 20,
       child: Align(
@@ -271,7 +265,7 @@ class _CreateDialogState extends State<CreateDialog> {
               // Loose: the dialog's content is bounded by the window, so the
               // box gets what is left, at most its own height.
               Flexible(child: _candidateBox(popup, theme)),
-              _statusLine(popup, theme),
+              _statusLine(widget.prompt.statusLine, theme),
               const SizedBox(height: 16),
               Focus(
                 onKeyEvent: _idKey,

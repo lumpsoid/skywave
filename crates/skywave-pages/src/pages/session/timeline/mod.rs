@@ -29,14 +29,12 @@ use skywave_replica::{
 use super::clip::CopyTarget;
 
 pub use model::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock,
-    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, RowMarks, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
-    SectionLine, SectionView, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView,
-    ToolState,
+    CopyOffer, Fold, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell,
+    MarkdownKind, MarkdownRow, MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowMarks,
+    RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView,
+    TakeBack, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView, ToolState,
 };
 use row::{BlobHeads, RuleCandidates, creating_row, is_expanded, logged_at, row};
-pub(super) use row::{blob_facts, can_download, target_view};
 use search::{Searching, Showing};
 
 /// What the page holds of one session's timeline besides the replica's: which
@@ -45,7 +43,6 @@ use search::{Searching, Showing};
 /// so a screen does not do it again, and the search through it.
 #[derive(Debug)]
 pub(super) struct Timeline {
-    session: SessionId,
     /// Items whose content shows whole; only logged items expand.
     expanded: HashSet<Seq>,
     /// The runs of steps whose finished steps show, by their first step;
@@ -58,10 +55,9 @@ pub(super) struct Timeline {
 }
 
 impl Timeline {
-    /// Session `session`'s timeline, nothing expanded or unfolded.
-    pub(super) fn new(session: SessionId) -> Self {
+    /// A timeline with nothing expanded or unfolded.
+    pub(super) fn new() -> Self {
         Self {
-            session,
             expanded: HashSet::new(),
             unfolded: HashSet::new(),
             fetch: ExpandFetch::new(),
@@ -71,16 +67,16 @@ impl Timeline {
         }
     }
 
-    /// The session it is of.
-    pub(super) fn session(&self) -> SessionId {
-        self.session
-    }
-
-    /// The rows of `view`, this session's timeline: the creating row, if
-    /// any, then the timeline as [`layout`] orders it, each row placed
-    /// against the one shown before. `data_dir` is where a queued message's
-    /// images are.
-    pub(super) fn rows(&mut self, view: &SessionTimelineView, data_dir: &Path) -> Vec<TimelineRow> {
+    /// The rows of `view`, `session`'s timeline: the creating row, if any,
+    /// then the timeline as [`layout`] orders it, each row placed against the
+    /// one shown before. `data_dir` is where a queued message's images are.
+    /// Reads no file: what [`Timeline::follow`] read for `view` shows.
+    pub(super) fn rows(
+        &self,
+        session: SessionId,
+        view: &SessionTimelineView,
+        data_dir: &Path,
+    ) -> Vec<TimelineRow> {
         let runs = steps::runs(&view.timeline);
         let mut out = Vec::with_capacity(view.timeline.len() + 1);
         if let Some(pending) = &view.creating {
@@ -92,8 +88,7 @@ impl Timeline {
                 Shown::Item(index) => {
                     let item = &view.timeline[index];
                     let open = is_expanded(item, &self.expanded);
-                    let (heads, candidates) = (&mut self.heads, &mut self.candidates);
-                    row(item, self.session, open, heads, candidates, data_dir)
+                    row(item, session, open, &self.heads, &self.candidates, data_dir)
                 }
                 Shown::Steps { run, folded } => steps_row(run, folded),
             };
@@ -103,9 +98,30 @@ impl Timeline {
         out
     }
 
-    /// The downloads the expanded items of `view` need and have not asked for
-    /// yet, a blob that arrived while its item was open included.
-    pub(super) fn due(&mut self, view: &SessionTimelineView) -> Vec<Action> {
+    /// Follows `view` as it is now, before a screen of it: a search page hit
+    /// waiting for its item opens once the item is there, an open search
+    /// finds its matches again, and the rows that show get what they need
+    /// read, the heads of the expanded items' downloaded blobs and each
+    /// shell call's rule candidates. Returns the downloads the expanded items
+    /// need and have not asked for yet, a blob that arrived while its item
+    /// was open included.
+    pub(super) fn follow(&mut self, view: &SessionTimelineView) -> Vec<Action> {
+        let showing = Showing {
+            expanded: &mut self.expanded,
+            unfolded: &mut self.unfolded,
+        };
+        self.searching.follow(&view.timeline, showing);
+        let runs = steps::runs(&view.timeline);
+        for shown in layout(view.timeline.len(), &runs, &self.unfolded) {
+            let Shown::Item(index) = shown else {
+                continue;
+            };
+            let item = &view.timeline[index];
+            self.candidates.load(item);
+            if is_expanded(item, &self.expanded) {
+                self.heads.load(item);
+            }
+        }
         self.fetch.due(&view.timeline, &self.expanded)
     }
 
@@ -154,20 +170,10 @@ impl Timeline {
 
     /// Opens a search page hit: the matches of `query` in this timeline,
     /// jumped to at logged item `at` and shown, from the first
-    /// [`Timeline::follow_search`] whose timeline holds `at`. It takes the
-    /// place of the search open, if any.
+    /// [`Timeline::follow`] whose timeline holds `at`. It takes the place of
+    /// the search open, if any.
     pub(super) fn open_hit(&mut self, query: String, at: Seq) {
         self.searching = Searching::Revealing { query, at };
-    }
-
-    /// Follows `view` as it is now: a hit waiting for its item opens once
-    /// the item is there, and an open search finds its matches again.
-    pub(super) fn follow_search(&mut self, view: &SessionTimelineView) {
-        let showing = Showing {
-            expanded: &mut self.expanded,
-            unfolded: &mut self.unfolded,
-        };
-        self.searching.follow(&view.timeline, showing);
     }
 
     /// Jumps to the next `older` (else newer) match of the open search, round
@@ -399,7 +405,13 @@ fn steps_row(run: &steps::Run, folded: bool) -> TimelineRow {
         expanded: !folded,
         outgoing: None,
         delivery_label: None,
-        discardable: false,
+        offers: RowOffers {
+            fold: Some(match folded {
+                true => Fold::UnfoldSteps,
+                false => Fold::FoldSteps,
+            }),
+            ..RowOffers::default()
+        },
         command_id: None,
         tool: None,
         sections: Vec::new(),
@@ -454,9 +466,9 @@ mod tests {
     }
 
     fn folded(view: &SessionTimelineView, unfolded: &HashSet<Seq>) -> Vec<TimelineRow> {
-        let mut timeline = Timeline::new(SessionId::new());
+        let mut timeline = Timeline::new();
         timeline.unfolded.clone_from(unfolded);
-        timeline.rows(view, Path::new("/data"))
+        timeline.rows(SessionId::new(), view, Path::new("/data"))
     }
 
     /// The key of the row of logged item `seq`.
@@ -496,6 +508,8 @@ mod tests {
         );
         assert_eq!(rows[1].text, "read a.txt, read b.txt");
         assert_eq!(rows[1].steps_label.as_deref(), Some("2 steps"));
+        assert_eq!(rows[1].offers.fold, Some(Fold::UnfoldSteps));
+        assert_eq!(rows[0].offers.copy, Some(CopyOffer::Text), "a message");
 
         let rows = folded(&view, &HashSet::from([Seq(2)]));
         assert_eq!(
@@ -509,6 +523,8 @@ mod tests {
             ]
         );
         assert_eq!(rows[1].text, "Hide 2 steps");
+        assert_eq!(rows[1].offers.fold, Some(Fold::FoldSteps));
+        assert_eq!(rows[2].offers.copy, Some(CopyOffer::Output), "a step");
     }
 
     fn keys(rows: &[TimelineRow]) -> Vec<RowKey> {

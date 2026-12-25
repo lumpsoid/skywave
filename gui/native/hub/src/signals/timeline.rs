@@ -1,6 +1,7 @@
 use rinf::SignalPiece;
 use serde::Serialize;
 
+use super::Utf16Range;
 use super::crop::BlobTargetView;
 
 /// One timeline item as the GUI shows it; every label is final.
@@ -45,8 +46,8 @@ pub struct TimelineRow {
     /// The "new" rule goes above: the unread part starts here. Never
     /// together with `turn_start`.
     pub unread_rule: bool,
-    /// The item is one the TUI can select (messages and tool items): it
-    /// takes a tap and has a menu with Copy.
+    /// The item is one the TUI can select (messages, tool items, a switch on
+    /// its way): it takes a tap and has a menu.
     pub selectable: bool,
     /// `ExpandItem` would show more (only logged items with sections).
     pub expandable: bool,
@@ -57,10 +58,10 @@ pub struct TimelineRow {
     /// How this device's message went out: `queued 14:02:11 · sending,
     /// try 3`.
     pub delivery_label: Option<String>,
-    /// `EditQueued` and `Discard` take this pending message back.
-    pub discardable: bool,
-    /// This device's pending message's command id, for `EditQueued` and
-    /// `Discard`, or its switch's on its way; `None` for logged rows.
+    /// What its menu and buttons offer to do to it.
+    pub offers: RowOffers,
+    /// This device's pending message's command id, or its create's or
+    /// switch's on its way; `None` for logged rows.
     pub command_id: Option<String>,
     /// What a tool item (or a legacy call, result or approval) did.
     pub tool: Option<ToolFacts>,
@@ -86,6 +87,62 @@ pub struct TimelineRow {
     /// approval waits on one of its steps, else `Running`; shown in place of
     /// the chevron. `None` once every step finished, and for every other row.
     pub steps_state: Option<ToolState>,
+}
+
+/// What a row's menu and buttons offer, besides what its other fields carry
+/// (`readable`, `tool`'s feedback and rule candidates, `blob_target`,
+/// `can_resend_replacing`). Rust refuses an intent no row on
+/// the screen offers, so Dart shows these and decides nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct RowOffers {
+    /// `Copy` with `CopyWhat::Main` takes its content, which this names;
+    /// `None` when there is nothing to copy.
+    pub copy: Option<CopyOffer>,
+    /// `Copy` with `CopyWhat::Call` takes a tool row's call.
+    pub copy_call: bool,
+    /// `SaveSnippet` keeps a message's text as a snippet.
+    pub snippet: bool,
+    /// What this device has on its way under the row, and how it is taken
+    /// back; `None` when nothing is, or it can no longer be.
+    pub take_back: Option<TakeBack>,
+    /// `StartRecreate` reopens the prompt of a create the server refused.
+    pub recreate: bool,
+    /// What a tap on the row does, folding or unfolding it; `None` when it
+    /// has nothing more to show.
+    pub fold: Option<RowFold>,
+}
+
+/// What a row's `Copy` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum CopyOffer {
+    /// A message's text.
+    Text,
+    /// A tool's output.
+    Output,
+}
+
+/// How a tap folds or unfolds a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum RowFold {
+    /// `ExpandItem` shows the item whole; `DownloadItem` fetches what that
+    /// needs and leaves it collapsed.
+    Expand,
+    /// `CollapseItem` shows the item collapsed again.
+    Collapse,
+    /// `UnfoldSteps` with `unfold` shows the run's steps each in its own row.
+    UnfoldSteps,
+    /// `UnfoldSteps` without `unfold` folds them into the run's row again.
+    FoldSteps,
+}
+
+/// How a row takes back what this device has on its way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum TakeBack {
+    /// Its message: `EditQueued` puts it back into the composer, `Discard`
+    /// drops it.
+    Message { command_id: String },
+    /// Its create or switch: `Discard` dismisses it.
+    Dismiss { command_id: String },
 }
 
 /// A non-image file on a queued message's row.
@@ -411,4 +468,26 @@ pub enum BlobStateKind {
     Paused,
     Failed,
     Available,
+}
+
+/// Where the timeline search's query matches in one row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct TimelineHit {
+    pub key: String,
+    /// In the row's `text`.
+    pub text: Vec<Utf16Range>,
+    /// In its tool facts' `title`.
+    pub title: Vec<Utf16Range>,
+    /// In its tool facts' `detail`.
+    pub detail: Vec<Utf16Range>,
+    /// In its sections' lines.
+    pub lines: Vec<TimelineLineHit>,
+}
+
+/// Where the timeline search's query matches in one section line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct TimelineLineHit {
+    pub section: u32,
+    pub line: u32,
+    pub ranges: Vec<Utf16Range>,
 }

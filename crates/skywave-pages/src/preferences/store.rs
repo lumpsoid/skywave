@@ -1,38 +1,35 @@
-//! The preferences' rows in the replica's `settings` table, which holds what is
-//! this device's own: every reset of the replica keeps it, and the replica
-//! leaves keys it does not know alone.
+//! The preferences' values among the replica's settings, under their own
+//! namespace: every reset of the replica keeps them, and the replica never
+//! reads them.
 
-use rusqlite::params;
-use skywave_replica::Db;
-use skywave_replica::store::schema::{KEY, SETTINGS, VALUE};
+use skywave_replica::{Db, StoreError};
 
 use super::{Chosen, NotificationSwitches};
 
-const STAY_CONNECTED: &str = "preferences.stay_connected";
-const PLAIN_LIST: &str = "preferences.plain_list";
-const NOTIFY_ALL: &str = "preferences.notify_all";
-const NOTIFY_APPROVALS: &str = "preferences.notify_approvals";
-const NOTIFY_IDLE: &str = "preferences.notify_idle";
-const NOTIFY_SHELL: &str = "preferences.notify_shell";
+/// The namespace the preferences are stored under ([`Db::settings`]).
+const NAMESPACE: &str = "preferences";
+
+const STAY_CONNECTED: &str = "stay_connected";
+const PLAIN_LIST: &str = "plain_list";
+const NOTIFY_ALL: &str = "notify_all";
+const NOTIFY_APPROVALS: &str = "notify_approvals";
+const NOTIFY_IDLE: &str = "notify_idle";
+const NOTIFY_SHELL: &str = "notify_shell";
 
 const ON: &str = "on";
 const OFF: &str = "off";
 
 /// The stored preferences, the default for each missing or unreadable one;
 /// `None` when none was ever stored.
-pub(super) fn load(db: &Db) -> rusqlite::Result<Option<Chosen>> {
-    let conn = db.lock();
-    let mut stmt = conn.prepare(&format!("SELECT {KEY}, {VALUE} FROM {SETTINGS}"))?;
-    let mut rows = stmt.query([])?;
+pub(super) fn load(db: &Db) -> Result<Option<Chosen>, StoreError> {
     let mut chosen = Chosen::default();
     let mut found = false;
-    while let Some(row) = rows.next()? {
-        let key: String = row.get(0)?;
+    for (key, value) in db.settings(NAMESPACE)? {
         let Some(field) = field(&mut chosen, &key) else {
             continue;
         };
         found = true;
-        match row.get::<_, String>(1)?.as_str() {
+        match value.as_str() {
             ON => *field = true,
             OFF => *field = false,
             value => tracing::warn!(key, value, "unreadable preference, using the default"),
@@ -42,7 +39,7 @@ pub(super) fn load(db: &Db) -> rusqlite::Result<Option<Chosen>> {
 }
 
 /// Stores every preference, in one transaction.
-pub(super) fn save(db: &Db, chosen: &Chosen) -> rusqlite::Result<()> {
+pub(super) fn save(db: &Db, chosen: &Chosen) -> Result<(), StoreError> {
     let Chosen {
         stay_connected,
         plain_list,
@@ -54,28 +51,22 @@ pub(super) fn save(db: &Db, chosen: &Chosen) -> rusqlite::Result<()> {
                 shell,
             },
     } = *chosen;
-    let mut conn = db.lock();
-    let tx = conn.transaction()?;
-    for (key, on) in [
-        (STAY_CONNECTED, stay_connected),
-        (PLAIN_LIST, plain_list),
-        (NOTIFY_ALL, all),
-        (NOTIFY_APPROVALS, approvals),
-        (NOTIFY_IDLE, idle),
-        (NOTIFY_SHELL, shell),
-    ] {
-        tx.execute(
-            &format!(
-                "INSERT INTO {SETTINGS} ({KEY}, {VALUE}) VALUES (?1, ?2)
-                 ON CONFLICT ({KEY}) DO UPDATE SET {VALUE} = excluded.{VALUE}"
-            ),
-            params![key, if on { ON } else { OFF }],
-        )?;
-    }
-    tx.commit()
+    let word = |on: bool| if on { ON } else { OFF };
+    db.put_settings(
+        NAMESPACE,
+        &[
+            (STAY_CONNECTED, word(stay_connected)),
+            (PLAIN_LIST, word(plain_list)),
+            (NOTIFY_ALL, word(all)),
+            (NOTIFY_APPROVALS, word(approvals)),
+            (NOTIFY_IDLE, word(idle)),
+            (NOTIFY_SHELL, word(shell)),
+        ],
+    )
 }
 
-/// The preference stored under `key`; `None` for a key of the replica's.
+/// The preference stored under `key`; `None` for a key this build does not
+/// know.
 fn field<'a>(chosen: &'a mut Chosen, key: &str) -> Option<&'a mut bool> {
     match key {
         STAY_CONNECTED => Some(&mut chosen.stay_connected),

@@ -7,7 +7,9 @@ import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
 
-/// A row of any kind, plain unless told otherwise.
+/// A row of any kind, plain unless told otherwise: it offers Copy alone.
+/// Its offers follow its facts as Rust sends them: Copy names a tool's
+/// output, and an [expandable] row folds as its kind and [expanded] say.
 TimelineRow anyRow(
   String key,
   RowKind kind,
@@ -16,7 +18,11 @@ TimelineRow anyRow(
   bool own = false,
   bool expandable = false,
   bool expanded = false,
-  bool discardable = false,
+  bool copy = true,
+  bool copyCall = false,
+  bool snippet = false,
+  TakeBack? takeBack,
+  bool recreate = false,
   String? commandId,
   OutgoingView? outgoing,
   String? deliveryLabel,
@@ -52,7 +58,25 @@ TimelineRow anyRow(
   expanded: expanded,
   outgoing: outgoing,
   deliveryLabel: deliveryLabel,
-  discardable: discardable,
+  offers: RowOffers(
+    copy: !copy
+        ? null
+        : tool == null
+        ? CopyOffer.text
+        : CopyOffer.output,
+    copyCall: copyCall,
+    snippet: snippet,
+    takeBack: takeBack,
+    recreate: recreate,
+    fold: !expandable
+        ? null
+        : switch ((kind == RowKind.steps, expanded)) {
+            (true, true) => RowFold.foldSteps,
+            (true, false) => RowFold.unfoldSteps,
+            (false, true) => RowFold.collapse,
+            (false, false) => RowFold.expand,
+          },
+  ),
   commandId: commandId,
   tool: tool,
   sections: sections,
@@ -117,9 +141,10 @@ ComposerScreenView composerWith({
   HistorySearchView? historySearch,
   String? toLabel,
   ShellPromptView? prompt,
-  bool microphone = false,
+  MicrophoneView microphone = MicrophoneView.off,
   ComposerTranscription? transcription,
   List<SnippetView> snippets = const [],
+  bool canSaveSnippet = false,
   bool? canSend,
   String? sendNote,
   String? unsavedNote,
@@ -135,6 +160,7 @@ ComposerScreenView composerWith({
   microphone: microphone,
   transcription: transcription,
   snippets: snippets,
+  canSaveSnippet: canSaveSnippet,
   canSend: canSend ?? text.trim().isNotEmpty,
   sendNote: sendNote,
   unsavedNote: unsavedNote,
@@ -150,9 +176,10 @@ const blankComposer = ComposerScreenView(
   historySearch: null,
   toLabel: null,
   prompt: null,
-  microphone: false,
+  microphone: MicrophoneView.off,
   transcription: null,
   snippets: [],
+  canSaveSnippet: false,
   canSend: false,
   sendNote: null,
   unsavedNote: null,
@@ -251,6 +278,7 @@ SessionFrameView frameWith({
   archived: archivedLabel != null,
   archivedLabel: archivedLabel,
   canCreateHere: canCreateHere,
+  nextSessionId: 'n1',
   canStop: canStop,
   stopLabel: stopLabel,
   usage: usage,
@@ -258,30 +286,24 @@ SessionFrameView frameWith({
   rulesLabel: rulesLabel,
 );
 
-/// A context that neither moves nor has moved, unless told otherwise; a switch
-/// and a view of it are offered as for one that is not the current.
+/// A context that can't move, unless told otherwise; a switch and a view of
+/// it are offered as for one that is not the current.
 ContextRow contextRow(
   String id,
   String label, {
   bool current = false,
   bool? canView,
-  String? movedTo,
-  String? movedLabel,
-  bool canMove = false,
-  String? moveRefusal,
-  String? moveWarning,
+  ContextMoveView movement = const ContextMoveViewRefused(
+    reason: "can't move yet",
+  ),
   bool canDiscardMove = false,
 }) => ContextRow(
   contextId: id,
   label: label,
   current: current,
-  movedToSessionId: movedTo,
-  movedLabel: movedLabel,
-  canSwitch: !current && movedTo == null,
+  canSwitch: !current && movement is! ContextMoveViewMoved,
   canView: canView ?? !current,
-  canMove: canMove,
-  moveRefusal: moveRefusal,
-  moveWarning: moveWarning,
+  movement: movement,
   canDiscardMove: canDiscardMove,
 );
 
@@ -506,10 +528,10 @@ const _badges = {
 };
 
 /// A page whose agent waits on [approval].
-FakeSession asking(SessionApprovalView approval) =>
+FakeSession asking(ApprovalPromptView approval) =>
     FakeSession(ask: AskViewApproval(approval: approval));
 
-SessionApprovalView approvalWith({
+ApprovalPromptView approvalWith({
   String? from,
   String? callKey,
   String tool = 'Bash',
@@ -521,7 +543,7 @@ SessionApprovalView approvalWith({
   List<String> rules = const [],
   List<List<String>> commands = const [],
   GivenAnswerView? answer,
-}) => SessionApprovalView(
+}) => ApprovalPromptView(
   approvalId: 'a1',
   from: from,
   callKey: callKey,
@@ -533,30 +555,37 @@ SessionApprovalView approvalWith({
   lost: lost,
   canAnswer: answer == null,
   rules: rules,
-  alwaysLabel: switch (rules) {
+  always: switch (rules) {
     [] => null,
-    [final rule] => 'Always allow $rule',
-    _ => 'Always allow…',
+    [final rule] => AlwaysAllowView(
+      label: 'Always allow $rule',
+      rule: AlwaysRule.one,
+    ),
+    _ => const AlwaysAllowView(label: 'Always allow…', rule: AlwaysRule.pick),
   },
   commands: commands,
   answer: answer,
 );
 
 /// The session's own view on [view], with Shell and Screen offered as the
-/// server's; Shell too while it is on, as Rust does.
+/// server's; Shell too while it is on, as Rust does. Chat alone has no tabs,
+/// as Rust sends none.
 ShownViewSession tabsWith({
   SessionViewKind view = SessionViewKind.chat,
   bool shell = false,
   bool screen = false,
-}) => ShownViewSession(
-  view: view,
-  tabs: [
-    const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
-    if (shell || view == SessionViewKind.shell)
-      const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
-    if (screen) const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
-  ],
-);
+}) {
+  final withShell = shell || view == SessionViewKind.shell;
+  return ShownViewSession(
+    view: view,
+    tabs: [
+      if (withShell || screen)
+        const ViewTab(kind: SessionViewKind.chat, label: 'Chat'),
+      if (withShell) const ViewTab(kind: SessionViewKind.shell, label: 'Shell'),
+      if (screen) const ViewTab(kind: SessionViewKind.screen, label: 'Screen'),
+    ],
+  );
+}
 
 /// A subagent's own view, headed by [header].
 ShownViewSubagent shownSubagent(SubagentHeaderView header) =>
@@ -587,6 +616,7 @@ Future<FakeSession> pumpSession(
   VoidCallback? onDetails,
   VoidCallback? onWorkdir,
   void Function(BlobTargetView target)? onCrop,
+  Future<void> Function(String source)? openText,
 }) async {
   final from =
       session ??
@@ -623,6 +653,7 @@ Future<FakeSession> pumpSession(
         onDetails: onDetails ?? () {},
         onWorkdir: onWorkdir ?? () {},
         onCrop: onCrop ?? (_) {},
+        openText: openText ?? (_) async {},
       ),
     ),
   );

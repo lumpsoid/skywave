@@ -28,25 +28,25 @@ impl PageIntent for SessionInfoIntent {
 /// Answers one session info intent with the page's screen, or why there is
 /// none. Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut SessionInfoPage,
     intent: SessionInfoIntent,
     clock: Clock,
 ) -> Vec<Out> {
-    let modules = modules(shared);
     let screen = match intent {
         SessionInfoIntent::Open {
             epoch: _,
             visit,
             session_id,
-        } => intents::id("session", &session_id)
-            .and_then(|session| clock.run(|now| page.open(visit, session, modules, now).map(Some))),
+        } => intents::id("session", &session_id).and_then(|session| {
+            clock.run(|now| page.open(visit, session, modules(shared), now).map(Some))
+        }),
         SessionInfoIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
         SessionInfoIntent::RefreshLimits => {
-            clock.run(|now| page.refresh_limits(modules, now).transpose())
+            clock.run(|now| page.refresh_limits(modules(shared), now).transpose())
         }
     };
     answer(screen).into_iter().collect()
@@ -59,12 +59,14 @@ pub(crate) fn refresh(shared: &Shared, page: &mut SessionInfoPage, clock: Clock)
         return None;
     }
     answer(clock.run(|now| -> Result<_, SessionInfoPageError> {
-        page.synced(modules(shared), now).transpose()
+        page.synced(&shared.core, now).transpose()
     }))
 }
 
-fn modules(shared: &Shared) -> SessionInfoModules<'_> {
-    SessionInfoModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> SessionInfoModules<'_> {
+    SessionInfoModules {
+        core: &mut shared.core,
+    }
 }
 
 fn answer(screen: Result<Option<SessionInfoScreen>, String>) -> Option<Out> {
@@ -128,7 +130,7 @@ mod tests {
     };
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
-    use super::super::{ClockError, Request, Worker};
+    use super::super::{ClockError, Request, WallClock, Worker};
     use super::*;
     use crate::signals::UsageLimitsIntent;
 
@@ -301,7 +303,7 @@ mod tests {
             failed("not a session id: \"s1\"".into())
         );
 
-        let mut worker = Replica::new().worker(Clock(|| Err(ClockError)));
+        let mut worker = Replica::new().worker(WallClock(|| Err(ClockError)));
         assert_eq!(
             answer(&mut worker, open(SessionId::new())),
             failed(ClockError.to_string())

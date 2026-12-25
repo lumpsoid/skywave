@@ -1,17 +1,22 @@
 //! The engine-side API of the core: what the sync engine is asked to do, and
-//! how what it brings is written. Heads never use it (D2).
+//! how what it brings is written. Heads never use it (D2): outside the crate
+//! [`Seam`] exists only under `fakes`, for tests that play the engine.
 //!
 //! Work flows out as [`Request`]s on one channel ([`Seam::take_requests`]).
-//! Results come back as [`SyncReport`](crate::SyncReport)s, which the
+//! Work for the replica's owner alone (the outbox's next command, a step of
+//! reading or reclaiming this device's storage) skips the engine: it goes
+//! straight to the owner as an [`OwnerRequest`]. Results come back as [`SyncReport`](crate::SyncReport)s, which the
 //! replica's owner ([`SyncInbox`](crate::SyncInbox)) writes through the
 //! [`Seam`] methods, each of which persists first, then updates the model and
-//! pushes a new snapshot. The engine and its tasks keep no [`Seam`].
+//! counts a change ([`Core::changes`](crate::Core::changes)). The engine and
+//! its tasks keep no [`Seam`].
 
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(any(test, feature = "fakes"))]
 use std::sync::mpsc::Receiver;
 
 use chrono::Utc;
@@ -23,19 +28,18 @@ use skywave_proto::{
 
 use crate::attachment::{AttachSource, attachment_path};
 use crate::blobs::{blob_dir, remove_all_blob_files, remove_blob_files, sweep_blob_files};
-use crate::client::{Core, CoreError, State, lock};
-use crate::engine::downloads::Queue;
+use crate::client::{Asks, Core, CoreError, State, lock};
+use crate::engine::downloads::BlobQueue;
 use crate::engine::outbox::{LogSays, log_says};
 use crate::engine::projection::blob_refs;
-use crate::engine::search::Query;
 use crate::identity::{PairedCredentials, Pairing};
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
     OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
 };
-use crate::searcher::Searcher;
-use crate::store::{Applied, DeviceReader, LogCheck, Reclaim, StoreError};
+use crate::pairing::PairUri;
+use crate::store::{Applied, DeviceScanStep, LogCheck, StoreError};
 use crate::sync_messages::{BlobAnswer, ConnectionId, LinkOrder};
 use crate::transport::TransportError;
 use crate::view::{
@@ -48,20 +52,15 @@ use crate::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 /// caused it is persisted.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    /// Pair with the server at `address`, verifying its certificate against
-    /// `fingerprint`. Answer with [`SyncReport::Pairing`].
+    /// Pair with the server at the link's address, verifying its
+    /// certificate against its fingerprint. Answer with
+    /// [`SyncReport::Pairing`].
     ///
     /// [`SyncReport::Pairing`]: crate::SyncReport::Pairing
-    Pair {
-        address: ServerAddress,
-        code: String,
-        fingerprint: String,
-    },
+    Pair(PairUri),
     /// A (new) pairing is in place, or its address changed, or a refused
     /// link is to be tried again: (re)connect to this server.
     Connect(LinkServer),
-    /// A command was queued; the sender should drain the outbox.
-    OutboxChanged,
     /// A draft gained images: the stager should upload the ones the server
     /// lacks.
     DraftImagesChanged,
@@ -112,23 +111,11 @@ pub enum Request {
     /// [`STORAGE_TIMEOUT`](crate::STORAGE_TIMEOUT). Reported as a
     /// `SyncReport::Answer` to `req`, written by [`Seam::storage_reported`].
     Storage { req: u64 },
-    /// Read this device's storage report (what its replica, blobs and
-    /// attachments take on its disk), for the storage screen, off the state
-    /// lock. Needs no server. Reported as a `SyncReport::Answer` to `req`,
-    /// written by [`Seam::device_storage_read`].
-    DeviceStorage { req: u64 },
     /// Ask the server to compact its database and report its storage, for the
     /// storage screen, within [`RECLAIM_TIMEOUT`](crate::RECLAIM_TIMEOUT).
     /// Reported as a `SyncReport::Answer` to `req`, written by
     /// [`Seam::storage_reclaimed`].
     ReclaimStorage { req: u64 },
-    /// Give a few of this device's database's free pages back to the disk, and
-    /// so on until none is left ([`Seam::reclaim_step`]), then read this
-    /// device's storage again. Needs no server. Each step goes back to the
-    /// replica's owner, behind what else it has to do, as
-    /// [`SyncReport::ReclaimDeviceSpace`](crate::SyncReport::ReclaimDeviceSpace),
-    /// naming `req`.
-    ReclaimDeviceStorage { req: u64 },
     /// Ask the server for its worktree list, for the worktrees page, within
     /// [`WORKTREES_TIMEOUT`](crate::WORKTREES_TIMEOUT). Reported as a
     /// `SyncReport::Answer` to `req`, which goes to the page and is not
@@ -178,15 +165,6 @@ pub enum Request {
         index: Arc<LineIndex>,
         window: Range<u32>,
     },
-    /// Search every session for `query`, or only `scope`, for the search page,
-    /// off the owner's thread: it reads whole histories. Needs no server.
-    /// Reported as a `SyncReport::Answer` to `req`, which goes to the page and
-    /// is not stored.
-    Search {
-        req: u64,
-        query: Query,
-        scope: Option<SessionId>,
-    },
     /// Store what `source` names for a draft to carry
     /// ([`attach`](crate::attachment::attach)), for the session page, off the
     /// owner's thread: an image is decoded and shrunk. Needs no server. Reported
@@ -203,7 +181,52 @@ pub enum Request {
     DiscardRecording(PathBuf),
 }
 
+/// Work the core asks of the replica's owner: told to it directly, never
+/// through the engine, so the owner takes it on its own thread behind what
+/// is queued there. Sent only after the action that caused it is persisted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerRequest {
+    /// A command was queued or taken back: hand the engine the next one
+    /// ([`SyncInbox::serve`](crate::SyncInbox::serve)).
+    OutboxChanged,
+    /// Take the next step of reading this device's storage report (what its
+    /// replica, blobs and attachments take on its disk), for the storage
+    /// screen ([`Seam::device_storage_step`]). Each step asks for the next
+    /// the same way, so what else the owner has to do goes in between.
+    DeviceStorage { req: u64 },
+    /// Give a few of this device's database's free pages back to the disk,
+    /// and so on until none is left ([`Core::reclaim_step`]), then read this
+    /// device's storage again, a step at a time like `DeviceStorage`.
+    ReclaimDeviceStorage { req: u64 },
+}
+
+/// What a change asks for once it is committed: work for the engine, or for
+/// the replica's owner.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    /// Goes to the engine's queue ([`Core::open`]'s `requests`).
+    Engine(Request),
+    /// Goes to the replica's owner ([`Core::open`]'s `owner`).
+    Owner(OwnerRequest),
+}
+
+impl From<Request> for Ask {
+    fn from(request: Request) -> Ask {
+        Ask::Engine(request)
+    }
+}
+
+impl From<OwnerRequest> for Ask {
+    fn from(request: OwnerRequest) -> Ask {
+        Ask::Owner(request)
+    }
+}
+
 /// Engine-side handle to a [`Core`]; see the module docs.
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 #[derive(Clone)]
 pub struct Seam {
     pub(crate) core: Core,
@@ -230,13 +253,13 @@ pub struct EngineStart {
     /// The paired server; `None` before pairing.
     pub server: Option<LinkServer>,
     /// The blobs to download.
-    pub downloads: Queue,
-    /// Reads this device's storage report ([`Request::DeviceStorage`]).
-    pub device: DeviceReader,
-    /// Searches the sessions ([`Request::Search`]).
-    pub searcher: Searcher,
+    pub downloads: BlobQueue,
 }
 
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
 impl Seam {
     pub(crate) fn new(core: Core) -> Seam {
         Seam { core, epoch: None }
@@ -252,25 +275,18 @@ impl Seam {
         let downloads = match read {
             Ok((settings, blobs, crops)) => {
                 sweep_blob_files(&self.data_dir(), &blobs);
-                Queue::restored(settings.blob_policy, &blobs, &crops)
+                BlobQueue::restored(settings.blob_policy, &blobs, &crops)
             }
             Err(error) => {
                 tracing::warn!(%error, "cannot read blobs; none queued");
-                Queue::default()
+                BlobQueue::default()
             }
         };
         EngineStart {
             data_dir: self.data_dir(),
             server: self.link_server(),
             downloads,
-            device: self.device_reader(),
-            searcher: self.core.searcher(),
         }
-    }
-
-    /// What reads this device's storage report off the owner's thread.
-    pub fn device_reader(&self) -> DeviceReader {
-        self.with_state(|state| state.store.device_reader(&self.data_dir()))
     }
 
     /// The server a link would connect to now; `None` before pairing.
@@ -306,8 +322,17 @@ impl Seam {
     }
 
     /// The request channel. There is one receiver; later calls get `None`.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn take_requests(&self) -> Option<Receiver<Request>> {
         lock(&self.core.shared.request_rx).take()
+    }
+
+    /// A detached core's channel of what it asks of the replica's owner
+    /// ([`Core::open_detached`]). There is one receiver; later calls, and a
+    /// core with an owner, get `None`.
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn take_owner_requests(&self) -> Option<Receiver<OwnerRequest>> {
+        lock(&self.core.shared.owner_rx).take()
     }
 
     /// The core's data directory, e.g. for blob files.
@@ -317,6 +342,7 @@ impl Seam {
 
     /// The device's pairing — its identity and the server's addresses —
     /// `None` before pairing.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn pairing(&self) -> Option<Arc<Pairing>> {
         self.with_state(|state| state.pairing.clone())
     }
@@ -353,6 +379,7 @@ impl Seam {
     }
 
     /// One blob, `None` if no event references it.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn blob(&self, id: BlobId) -> Result<Option<BlobRecord>, CoreError> {
         Ok(self.with_state(|state| state.store.blob(id))?)
     }
@@ -454,7 +481,7 @@ impl Seam {
         let now = Utc::now();
         let data_dir = self.data_dir();
         // Before the state lock: copying and syncing a local image takes
-        // long enough to hold off every dispatch and snapshot.
+        // long enough to hold off every dispatch and read.
         let mut candidates = own_image_candidates(&data_dir, batch);
         if !candidates.is_empty() {
             // Only a blob this batch registers can use its file: skip the ones
@@ -797,7 +824,7 @@ impl Seam {
             .unwrap_or_else(|never| match never {});
     }
 
-    /// The answer to [`Request::DeviceStorage`] `req`. Kept in memory only;
+    /// The answer to [`OwnerRequest::DeviceStorage`] `req`. Kept in memory only;
     /// an answer to an older request than the latest is ignored.
     pub fn device_storage_read(&self, req: u64, result: Result<DeviceStorage, String>) {
         self.core
@@ -809,7 +836,31 @@ impl Seam {
             .unwrap_or_else(|never| match never {});
     }
 
-    /// The reclaim [`Request::ReclaimDeviceStorage`] `req` could not go on.
+    /// Takes one step of reading this device's report for `req`
+    /// ([`Store::device_scan_step`](crate::Store::device_scan_step)), then
+    /// asks for the next, or shows the report once it is read. A step for an
+    /// older request than the latest does nothing.
+    pub fn device_storage_step(&self, req: u64) {
+        let data_dir = self.data_dir();
+        let step = self.with_state(|state| {
+            let scan = state.model.device_scan(req)?;
+            Some(state.store.device_scan_step(&data_dir, scan))
+        });
+        let result = match step {
+            None => return,
+            Some(Ok(DeviceScanStep::More)) => {
+                return self
+                    .core
+                    .shared
+                    .ask(OwnerRequest::DeviceStorage { req }.into());
+            }
+            Some(Ok(DeviceScanStep::Done(report))) => Ok(report),
+            Some(Err(error)) => Err(error.to_string()),
+        };
+        self.device_storage_read(req, result);
+    }
+
+    /// The reclaim [`OwnerRequest::ReclaimDeviceStorage`] `req` could not go on.
     /// Kept in memory only; one older than the latest device request is
     /// ignored.
     pub fn device_reclaim_failed(&self, req: u64, error: String) {
@@ -820,19 +871,6 @@ impl Seam {
                 Ok(())
             })
             .unwrap_or_else(|never| match never {});
-    }
-
-    /// Gives a few of this device's database's free pages back to the disk for
-    /// the reclaim `req`, then asks the engine for the next step, or after the
-    /// last one for the report `req` waits on. The next step comes back
-    /// through the engine, so what else the owner has to do goes in between.
-    pub fn reclaim_step(&self, req: u64) -> Result<(), StoreError> {
-        let next = match self.with_state(|state| state.store.reclaim_step())? {
-            Reclaim::More => Request::ReclaimDeviceStorage { req },
-            Reclaim::Done => Request::DeviceStorage { req },
-        };
-        self.request(next);
-        Ok(())
     }
 
     /// The answer to [`Request::ReclaimStorage`] `req`. Kept in memory only;
@@ -1033,6 +1071,7 @@ impl Seam {
     }
 
     /// Download progress, completion or failure of a blob.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn blob_status(&self, id: BlobId, status: BlobStatus) -> Result<(), CoreError> {
         self.report_blob(id, None, status)
     }
@@ -1065,6 +1104,7 @@ impl Seam {
     /// The download of `id` was given up for `reason`: it is
     /// [`BlobStatus::Failed`], stored, so it stays so across restarts and
     /// shows the reason until it is asked for again.
+    #[cfg(any(test, feature = "fakes"))]
     pub fn blob_failed(&self, id: BlobId, reason: impl Into<String>) -> Result<(), CoreError> {
         let reason = reason.into();
         self.report_blob(id, None, BlobStatus::Failed { reason })
@@ -1112,7 +1152,7 @@ impl Seam {
     /// also on `Err` (`Shared::update`).
     fn update<R>(
         &self,
-        change: impl FnOnce(&mut State, &mut Vec<Request>) -> Result<R, CoreError>,
+        change: impl FnOnce(&mut State, &mut Asks) -> Result<R, CoreError>,
     ) -> Result<R, CoreError> {
         self.core.shared.update(|state, requests| {
             if !self.current(state) {
@@ -1280,7 +1320,7 @@ mod tests {
     #[test]
     fn a_failed_save_keeps_the_old_pairing_whole() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
         let old_address: ServerAddress = "old:7443".parse().unwrap();
@@ -1341,7 +1381,7 @@ mod tests {
             ],
             "the old pairing, bound to the replica as reset"
         );
-        let settings = |core: &Core| {
+        let settings = |core: &mut Core| {
             core.dispatch(Action::Navigate(Route::Settings)).unwrap();
             match core.screen() {
                 Screen::Settings(settings) => (settings.device_id, settings.server_address),
@@ -1349,13 +1389,13 @@ mod tests {
             }
         };
         let shown = (Some(old.device_id), Some(old_address));
-        assert_eq!(settings(&core), shown);
+        assert_eq!(settings(&mut core), shown);
 
         drop((core, seam));
         std::fs::remove_dir(&blocker).unwrap();
-        let core = Core::open_detached(dir.path()).unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
         assert_eq!(core.seam().pairing().as_deref(), Some(&expected));
-        assert_eq!(settings(&core), shown);
+        assert_eq!(settings(&mut core), shown);
     }
 
     #[test]

@@ -3,6 +3,13 @@
 //! in through `core.seam()`, and frames are checked on ratatui's
 //! `TestBackend`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -22,18 +29,21 @@ use skywave_proto::{
     SessionState as LogState, ShellEnd, ToolCall, ToolDisplay, ToolKind, ToolResult, TurnUsage,
     limits,
 };
-use skywave_replica::workdir::{WorkdirAnswer, WorkdirAsk};
 use skywave_replica::{
-    Action, ApprovalId, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core, Decision,
-    Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, PairedCredentials, PairedLink,
-    Request, Route, RunWhen, Screen, Seam, Seq, SessionId, TimelineItem, WorkdirPane,
+    Action, ApprovalId, Ask, BlobId, BlobPolicy, BlobStatus, CommandId, ComposerMode, Core,
+    Decision, Delivery, DeviceId, Draft, Effort, Entry, Link, LinkRejection, OwnerRequest, PairUri,
+    PairedCredentials, PairedLink, Request, Route, RunWhen, Screen, Seam, Seq, SessionId,
+    TimelineItem, WorkdirPane,
 };
+use skywave_replica::{WorkdirAnswer, WorkdirAsk};
 use skywave_tui::app::{Anchor, DRAFT_SAVE_AFTER, Field, PromptKind, READ_MARK_EVERY};
 use skywave_tui::clipboard::{self, Clip};
 use skywave_tui::ui;
 use skywave_tui::{App, Snapshot};
 
-const FP: &str = "ab:cd:ef";
+/// A well-formed fingerprint: the core parses it before the engine is asked.
+const FP: &str = "01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:\
+                  01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef";
 
 /// A core over a temp dir, the TUI over it, and the engine's side.
 struct Harness {
@@ -41,6 +51,7 @@ struct Harness {
     core: Core,
     seam: Seam,
     requests: Receiver<Request>,
+    owner: Receiver<OwnerRequest>,
     /// What [`Core::changes`] said when the app last read the core.
     changes: u64,
     app: App,
@@ -56,6 +67,7 @@ impl Harness {
         let core = Core::open_detached(dir.path()).unwrap();
         let seam = core.seam();
         let requests = seam.take_requests().unwrap();
+        let owner = seam.take_owner_requests().unwrap();
         let changes = core.changes();
         let t0 = Instant::now();
         let app = App::new(Snapshot::read(&core));
@@ -64,6 +76,7 @@ impl Harness {
             core,
             seam,
             requests,
+            owner,
             changes,
             app,
             t0,
@@ -90,7 +103,7 @@ impl Harness {
     fn idle_save(&mut self) {
         skywave_tui::save_draft(
             &mut self.app,
-            &self.core,
+            &mut self.core,
             Instant::now() + DRAFT_SAVE_AFTER,
             false,
         );
@@ -100,7 +113,7 @@ impl Harness {
     /// Makes every enqueue fail (`true`), as a full disk would, or work
     /// again.
     fn fail_enqueue(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
@@ -113,7 +126,7 @@ impl Harness {
     /// Makes every draft save fail (`true`), as a full disk would, or work
     /// again.
     fn fail_draft_save(&self, fail: bool) {
-        let db = self.dir.path().join(skywave_replica::store::DB_FILE);
+        let db = self.dir.path().join(skywave_replica::DB_FILE);
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.execute_batch(if fail {
             "CREATE TRIGGER full_drafts BEFORE INSERT ON drafts BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
@@ -147,7 +160,7 @@ impl Harness {
     fn sync(&mut self) {
         loop {
             skywave_tui::refresh(&mut self.app, &self.core, &mut self.changes);
-            skywave_tui::fetch_expanded(&mut self.app, &self.core);
+            skywave_tui::fetch_expanded(&mut self.app, &mut self.core);
             if self.core.changes() == self.changes {
                 return;
             }
@@ -161,7 +174,7 @@ impl Harness {
 
     /// A key press, handled as the event loop does.
     fn key_with(&mut self, key: KeyEvent) -> Option<Action> {
-        let action = skywave_tui::handle_key(&mut self.app, &self.core, key);
+        let action = skywave_tui::handle_key(&mut self.app, &mut self.core, key);
         self.sync();
         action
     }
@@ -194,8 +207,11 @@ impl Harness {
         self.key(KeyCode::Enter)
     }
 
-    fn drain_requests(&self) -> Vec<Request> {
-        self.requests.try_iter().collect()
+    /// What the core asked since the last call: of the engine, then of the
+    /// replica's owner.
+    fn drain_requests(&self) -> Vec<Ask> {
+        let engine = self.requests.try_iter().map(Ask::from);
+        engine.chain(self.owner.try_iter().map(Ask::from)).collect()
     }
 
     fn screen_at(&self, wall: DateTime<Utc>) -> String {
@@ -372,11 +388,11 @@ fn pairing_form_dispatches_pair_then_shows_progress_and_success() {
     assert_eq!(action, Some(expected));
     assert_eq!(
         h.drain_requests(),
-        vec![Request::Pair {
+        vec![Ask::Engine(Request::Pair(PairUri {
             address: "srv:7443".parse().unwrap(),
-            code: "ABCDE12345".into(),
-            fingerprint: FP.into(),
-        }]
+            code: "ABCDE12345".parse().unwrap(),
+            fingerprint: FP.parse().unwrap(),
+        }))]
     );
     assert_contains(&h.screen(), "Pairing with srv:7443…");
 
@@ -589,7 +605,7 @@ fn reconnecting_banner_counts_queued_commands_and_down_to_the_retry() {
     // Ctrl-R asks the engine to stop waiting.
     h.drain_requests();
     assert_eq!(h.key_with(ctrl('r')), Some(Action::RetryNow));
-    assert_eq!(h.drain_requests(), vec![Request::RetryNow]);
+    assert_eq!(h.drain_requests(), vec![Request::RetryNow.into()]);
 
     // A new attempt counts down to its own deadline.
     let later = t0 + TimeDelta::seconds(10);
@@ -646,7 +662,7 @@ fn settings_change_the_server_address_without_re_pairing() {
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
     let requests = h.drain_requests();
     assert!(
-        matches!(requests[..], [Request::Connect(_)]),
+        matches!(requests[..], [Ask::Engine(Request::Connect(_))]),
         "{requests:?}"
     );
     let screen = h.screen();
@@ -730,7 +746,7 @@ fn identity_faults_get_the_re_pair_screen_saying_why() {
     assert_eq!(h.key_with(ctrl('r')), Some(Action::RetryNow));
     let requests = h.drain_requests();
     assert!(
-        matches!(requests[..], [Request::Connect(_)]),
+        matches!(requests[..], [Ask::Engine(Request::Connect(_))]),
         "{requests:?}"
     );
 
@@ -1010,10 +1026,10 @@ fn settings_toggle_the_blob_policy_through_the_core() {
     );
     assert_eq!(
         h.drain_requests(),
-        vec![Request::BlobPolicyChanged {
+        vec![Ask::Engine(Request::BlobPolicyChanged {
             policy: BlobPolicy::Eager,
             blobs: Vec::new(),
-        }]
+        })]
     );
     assert_contains(&h.screen(), "(•) Eager");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -1206,7 +1222,7 @@ fn create_session_goes_from_queued_to_the_real_row() {
         create_asked(h.key(KeyCode::Enter)),
         Some(("/srv/new".into(), None, None))
     );
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
     // The create opened its session's page; back to the list to read its row.
     h.core
@@ -1446,7 +1462,7 @@ fn list_dirs_request(h: &Harness) -> (u64, String) {
         .drain_requests()
         .into_iter()
         .filter_map(|request| match request {
-            Request::ListDirs { req, dir } => Some((req, dir)),
+            Ask::Engine(Request::ListDirs { req, dir }) => Some((req, dir)),
             _ => None,
         });
     match listings.next_back() {
@@ -1568,7 +1584,7 @@ fn pasting_an_outside_conversation_asks_the_workdir_then_the_id() {
             None
         ))
     );
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
     assert!(h.app.ui().prompt.is_none(), "the prompt closes");
     // The create opened its session's page; back to the list, where the
     // prompt was.
@@ -1608,7 +1624,7 @@ fn open_conversations(h: &mut Harness) -> u64 {
     assert_eq!(h.key(KeyCode::Char('c')), Some(Action::ListConversations));
     assert!(h.app.conversation_picker().is_some(), "the picker opens");
     match h.drain_requests().as_slice() {
-        [Request::ListConversations { req }] => *req,
+        [Ask::Engine(Request::ListConversations { req })] => *req,
         other => panic!("expected one conversations request, got {other:?}"),
     }
 }
@@ -1683,7 +1699,7 @@ fn c_lists_the_servers_conversations_and_enter_continues_one() {
         Some(("/srv/web".into(), Some("c-old".into()), None))
     );
     assert!(h.app.conversation_picker().is_none(), "the core closes it");
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
 
     // The pick opened the new session's page; back to the list for its row.
     h.core
@@ -1813,7 +1829,7 @@ fn the_picker_says_when_it_cannot_list() {
     );
     // `r` asks again; an empty answer says so.
     assert_eq!(h.key(KeyCode::Char('r')), Some(Action::ListConversations));
-    let [Request::ListConversations { req }] = h.drain_requests()[..] else {
+    let [Ask::Engine(Request::ListConversations { req })] = h.drain_requests()[..] else {
         panic!("expected a new conversations request");
     };
     answer_conversations(&mut h, req, Vec::new());
@@ -2181,7 +2197,7 @@ fn own_messages_show_their_delivery_state() {
             text: "q? line one\nline two".into(),
         })
     );
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
     assert_eq!(h.app.composer().unwrap().text(), "", "sent drafts clear");
     let command = last_command(&h);
     let screen = h.screen();
@@ -2469,7 +2485,10 @@ fn a_long_message_shows_its_head_and_expands_to_its_whole() {
         h.key(KeyCode::Char('y')),
         Some(Action::DownloadBlob(blob_id))
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     assert_eq!(h.key(KeyCode::Enter), None, "already asked for");
     let dir = tempfile::tempdir().unwrap();
     downloaded(
@@ -3742,7 +3761,10 @@ fn tool_output_expands_through_every_blob_state() {
         h.key(KeyCode::Char('d')),
         Some(Action::DownloadBlob(blob_id))
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     // Until a worker takes it, it says it is waiting; neither expanding nor
     // `d` asks again.
     assert_contains(&h.screen(), "│ … full 9.8 KiB · requested ");
@@ -3763,7 +3785,10 @@ fn tool_output_expands_through_every_blob_state() {
         h.key(KeyCode::Char('d')),
         Some(Action::DownloadBlob(blob_id))
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     assert_contains(&h.screen(), "│ requested · waiting for a slot · 9.8 KiB");
 
     h.seam.set_link(PairedLink::Online { latency_ms: 20 });
@@ -4085,7 +4110,7 @@ fn drafts_survive_leaving_the_session() {
 /// `after` the harness's start.
 fn look(h: &mut Harness, after: Duration) -> String {
     let screen = h.screen();
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0 + after, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0 + after, false);
     h.sync();
     screen
 }
@@ -4250,7 +4275,7 @@ fn shutting_down_saves_the_draft() {
     assert_eq!(h.core_draft(), None, "nothing saved before the exit");
     assert!(!h.app.ui().quit);
 
-    skywave_tui::shut_down(&mut h.app, &h.core);
+    skywave_tui::shut_down(&mut h.app, &mut h.core);
     h.sync();
     assert_eq!(h.core_draft().map(|d| d.text), Some("cut off".into()));
     let mut h = h.restart();
@@ -4358,7 +4383,7 @@ fn a_message_over_the_cap_is_refused_before_queuing() {
         h.key(KeyCode::Enter),
         Some(Action::SendMessage { text, .. }) if text == long
     ));
-    assert_eq!(h.drain_requests(), vec![Request::OutboxChanged]);
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::OutboxChanged.into()]);
 }
 
 #[test]
@@ -4367,7 +4392,7 @@ fn failed_draft_save_is_retried_on_the_idle_cadence() {
     h.type_text("abc");
     h.fail_draft_save(true);
     let t = Instant::now() + DRAFT_SAVE_AFTER;
-    skywave_tui::save_draft(&mut h.app, &h.core, t, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, t, false);
     h.sync();
     assert!(h.app.ui().error.is_some());
     assert_eq!(h.core_draft(), None);
@@ -4380,13 +4405,13 @@ fn failed_draft_save_is_retried_on_the_idle_cadence() {
 
     // Failing again pushes the next try one more cadence out.
     let t2 = t + DRAFT_SAVE_AFTER;
-    skywave_tui::save_draft(&mut h.app, &h.core, t2, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, t2, false);
     assert_eq!(h.app.draft_due_in(t2), Some(DRAFT_SAVE_AFTER));
 
     // Once saving works, the retry saves and the draft is clean.
     h.fail_draft_save(false);
     let t3 = t2 + DRAFT_SAVE_AFTER;
-    skywave_tui::save_draft(&mut h.app, &h.core, t3, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, t3, false);
     h.sync();
     assert_eq!(
         h.core_draft(),
@@ -4423,7 +4448,7 @@ fn edit_during_a_draft_save_is_not_lost() {
     assert!(h.app.draft_due_in(Instant::now()).unwrap() <= DRAFT_SAVE_AFTER);
 
     h.fail_draft_save(false);
-    skywave_tui::save_draft(&mut h.app, &h.core, later, false);
+    skywave_tui::save_draft(&mut h.app, &mut h.core, later, false);
     h.sync();
     assert_eq!(h.core_draft().map(|d| d.text), Some("abcd".into()));
     assert_eq!(h.app.draft_due_in(later), None);
@@ -4651,7 +4676,7 @@ fn storage_asks_the_server_and_lists_what_takes_the_most() {
     // The screen also asks for this device's report: pick the server's out.
     let requests = h.drain_requests();
     let req = requests.iter().find_map(|request| match request {
-        Request::Storage { req } => Some(*req),
+        Ask::Engine(Request::Storage { req }) => Some(*req),
         _ => None,
     });
     let req = req.unwrap_or_else(|| panic!("expected a storage request, got {requests:?}"));
@@ -4702,7 +4727,7 @@ fn storage_asks_the_server_and_lists_what_takes_the_most() {
     assert!(
         h.drain_requests()
             .iter()
-            .any(|request| matches!(request, Request::Storage { .. }))
+            .any(|request| matches!(request, Ask::Engine(Request::Storage { .. })))
     );
     assert_contains(&h.screen(), "Refreshing…");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -4717,7 +4742,7 @@ fn usage_limits_are_asked_once_kept_and_refreshed_on_r() {
         Some(Action::Navigate(Route::UsageLimits))
     );
     let req = match h.drain_requests().as_slice() {
-        [Request::UsageLimits { req }] => *req,
+        [Ask::Engine(Request::UsageLimits { req })] => *req,
         other => panic!("expected one usage limits request, got {other:?}"),
     };
     assert_contains(&h.screen(), "Asking the agent…");
@@ -4758,7 +4783,7 @@ fn usage_limits_are_asked_once_kept_and_refreshed_on_r() {
     assert_eq!(h.key(KeyCode::Char('r')), Some(Action::RefreshUsageLimits));
     assert!(matches!(
         h.drain_requests().as_slice(),
-        [Request::UsageLimits { .. }]
+        [Ask::Engine(Request::UsageLimits { .. })]
     ));
     assert_contains(&h.screen(), "Refreshing…");
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -4776,7 +4801,7 @@ fn the_session_info_page_shows_the_session_its_usage_and_its_subagents() {
     );
     assert!(matches!(
         h.drain_requests().as_slice(),
-        [Request::UsageLimits { .. }]
+        [Ask::Engine(Request::UsageLimits { .. })]
     ));
     let screen = h.screen();
     assert_contains(&screen, "Workdir  /srv/work");
@@ -5912,7 +5937,10 @@ fn a_call_revealed_before_its_result_downloads_the_output_when_it_comes() {
             event(id, 2, EventKind::ToolResult(done)),
         ],
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     let screen = h.screen();
     assert!(!screen.contains("not downloaded"), "{screen}");
     assert_contains(&screen, "requested");
@@ -5938,12 +5966,12 @@ fn v_keeps_following_when_the_call_fits_at_the_bottom() {
     assert_eq!(h.key(KeyCode::Char('v')), None);
     // As the main loop does: a read mark before the expanded frame is
     // drawn decides nothing yet.
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0, false);
     let screen = h.screen();
     assert_contains(&screen, ">       ± Edit src/lib.rs");
     assert_contains(&screen, "│ +added 3");
     assert!(!screen.contains("scrolled back"), "{screen}");
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0, false);
     assert_eq!(scroll(&h), None);
     assert_eq!(selected(&h), Some(ItemKey::Logged(seq)));
 
@@ -5970,7 +5998,7 @@ fn v_pins_the_call_when_it_is_off_screen() {
     let screen = h.screen();
     assert_contains(screen.lines().nth(3).unwrap(), "> 12:01 ± Edit src/lib.rs");
     assert_contains(&screen, "scrolled back, End follows");
-    skywave_tui::mark_read(&mut h.app, &h.core, h.t0, false);
+    skywave_tui::mark_read(&mut h.app, &mut h.core, h.t0, false);
     assert_eq!(
         scroll(&h).map(|anchor| (anchor.key, anchor.offset)),
         Some((ItemKey::Logged(seq), 0))
@@ -7250,7 +7278,10 @@ fn y_on_undownloaded_blob_requests_it() {
         notice(&h).as_deref(),
         Some("downloading 1.2 MiB · press y again when it is here")
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("blob.part");
@@ -7828,7 +7859,10 @@ fn shift_d_confirms_and_removes_row() {
         h.key(KeyCode::Char('y')),
         Some(Action::DeleteSessionLocally { session_id: a })
     );
-    assert_eq!(h.drain_requests(), vec![Request::BlobsPurged(Vec::new())]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::BlobsPurged(Vec::new()).into()]
+    );
     let screen = h.screen();
     assert!(!screen.contains("/srv/a"), "{screen}");
     assert_contains(&screen, "Archived (1) · 0 active");
@@ -9341,7 +9375,10 @@ fn y_copies_a_runs_output_with_ansi_stripped() {
         notice(&h).as_deref(),
         Some("downloading 40 B · press y again when it is here")
     );
-    assert_eq!(h.drain_requests(), vec![Request::DownloadBlob(blob_id)]);
+    assert_eq!(
+        h.drain_requests(),
+        vec![Request::DownloadBlob(blob_id).into()]
+    );
     // On its way: asked for once only.
     assert_eq!(h.key(KeyCode::Char('y')), None);
     assert_eq!(clip(&h), None);
@@ -9563,7 +9600,7 @@ fn workdir_asked(h: &Harness) -> (u64, WorkdirAsk) {
         .drain_requests()
         .into_iter()
         .filter_map(|request| match request {
-            Request::Workdir { req, ask } => Some((req, ask)),
+            Ask::Engine(Request::Workdir { req, ask }) => Some((req, ask)),
             _ => None,
         })
         .collect();
@@ -9859,7 +9896,7 @@ fn workdir_tab_to_files_and_into_a_directory_and_a_file() {
     assert!(
         !h.drain_requests()
             .iter()
-            .any(|r| matches!(r, Request::Workdir { .. })),
+            .any(|r| matches!(r, Ask::Engine(Request::Workdir { .. }))),
         "stored reads show without asking again"
     );
     assert_eq!(h.key(KeyCode::Esc), Some(Action::Back));
@@ -9989,7 +10026,7 @@ fn x_still_denies_and_shift_c_still_opens_contexts() {
 /// The id of the line count the crop page asked for.
 fn count_request(h: &Harness) -> u64 {
     match h.drain_requests().as_slice() {
-        [Request::IndexLines { req, .. }] => *req,
+        [Ask::Engine(Request::IndexLines { req, .. })] => *req,
         other => panic!("expected one line count, got {other:?}"),
     }
 }
@@ -10106,7 +10143,7 @@ fn storage_rows_move_with_j_k_and_act_on_their_blob() {
     // The screen also asks for this device's report: pick the server's out.
     let requests = h.drain_requests();
     let req = requests.iter().find_map(|request| match request {
-        Request::Storage { req } => Some(*req),
+        Ask::Engine(Request::Storage { req }) => Some(*req),
         _ => None,
     });
     let req = req.unwrap_or_else(|| panic!("expected a storage request, got {requests:?}"));

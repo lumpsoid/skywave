@@ -9,7 +9,7 @@ use std::io;
 use std::sync::mpsc::Sender;
 
 /// Stops forwarding when closed.
-pub struct Forwarding {
+pub(crate) struct Forwarding {
     #[cfg(unix)]
     handle: signal_hook::iterator::Handle,
 }
@@ -17,7 +17,7 @@ pub struct Forwarding {
 impl Forwarding {
     /// Stops the forwarding thread. The handlers stay installed: one more
     /// signal is swallowed, a second ends the process.
-    pub fn close(self) {
+    pub(crate) fn close(self) {
         #[cfg(unix)]
         self.handle.close();
     }
@@ -26,7 +26,7 @@ impl Forwarding {
 /// Sends `msg()` on `tx` for every SIGHUP, SIGTERM and SIGINT, from a
 /// thread of its own.
 #[cfg(unix)]
-pub fn forward<M: Send + 'static>(tx: Sender<M>, msg: fn() -> M) -> io::Result<Forwarding> {
+pub(crate) fn forward<M: Send + 'static>(tx: Sender<M>, msg: fn() -> M) -> io::Result<Forwarding> {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 

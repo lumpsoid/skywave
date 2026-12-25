@@ -8,36 +8,36 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use skywave_present::blob_actions::{
-    BlobAction, BlobTarget, delete_confirmation, entry_target, pending_note,
-};
+use skywave_present::blob_actions::entry_target;
 use skywave_present::format::{
     IMPORTED_MARK, adopted_line, agent_setting_line, agent_version_line, answer_words, asked_by,
     bytes, change_state_label, compaction_line, context_moved_line, context_started_line,
-    context_switched_line, decision_label, delivery_label, dollars, download_state, fail_reason,
+    context_switched_line, decision_label, delivery_label, dollars, fail_reason,
     import_finished_line, moved_from_line, outgoing_label, pending_change_line,
     safety_approval_label, session_created_line, subagent_status, took_label, turn_time,
 };
 use skywave_present::markdown as md;
 use skywave_present::sections::{
-    ItemKey, LineStyle as PresentLineStyle, PREVIEW_LINES, Section, change_note, content_lines,
-    delivery, line_style, more_note, sections, selectable, unseen_blob,
+    ItemKey, LineStyle as PresentLineStyle, PREVIEW_LINES, Section, content_lines, delivery,
+    line_style, more_note, sections, selectable, unseen_blob,
 };
 use skywave_present::text::{clean_line, clean_text};
-use skywave_replica::attachment::attachment_path;
-use skywave_replica::model::{AttachedImage, OutboxFile};
+use skywave_replica::attachment_path;
 use skywave_replica::{
-    Answer, ApprovalStatus, AttachmentRefusal, BlobId, BlobState, BlobView, BodyFormat, CallId,
-    Decision, DeviceRef, Entry, FailReason, FullView, ImportedEntry, MessageImage, Outgoing,
-    PendingChange, PendingSession, QUESTION_TOOL, RuleSuggestion, SafetyJudgment, Seq, SessionId,
-    TimelineItem, ToolKind, ToolOutcome, ToolView, read_head,
+    Answer, ApprovalStatus, AttachmentRefusal, BlobId, BlobState, BodyFormat, CallId, Decision,
+    DeviceRef, Entry, FailReason, FullView, ImportedEntry, MessageImage, Outgoing, PendingChange,
+    PendingSession, QUESTION_TOOL, RuleSuggestion, SafetyJudgment, Seq, SessionId, TimelineItem,
+    ToolKind, ToolOutcome, ToolView, read_head,
 };
+use skywave_replica::{AttachedImage, OutboxFile};
+
+use crate::pieces::{BlobFacts, BlobTargetView, OutgoingState, OutgoingView};
 
 use super::model::{
-    BlobFacts, BlobStateKind, BlobTargetView, LineStyle, MarkdownAlign, MarkdownBlock,
-    MarkdownCell, MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile,
-    RowImage, RowKey, RowKind, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine,
-    SectionView, TimelineRow, ToolFacts, ToolKindView, ToolState,
+    CopyOffer, Fold, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind,
+    MarkdownRow, MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowOffers, SafetyFeedbackFacts,
+    SafetyJudgmentView, SectionFormat, SectionLine, SectionView, TakeBack, TimelineRow, ToolFacts,
+    ToolKindView, ToolState,
 };
 
 /// Most of a blob an expanded section shows.
@@ -45,9 +45,9 @@ pub(super) const SHOW_BYTES: u64 = 64 * 1024;
 /// Most lines of a blob an expanded section shows.
 pub(super) const SHOW_LINES: usize = 400;
 
-/// What expanded sections showed of downloaded blobs, by blob, so a file
-/// is read once and not on every snapshot. A downloaded blob's file does
-/// not change.
+/// What expanded sections show of downloaded blobs, by blob: read by
+/// [`BlobHeads::load`] before a screen, once, and only looked up while the
+/// rows are built. A downloaded blob's file does not change.
 #[derive(Debug, Default)]
 pub(super) struct BlobHeads {
     read: HashMap<BlobId, Result<Head, String>>,
@@ -62,27 +62,64 @@ struct Head {
 }
 
 impl BlobHeads {
-    fn get(&mut self, id: BlobId, path: &Path) -> Result<Head, String> {
-        self.read.entry(id).or_insert_with(|| read(path)).clone()
+    /// Reads the head of each downloaded blob of `item`'s sections not read
+    /// yet: what `item` shows expanded.
+    pub(super) fn load(&mut self, item: &TimelineItem) {
+        let TimelineItem::Logged { entry, .. } = item else {
+            return;
+        };
+        for section in sections(entry) {
+            if let Some(blob) = section.blob()
+                && let BlobState::Available { path } = &blob.state
+            {
+                self.read.entry(blob.id).or_insert_with(|| read(path));
+            }
+        }
+    }
+
+    /// The head of blob `id`, once [`BlobHeads::load`] read it.
+    fn get(&self, id: BlobId) -> Option<&Result<Head, String>> {
+        self.read.get(&id)
     }
 }
 
-/// Each shell call's rule candidates, by call, so its command is parsed once
-/// and not on every snapshot: rows are mapped on every publish, and parsing
-/// spawns a thread.
+/// Each shell call's rule candidates, by call: parsed by
+/// [`RuleCandidates::load`] before a screen, once, and only looked up while
+/// the rows are built, as parsing spawns a thread.
 #[derive(Debug, Default)]
 pub(super) struct RuleCandidates {
     by_call: HashMap<CallId, Vec<Vec<String>>>,
 }
 
 impl RuleCandidates {
-    /// The literal words of each simple command in `command`, the shell
-    /// command of call `call`.
-    fn get(&mut self, call: CallId, command: &str) -> Vec<Vec<String>> {
-        self.by_call
-            .entry(call)
-            .or_insert_with(|| skywave_safety::simple_commands(command))
-            .clone()
+    /// Parses the literal words of each simple command of `item`'s shell
+    /// call, unless it was parsed already; nothing for any other item.
+    pub(super) fn load(&mut self, item: &TimelineItem) {
+        let view = match item {
+            TimelineItem::Logged {
+                entry:
+                    Entry::Tool(view)
+                    | Entry::Imported {
+                        entry: ImportedEntry::Tool(view),
+                        ..
+                    },
+                ..
+            } => view,
+            TimelineItem::Logged { .. }
+            | TimelineItem::Pending { .. }
+            | TimelineItem::Change { .. } => return,
+        };
+        if let Some(command) = &view.shell {
+            self.by_call
+                .entry(view.call)
+                .or_insert_with(|| skywave_safety::simple_commands(command));
+        }
+    }
+
+    /// The rule candidates of call `call`, once [`RuleCandidates::load`]
+    /// parsed its command; none before.
+    fn get(&self, call: CallId) -> Vec<Vec<String>> {
+        self.by_call.get(&call).cloned().unwrap_or_default()
     }
 }
 
@@ -163,9 +200,15 @@ pub(super) fn creating_row(pending: &PendingSession) -> TimelineRow {
         selectable: false,
         expandable: false,
         expanded: false,
-        outgoing: Some(outgoing_view(&pending.outgoing)),
+        outgoing: Some(OutgoingView::of(&pending.outgoing)),
         delivery_label: None,
-        discardable: pending.discardable,
+        offers: RowOffers {
+            take_back: pending
+                .discardable
+                .then_some(TakeBack::Dismiss(pending.command_id)),
+            recreate: matches!(pending.outgoing, Outgoing::Failed(_)),
+            ..RowOffers::default()
+        },
         command_id: Some(pending.command_id),
         tool: None,
         sections: Vec::new(),
@@ -185,8 +228,8 @@ pub(super) fn row(
     item: &TimelineItem,
     session: SessionId,
     expanded: bool,
-    heads: &mut BlobHeads,
-    candidates: &mut RuleCandidates,
+    heads: &BlobHeads,
+    candidates: &RuleCandidates,
     data_dir: &Path,
 ) -> TimelineRow {
     let key = ItemKey::of(item);
@@ -209,7 +252,7 @@ pub(super) fn row(
         expanded: false,
         outgoing: None,
         delivery_label: delivery(item).map(|(o, d)| delivery_label(&d, &o)),
-        discardable: false,
+        offers: RowOffers::default(),
         command_id: None,
         tool: None,
         sections: Vec::new(),
@@ -234,8 +277,13 @@ pub(super) fn row(
             row.author = Some("you".to_owned());
             row.own = true;
             row.text = clean_text(text);
-            row.outgoing = Some(outgoing_view(outgoing));
-            row.discardable = *discardable;
+            row.outgoing = Some(OutgoingView::of(outgoing));
+            row.offers = RowOffers {
+                copy: row.selectable.then_some(CopyOffer::Text),
+                snippet: true,
+                take_back: discardable.then_some(TakeBack::Message(*command_id)),
+                ..RowOffers::default()
+            };
             row.images = images
                 .iter()
                 .map(|image| pending_image(image, data_dir))
@@ -267,9 +315,10 @@ pub(super) fn row(
             set(&mut row, kind, clean_line(&pending_change_line(change)));
             row.own = true;
             row.command_id = Some(*command_id);
-            row.discardable = *discardable;
+            // Selectable once it can be dismissed, but with nothing to copy.
+            row.offers.take_back = discardable.then_some(TakeBack::Dismiss(*command_id));
             row.outgoing = Some(match outgoing {
-                Some(outgoing) => outgoing_view(outgoing),
+                Some(outgoing) => OutgoingView::of(outgoing),
                 None => OutgoingView {
                     state: OutgoingState::Sending,
                     label: change_state_label(None),
@@ -294,7 +343,7 @@ pub(super) fn row(
             } else {
                 clean_line(&from.label())
             });
-            row.outgoing = outgoing.as_ref().map(outgoing_view);
+            row.outgoing = outgoing.as_ref().map(OutgoingView::of);
             row.images = images.iter().map(logged_image).collect();
         }
         Entry::AgentMessage { text, .. } => {
@@ -494,7 +543,22 @@ pub(super) fn row(
         .position(|section| !section.markdown.is_empty())
         .filter(|_| row.readable)
         .and_then(|at| u32::try_from(at).ok());
-    row.blob_target = entry_target(entry, session).as_ref().map(target_view);
+    row.blob_target = entry_target(entry, session)
+        .as_ref()
+        .map(BlobTargetView::of);
+    row.offers = RowOffers {
+        copy: row.selectable.then_some(match row.tool {
+            Some(_) => CopyOffer::Output,
+            None => CopyOffer::Text,
+        }),
+        copy_call: row.selectable && row.tool.is_some(),
+        snippet: row.kind == RowKind::UserMessage,
+        fold: row.expandable.then_some(match row.expanded {
+            true => Fold::Collapse,
+            false => Fold::Expand,
+        }),
+        ..RowOffers::default()
+    };
     row
 }
 
@@ -529,7 +593,7 @@ fn pending_file(file: &OutboxFile) -> RowFile {
 fn logged_image(image: &MessageImage) -> RowImage {
     match &image.content {
         FullView::Blob(blob) => {
-            let facts = blob_facts(blob);
+            let facts = BlobFacts::of(blob);
             RowImage {
                 blob_id: Some(facts.blob_id),
                 path: match &blob.state {
@@ -561,7 +625,7 @@ fn logged_image(image: &MessageImage) -> RowImage {
 /// A grouped call's head line.
 fn tool_facts(
     view: &ToolView,
-    candidates: &mut RuleCandidates,
+    candidates: &RuleCandidates,
     expanded: bool,
     entry: &Entry,
 ) -> ToolFacts {
@@ -590,7 +654,7 @@ fn tool_facts(
         None => (state, None),
     };
     let rule_candidates = match &view.shell {
-        Some(command) => candidates.get(view.call, command),
+        Some(_) => candidates.get(view.call),
         None => Vec::new(),
     };
     ToolFacts {
@@ -824,37 +888,27 @@ fn who(by: &DeviceRef) -> String {
     }
 }
 
-pub(super) fn outgoing_view(outgoing: &Outgoing) -> OutgoingView {
-    OutgoingView {
-        state: match outgoing {
-            Outgoing::Queued => OutgoingState::Queued,
-            Outgoing::Sending => OutgoingState::Sending,
-            Outgoing::Accepted(_) => OutgoingState::Accepted,
-            Outgoing::Failed(_) => OutgoingState::Failed,
-        },
-        label: outgoing_label(outgoing),
-    }
-}
-
 /// One section as shown: collapsed, its preview's head and what more
 /// there is; expanded, all of it (the blob's head once here). `None` for
 /// a collapsed section with nothing to show.
-fn section_view(section: &Section, expanded: bool, heads: &mut BlobHeads) -> Option<SectionView> {
+fn section_view(section: &Section, expanded: bool, heads: &BlobHeads) -> Option<SectionView> {
     let preview = content_lines(section.text);
     let mut note = None;
     let mut cut_short = false;
     let lines: Vec<String> = if expanded {
         match section.blob().map(|blob| (blob.id, &blob.state)) {
-            Some((id, BlobState::Available { path })) => match heads.get(id, path) {
-                Ok(head) => {
+            Some((id, BlobState::Available { .. })) => match heads.get(id) {
+                Some(Ok(head)) => {
                     cut_short = head.cut.is_some();
-                    note = head.cut;
-                    head.lines
+                    note.clone_from(&head.cut);
+                    head.lines.clone()
                 }
-                Err(err) => {
-                    note = Some(err);
+                Some(Err(err)) => {
+                    note = Some(err.clone());
                     preview.into_iter().map(clean_line).collect()
                 }
+                // Not read yet: shown as before it came.
+                None => preview.into_iter().map(clean_line).collect(),
             },
             // Where its download stands is the blob's label.
             Some(_) => preview.into_iter().map(clean_line).collect(),
@@ -940,7 +994,7 @@ fn view_of(
             .collect(),
         markdown: Vec::new(),
         note,
-        blob: section.blob().map(blob_facts),
+        blob: section.blob().map(BlobFacts::of),
         cut_short,
     }
 }
@@ -1006,60 +1060,12 @@ fn span(span: md::Span) -> MarkdownSpan {
     }
 }
 
-/// A section's blob with where its download stands ([`download_state`]):
-/// `not downloaded · 4.0 KiB`, `downloading · 1.0 KiB of 4.0 KiB (25%)`.
-pub(in crate::pages::session) fn blob_facts(blob: &BlobView) -> BlobFacts {
-    let state = match &blob.state {
-        BlobState::NotDownloaded { .. } => BlobStateKind::NotDownloaded,
-        BlobState::Requested { .. } => BlobStateKind::Requested,
-        BlobState::Downloading {
-            paused: Some(_), ..
-        } => BlobStateKind::Paused,
-        BlobState::Downloading { paused: None, .. } => BlobStateKind::Downloading,
-        BlobState::Failed { .. } => BlobStateKind::Failed,
-        BlobState::Available { .. } => BlobStateKind::Available,
-    };
-    let label = download_state(&blob.state);
-    // What the server did to it is said beside where it stands.
-    let label = match change_note(blob) {
-        Some(note) => format!("{label} · {note}"),
-        None => label,
-    };
-    BlobFacts {
-        blob_id: blob.id,
-        state,
-        label,
-        can_download: can_download(&blob.state),
-    }
-}
-
-/// A download would fetch a blob in `state`: not downloaded, or failed.
-pub(in crate::pages::session) fn can_download(state: &BlobState) -> bool {
-    matches!(
-        state,
-        BlobState::NotDownloaded { .. } | BlobState::Failed { .. }
-    )
-}
-
-/// `target` as a row offers it.
-pub(in crate::pages::session) fn target_view(target: &BlobTarget) -> BlobTargetView {
-    let offered = |action| target.offers.contains(&action);
-    BlobTargetView {
-        blob_id: target.blob,
-        can_crop: offered(BlobAction::Crop),
-        delete_question: offered(BlobAction::Delete).then(|| delete_confirmation(target.holds)),
-        pending_note: target.pending.as_ref().map(pending_note),
-        discard_id: target.pending.filter(|p| p.discardable).map(|p| p.command),
-        title: clean_line(&target.title),
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub(in crate::pages::session) mod tests {
     use chrono::{TimeZone, Utc};
     use skywave_present::sections::CONTENT_LOST;
-    use skywave_replica::model::AttachedFile;
+    use skywave_replica::AttachedFile;
     use skywave_replica::{
         AgentSetting, CommandId, ContentHash, ContextId, DeviceId, FullView, ImageType, Pause,
         PermissionMode, SessionId,
@@ -1068,6 +1074,7 @@ pub(in crate::pages::session) mod tests {
     use skywave_replica::SessionTimelineView;
 
     use super::*;
+    use skywave_replica::BlobView;
 
     pub(in crate::pages::session) fn session(timeline: Vec<TimelineItem>) -> SessionTimelineView {
         SessionTimelineView {
@@ -1133,8 +1140,8 @@ pub(in crate::pages::session) mod tests {
     fn rows(
         view: &SessionTimelineView,
         expanded: &HashSet<Seq>,
-        heads: &mut BlobHeads,
-        candidates: &mut RuleCandidates,
+        heads: &BlobHeads,
+        candidates: &RuleCandidates,
         data_dir: &Path,
     ) -> Vec<TimelineRow> {
         let session = SessionId::new();
@@ -1151,8 +1158,8 @@ pub(in crate::pages::session) mod tests {
         rows(
             &session(timeline),
             &HashSet::new(),
-            &mut BlobHeads::default(),
-            &mut RuleCandidates::default(),
+            &BlobHeads::default(),
+            &RuleCandidates::default(),
             Path::new("/data"),
         )
     }
@@ -1162,9 +1169,16 @@ pub(in crate::pages::session) mod tests {
         let id = CommandId::new();
         let pending = rows_of(vec![pending(id, "hi")]);
         assert_eq!(pending[0].command_id, Some(id));
-        assert!(pending[0].discardable);
+        assert_eq!(pending[0].offers.take_back, Some(TakeBack::Message(id)));
         let logged = rows_of(vec![logged_message(2, id, "hi")]);
         assert_eq!(logged[0].command_id, None);
+        // Logged, it can no longer be taken back; it still copies and saves.
+        let offers = RowOffers {
+            copy: Some(CopyOffer::Text),
+            snippet: true,
+            ..RowOffers::default()
+        };
+        assert_eq!(logged[0].offers, offers);
     }
 
     #[test]
@@ -1256,7 +1270,7 @@ pub(in crate::pages::session) mod tests {
         );
         for (row, id) in rows.iter().zip([clear, mode]) {
             assert!(row.own, "{:?}", row.key);
-            assert!(!row.discardable, "{:?}", row.key);
+            assert_eq!(row.offers, RowOffers::default(), "{:?}", row.key);
             assert_eq!(row.command_id, Some(id), "{:?}", row.key);
         }
     }
@@ -1274,7 +1288,12 @@ pub(in crate::pages::session) mod tests {
         }]);
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
-        assert!(row.discardable, "{:?}", row.key);
+        // Dismissed, never edited; and nothing to copy.
+        let offers = RowOffers {
+            take_back: Some(TakeBack::Dismiss(clear)),
+            ..RowOffers::default()
+        };
+        assert_eq!(row.offers, offers, "{:?}", row.key);
         assert_eq!(row.command_id, Some(clear), "{:?}", row.key);
     }
 
@@ -1319,8 +1338,8 @@ pub(in crate::pages::session) mod tests {
             let rows = rows(
                 &view,
                 expanded,
-                &mut BlobHeads::default(),
-                &mut RuleCandidates::default(),
+                &BlobHeads::default(),
+                &RuleCandidates::default(),
                 Path::new("/data"),
             );
             rows[0]
@@ -1362,7 +1381,7 @@ pub(in crate::pages::session) mod tests {
                 message: false,
                 asked: false,
             };
-            let view = section_view(&section, expanded, &mut BlobHeads::default()).unwrap();
+            let view = section_view(&section, expanded, &BlobHeads::default()).unwrap();
             (view.note, view.blob.unwrap().label)
         };
         let size = 70 * 1024;
@@ -1475,8 +1494,8 @@ pub(in crate::pages::session) mod tests {
             rows(
                 &session(vec![long(1), agent(2, 0, "# Short\n\nplan")]),
                 &expanded.iter().map(|&seq| Seq(seq)).collect(),
-                &mut BlobHeads::default(),
-                &mut RuleCandidates::default(),
+                &BlobHeads::default(),
+                &RuleCandidates::default(),
                 Path::new("/data"),
             )
             .iter()
@@ -1503,7 +1522,7 @@ pub(in crate::pages::session) mod tests {
             message: true,
             asked: false,
         };
-        let expanded = section_view(&section, true, &mut BlobHeads::default()).unwrap();
+        let expanded = section_view(&section, true, &BlobHeads::default()).unwrap();
         assert_eq!(
             expanded
                 .markdown
@@ -1534,7 +1553,7 @@ pub(in crate::pages::session) mod tests {
                 },
             ]
         );
-        let collapsed = section_view(&section, false, &mut BlobHeads::default()).unwrap();
+        let collapsed = section_view(&section, false, &BlobHeads::default()).unwrap();
         assert_eq!(collapsed.markdown, []);
     }
 
@@ -1554,9 +1573,8 @@ pub(in crate::pages::session) mod tests {
             message: false,
             asked: false,
         };
-        let view = |full, expanded| {
-            section_view(&section(full), expanded, &mut BlobHeads::default()).unwrap()
-        };
+        let view =
+            |full, expanded| section_view(&section(full), expanded, &BlobHeads::default()).unwrap();
         let collapsed = view(Some(&lost), false);
         assert_eq!(
             collapsed.note.as_deref(),
@@ -1612,8 +1630,8 @@ pub(in crate::pages::session) mod tests {
         let rows = rows(
             &session(vec![item]),
             &HashSet::new(),
-            &mut BlobHeads::default(),
-            &mut RuleCandidates::default(),
+            &BlobHeads::default(),
+            &RuleCandidates::default(),
             Path::new("/data"),
         );
         assert_eq!(
@@ -1725,7 +1743,7 @@ pub(in crate::pages::session) mod tests {
             pending: None,
         };
         let not_downloaded = blob(BlobState::NotDownloaded { size: 70 * 1024 });
-        let facts = blob_facts(&not_downloaded);
+        let facts = BlobFacts::of(&not_downloaded);
         let rows = rows_of(vec![logged_images(vec![
             MessageImage {
                 media_type: ImageType::Png,

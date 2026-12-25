@@ -22,11 +22,11 @@ use skywave_proto::{
     SessionOrigin,
 };
 use skywave_replica::{
-    Action, ApprovalStatus, Backoff, BoxFuture, Connector, Core, DeviceId, DeviceRef, Entry,
-    ExpectedRun, Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, Paired, Screen,
-    Seam, ServerAddress, SessionRow, SessionView, TimelineItem, Transport, TransportError,
+    Action, ApprovalStatus, Backoff, Connector, Core, DeviceId, DeviceRef, Entry, ExpectedRun,
+    Identity, Link, ListKind, OutboxEntry, OutboxStatus, PairError, PairUri, Paired, Screen, Seam,
+    ServerAddress, SessionRow, SessionView, TimelineItem, Transport, TransportError,
 };
-use skywave_replica_https::{HttpsConnector, TransportConfig};
+use skywave_replica_https::{HttpsConnector, HttpsTransport, TransportConfig};
 use skywave_sync::{EngineConfig, Jitter};
 use skywave_testkit::{LinkProxy, Rng};
 use skywaved::agent::fake::{FakeAgent, FakeOutside};
@@ -43,7 +43,7 @@ use tokio::task::JoinHandle;
 
 /// Upper bound for any wait in the fast tests; a passing test never gets
 /// near it.
-pub const SOON: Duration = Duration::from_secs(20);
+pub(crate) const SOON: Duration = Duration::from_secs(20);
 
 /// The fake adb skywaved's screen tests use.
 const FAKE_ADB: &str = concat!(
@@ -54,7 +54,7 @@ const FAKE_ADB: &str = concat!(
 // ---- server -----------------------------------------------------------------
 
 /// `skywaved` in-process: API server plus supervisor with the fake agent.
-pub struct Daemon {
+pub(crate) struct Daemon {
     pub tmp: TempDir,
     pub storage: Storage,
     pub identity: Arc<ServerIdentity>,
@@ -69,25 +69,25 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    pub async fn start(agent: FakeAgent) -> Daemon {
+    pub(crate) async fn start(agent: FakeAgent) -> Daemon {
         Daemon::start_with_shell(agent, false).await
     }
 
     /// As [`Daemon::start`], running shell commands from devices if `shell`.
-    pub async fn start_with_shell(agent: FakeAgent, shell: bool) -> Daemon {
+    pub(crate) async fn start_with_shell(agent: FakeAgent, shell: bool) -> Daemon {
         Daemon::start_with(agent, shell, FakeOutside::new(), false).await
     }
 
     /// As [`Daemon::start`], an adopting `CreateSession` reading its
     /// conversation from `outside` (keyed by [`Daemon::canonical_workdir`]).
-    pub async fn start_with_outside(agent: FakeAgent, outside: FakeOutside) -> Daemon {
+    pub(crate) async fn start_with_outside(agent: FakeAgent, outside: FakeOutside) -> Daemon {
         Daemon::start_with(agent, false, outside, false).await
     }
 
     /// As [`Daemon::start`], with the screen runner on over a fake adb. The
     /// screen is [`noise_png`] at first; [`Daemon::next_screen`] sets the
     /// one the next input leaves.
-    pub async fn start_with_screen(agent: FakeAgent) -> Daemon {
+    pub(crate) async fn start_with_screen(agent: FakeAgent) -> Daemon {
         Daemon::start_with(agent, false, FakeOutside::new(), true).await
     }
 
@@ -102,7 +102,7 @@ impl Daemon {
 
     /// Makes the fake adb's next input leave `png` on the screen: the
     /// capture after that input shows it.
-    pub fn next_screen(&self, png: &[u8]) {
+    pub(crate) fn next_screen(&self, png: &[u8]) {
         let (_, adb) = self
             .screen
             .as_ref()
@@ -113,7 +113,7 @@ impl Daemon {
     /// A copy of the data dir as a backup would take it: the identity
     /// files and the database as of now, without blobs. [`Daemon::restore`]
     /// starts a server over it.
-    pub fn backup(&self) -> TempDir {
+    pub(crate) fn backup(&self) -> TempDir {
         let tmp = tempfile::tempdir().unwrap();
         let from = self.tmp.path().join("server");
         let to = tmp.path().join("server");
@@ -137,7 +137,12 @@ impl Daemon {
     /// Stops this server and starts another over `backup`
     /// ([`Daemon::backup`]) in its place: `proxy` forwards to it from now
     /// on. Sessions keep their old workdirs, which are gone.
-    pub async fn restore(self, backup: TempDir, proxy: &LinkProxy, agent: FakeAgent) -> Daemon {
+    pub(crate) async fn restore(
+        self,
+        backup: TempDir,
+        proxy: &LinkProxy,
+        agent: FakeAgent,
+    ) -> Daemon {
         drop(self);
         let daemon = Daemon::start_from(backup, agent).await;
         // Connections to the old server die with it, whatever it still
@@ -150,7 +155,7 @@ impl Daemon {
     /// Starts a server over `backup` ([`Daemon::backup`]), whether or not
     /// the one it came from still runs: beside it, a rollback the device
     /// has not noticed, its open connections still reaching the old one.
-    pub async fn start_from(backup: TempDir, agent: FakeAgent) -> Daemon {
+    pub(crate) async fn start_from(backup: TempDir, agent: FakeAgent) -> Daemon {
         Daemon::start_in(backup, agent, false, FakeOutside::new(), false).await
     }
 
@@ -225,22 +230,22 @@ impl Daemon {
         }
     }
 
-    pub fn workdir(&self) -> String {
+    pub(crate) fn workdir(&self) -> String {
         self.tmp.path().join("root/project").display().to_string()
     }
 
     /// The workdir as the server validates it: what an outside source is
     /// asked for.
-    pub fn canonical_workdir(&self) -> std::path::PathBuf {
+    pub(crate) fn canonical_workdir(&self) -> std::path::PathBuf {
         std::fs::canonicalize(self.workdir()).unwrap()
     }
 
-    pub fn head(&self) -> Seq {
+    pub(crate) fn head(&self) -> Seq {
         self.log.head()
     }
 
     /// The whole log, seq 1 first.
-    pub fn events(&self) -> Vec<Event> {
+    pub(crate) fn events(&self) -> Vec<Event> {
         let mut events = Vec::new();
         loop {
             let batch = self
@@ -256,7 +261,7 @@ impl Daemon {
 
     /// Every command result the server stored (one row per command id),
     /// with the device that sent it.
-    pub fn command_results(&self) -> HashMap<CommandId, (DeviceId, CommandResult)> {
+    pub(crate) fn command_results(&self) -> HashMap<CommandId, (DeviceId, CommandResult)> {
         let conn = self.storage.db.conn();
         let mut stmt = conn
             .prepare("SELECT command_id, device_id, result FROM commands")
@@ -284,7 +289,7 @@ impl Daemon {
 
     /// Pairs `client` through its engine: the head's `Pair` action, with
     /// what `skywaved pair` would print, connecting to `address`.
-    pub async fn pair(&self, client: &Client, address: &str) {
+    pub(crate) async fn pair(&self, client: &mut Client, address: &str) {
         let code = pairing::issue_code(self.storage.db.conn(), Utc::now(), pairing::DEFAULT_TTL)
             .unwrap()
             .code;
@@ -305,11 +310,11 @@ impl Daemon {
     }
 
     /// Waits until the log satisfies `done`.
-    pub async fn wait_log(&self, what: &str, done: impl Fn(&[Event]) -> bool) {
+    pub(crate) async fn wait_log(&self, what: &str, done: impl Fn(&[Event]) -> bool) {
         self.wait_log_within(SOON, what, done).await
     }
 
-    pub async fn wait_log_within(
+    pub(crate) async fn wait_log_within(
         &self,
         limit: Duration,
         what: &str,
@@ -331,7 +336,7 @@ impl Daemon {
 
     /// Waits until every client has applied the whole log and has no
     /// command left without a result, with the head unchanged meanwhile.
-    pub async fn settle(&self, clients: &[&Client], limit: Duration) {
+    pub(crate) async fn settle(&self, clients: &[&Client], limit: Duration) {
         loop {
             let head = self.head();
             for client in clients {
@@ -367,7 +372,7 @@ fn fake_adb() -> TempDir {
 }
 
 /// A solid 1080x2400 screen of `colour`, as a PNG.
-pub fn screen_png(colour: [u8; 3]) -> Vec<u8> {
+pub(crate) fn screen_png(colour: [u8; 3]) -> Vec<u8> {
     let [r, g, b] = colour;
     let screen = image::RgbaImage::from_pixel(1080, 2400, image::Rgba([r, g, b, 255]));
     encode_png(&screen)
@@ -376,7 +381,7 @@ pub fn screen_png(colour: [u8; 3]) -> Vec<u8> {
 /// A 540x1200 screen of random grey, seeded by `seed`. Its JPEG capture is
 /// large next to a solid screen's few kilobytes, so a download of one spans
 /// several dropped connections.
-pub fn noise_png(seed: u64) -> Vec<u8> {
+pub(crate) fn noise_png(seed: u64) -> Vec<u8> {
     let mut rng = Rng::new(seed);
     let screen = image::RgbaImage::from_fn(540, 1200, |_, _| {
         let grey = (rng.below(16) * 4) as u8;
@@ -395,10 +400,10 @@ fn encode_png(screen: &image::RgbaImage) -> Vec<u8> {
 
 mod running;
 use running::Running;
-pub use running::Shown;
+pub(crate) use running::Shown;
 
 /// A core with its engine, its snapshots on a watch channel.
-pub struct Client {
+pub(crate) struct Client {
     pub dir: TempDir,
     pub core: Core,
     pub running: Running,
@@ -407,14 +412,31 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn open(config: EngineConfig) -> Client {
-        Client::open_in(tempfile::tempdir().unwrap(), config)
+    /// A core whose engine reaches the server over HTTPS with short
+    /// timeouts ([`transport`]).
+    pub(crate) fn open(config: EngineConfig) -> Client {
+        Client::open_via(https(), config)
+    }
+
+    /// A core whose engine reaches the server through `connector`.
+    pub(crate) fn open_via(connector: impl Connector + 'static, config: EngineConfig) -> Client {
+        Client::open_in_via(tempfile::tempdir().unwrap(), connector, config)
     }
 
     /// A core over the data dir a [`stop`](Client::stop)ped one left: a
     /// cold start.
-    pub fn open_in(dir: TempDir, config: EngineConfig) -> Client {
-        let (core, running) = Running::open(dir.path(), config);
+    pub(crate) fn open_in(dir: TempDir, config: EngineConfig) -> Client {
+        Client::open_in_via(dir, https(), config)
+    }
+
+    /// [`open_in`](Client::open_in), the engine reaching the server
+    /// through `connector`.
+    pub(crate) fn open_in_via(
+        dir: TempDir,
+        connector: impl Connector + 'static,
+        config: EngineConfig,
+    ) -> Client {
+        let (core, running) = Running::open(dir.path(), connector, config);
         let views = running.views();
         Client {
             dir,
@@ -428,11 +450,11 @@ impl Client {
     /// Waits until `done` holds for the latest snapshot (and whatever else
     /// it checks), re-checking on every new snapshot. Snapshots older than
     /// the call do not count.
-    pub async fn wait(&self, what: &str, done: impl Fn(&Client, &Shown) -> bool) -> Shown {
+    pub(crate) async fn wait(&self, what: &str, done: impl Fn(&Client, &Shown) -> bool) -> Shown {
         self.wait_within(SOON, what, done).await
     }
 
-    pub async fn wait_within(
+    pub(crate) async fn wait_within(
         &self,
         limit: Duration,
         what: &str,
@@ -463,7 +485,7 @@ impl Client {
 
     /// Ends the core and its engine, as the process dying would, and hands
     /// back its data dir.
-    pub fn stop(self) -> TempDir {
+    pub(crate) fn stop(self) -> TempDir {
         let Client {
             dir,
             core,
@@ -476,20 +498,20 @@ impl Client {
         dir
     }
 
-    pub fn dispatch(&self, action: Action) {
+    pub(crate) fn dispatch(&mut self, action: Action) {
         self.core.dispatch(action).unwrap();
     }
 
-    pub fn device(&self) -> DeviceId {
+    pub(crate) fn device(&self) -> DeviceId {
         self.seam.pairing().unwrap().credentials.device_id
     }
 
-    pub fn cursor(&self) -> Seq {
+    pub(crate) fn cursor(&self) -> Seq {
         self.seam.cursor().unwrap()
     }
 
     /// Every command this device made, in the order made.
-    pub fn outbox(&self) -> Vec<OutboxEntry> {
+    pub(crate) fn outbox(&self) -> Vec<OutboxEntry> {
         let db = replica(self.dir.path());
         let mut stmt = db
             .prepare(
@@ -537,13 +559,13 @@ impl Client {
     }
 
     /// Every event in the local replica, seq order.
-    pub fn local_events(&self) -> Vec<(Seq, Event)> {
+    pub(crate) fn local_events(&self) -> Vec<(Seq, Event)> {
         local_events(self.dir.path())
     }
 
     /// Creates a session and waits until the replica has it and the
     /// command has its result.
-    pub async fn create_session(&self, daemon: &Daemon) -> SessionId {
+    pub(crate) async fn create_session(&mut self, daemon: &Daemon) -> SessionId {
         self.dispatch(Action::CreateSession {
             session_id: SessionId::new(),
             conversation: None,
@@ -560,7 +582,7 @@ impl Client {
 
     /// The session a `CreateSession` command made, once it is in the
     /// replica.
-    pub fn created_session(&self, command: CommandId) -> Option<SessionId> {
+    pub(crate) fn created_session(&self, command: CommandId) -> Option<SessionId> {
         let entry = self
             .outbox()
             .into_iter()
@@ -575,7 +597,7 @@ impl Client {
     }
 
     /// Session ids in the local replica.
-    pub fn sessions(&self) -> Vec<SessionId> {
+    pub(crate) fn sessions(&self) -> Vec<SessionId> {
         let db = replica(self.dir.path());
         let mut stmt = db.prepare("SELECT id FROM sessions ORDER BY id").unwrap();
         stmt.query_map([], |row| row.get::<_, String>(0))
@@ -585,18 +607,18 @@ impl Client {
     }
 
     /// The session list as the head renders it.
-    pub async fn session_list(&self) -> Vec<SessionRow> {
+    pub(crate) async fn session_list(&mut self) -> Vec<SessionRow> {
         self.list(skywave_replica::Route::SessionList, ListKind::Active)
             .await
     }
 
     /// The archived sessions as the head renders them.
-    pub async fn archived_list(&self) -> Vec<SessionRow> {
+    pub(crate) async fn archived_list(&mut self) -> Vec<SessionRow> {
         self.list(skywave_replica::Route::ArchivedSessions, ListKind::Archived)
             .await
     }
 
-    async fn list(&self, route: skywave_replica::Route, kind: ListKind) -> Vec<SessionRow> {
+    async fn list(&mut self, route: skywave_replica::Route, kind: ListKind) -> Vec<SessionRow> {
         self.dispatch(Action::Navigate(route));
         let view = self
             .wait(
@@ -611,8 +633,8 @@ impl Client {
     }
 
     /// Opens `id` and returns the first snapshot that satisfies `done`.
-    pub async fn open_session(
-        &self,
+    pub(crate) async fn open_session(
+        &mut self,
         id: SessionId,
         done: impl Fn(&SessionView) -> bool,
     ) -> SessionView {
@@ -635,7 +657,7 @@ impl Client {
 /// to `Queued`, which would meddle with the engine under test.
 fn replica(dir: &Path) -> rusqlite::Connection {
     let db = rusqlite::Connection::open_with_flags(
-        dir.join(skywave_replica::store::DB_FILE),
+        dir.join(skywave_replica::DB_FILE),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();
@@ -643,7 +665,7 @@ fn replica(dir: &Path) -> rusqlite::Connection {
     db
 }
 
-pub fn local_events(dir: &Path) -> Vec<(Seq, Event)> {
+pub(crate) fn local_events(dir: &Path) -> Vec<(Seq, Event)> {
     let db = replica(dir);
     let mut stmt = db
         .prepare("SELECT seq, event FROM events ORDER BY seq")
@@ -660,7 +682,7 @@ pub fn local_events(dir: &Path) -> Vec<(Seq, Event)> {
 }
 
 /// Short timeouts.
-pub fn transport() -> TransportConfig {
+pub(crate) fn transport() -> TransportConfig {
     TransportConfig {
         connect_timeout: SOON,
         request_timeout: SOON,
@@ -668,49 +690,54 @@ pub fn transport() -> TransportConfig {
     }
 }
 
+/// The real way to a server with short timeouts ([`transport`]).
+pub(crate) fn https() -> HttpsConnector {
+    HttpsConnector::new(transport())
+}
+
 /// The real way to a server, with each transport it builds wrapped by `wrap`.
-pub struct Wrapping<W> {
+pub(crate) struct Wrapping<W> {
     https: HttpsConnector,
     wrap: W,
 }
 
 /// An [`HttpsConnector`] over `config` whose transports go through `wrap`.
-pub fn wrapping<W>(config: TransportConfig, wrap: W) -> Arc<dyn Connector>
+pub(crate) fn wrapping<W, T>(config: TransportConfig, wrap: W) -> Wrapping<W>
 where
-    W: Fn(Arc<dyn Transport>) -> Arc<dyn Transport> + Send + Sync + 'static,
+    W: Fn(Arc<HttpsTransport>) -> T + Send + Sync + 'static,
+    T: Transport + 'static,
 {
-    Arc::new(Wrapping {
+    Wrapping {
         https: HttpsConnector::new(config),
         wrap,
-    })
+    }
 }
 
-impl<W> Connector for Wrapping<W>
+impl<W, T> Connector for Wrapping<W>
 where
-    W: Fn(Arc<dyn Transport>) -> Arc<dyn Transport> + Send + Sync,
+    W: Fn(Arc<HttpsTransport>) -> T + Send + Sync,
+    T: Transport + 'static,
 {
+    type Transport = T;
+
     fn connect(
         &self,
         address: &ServerAddress,
         identity: &dyn Identity,
         run: &ExpectedRun,
-    ) -> Result<Arc<dyn Transport>, TransportError> {
-        Ok((self.wrap)(self.https.connect(address, identity, run)?))
+    ) -> Result<Arc<T>, TransportError> {
+        Ok(Arc::new((self.wrap)(
+            self.https.connect(address, identity, run)?,
+        )))
     }
 
-    fn pair<'a>(
-        &'a self,
-        address: &'a ServerAddress,
-        code: &'a str,
-        fingerprint: &'a str,
-        device_name: &'a str,
-    ) -> BoxFuture<'a, Result<Paired, PairError>> {
-        self.https.pair(address, code, fingerprint, device_name)
+    async fn pair(&self, to: &PairUri, device_name: &str) -> Result<Paired, PairError> {
+        self.https.pair(to, device_name).await
     }
 }
 
 /// Fast retries, short long-polls, small batches.
-pub fn config() -> EngineConfig {
+pub(crate) fn config() -> EngineConfig {
     EngineConfig {
         wait_secs: 1,
         limit: Some(7),
@@ -720,7 +747,7 @@ pub fn config() -> EngineConfig {
         },
         jitter: Jitter::random(),
         device_name: Some("sync test".into()),
-        ..EngineConfig::new(HttpsConnector::new(transport()))
+        ..EngineConfig::default()
     }
 }
 
@@ -728,7 +755,7 @@ pub fn config() -> EngineConfig {
 /// result of `output_len` bytes (a blob once long enough) and the agent's
 /// answer; then a last call that never got a result. Times are a minute
 /// per turn on 2026-11-01, the result's left unsaid.
-pub fn adopted_history(turns: usize, output_len: usize) -> Vec<HistoryItem> {
+pub(crate) fn adopted_history(turns: usize, output_len: usize) -> Vec<HistoryItem> {
     let at = |turn: usize, second: u32| {
         let start: chrono::DateTime<Utc> = "2026-11-01T10:00:00Z".parse().unwrap();
         Some(
@@ -779,11 +806,11 @@ pub fn adopted_history(turns: usize, output_len: usize) -> Vec<HistoryItem> {
     items
 }
 
-pub fn is_reconnecting(link: &Link) -> bool {
+pub(crate) fn is_reconnecting(link: &Link) -> bool {
     matches!(link, Link::Reconnecting { .. })
 }
 
-pub fn user_messages(events: &[Event]) -> Vec<(CommandId, String)> {
+pub(crate) fn user_messages(events: &[Event]) -> Vec<(CommandId, String)> {
     events
         .iter()
         .filter_map(|e| match (&e.kind, e.command_id) {
@@ -795,12 +822,12 @@ pub fn user_messages(events: &[Event]) -> Vec<(CommandId, String)> {
         .collect()
 }
 
-pub fn count(events: &[Event], what: impl Fn(&EventKind) -> bool) -> usize {
+pub(crate) fn count(events: &[Event], what: impl Fn(&EventKind) -> bool) -> usize {
     events.iter().filter(|e| what(&e.kind)).count()
 }
 
 /// The server log and the replica hold the same events at the same seqs.
-pub fn assert_same_log(server: &[Event], local: &[(Seq, Event)]) {
+pub(crate) fn assert_same_log(server: &[Event], local: &[(Seq, Event)]) {
     let seqs: Vec<u64> = local.iter().map(|(seq, _)| seq.0).collect();
     let expected: Vec<u64> = (1..=server.len() as u64).collect();
     assert_eq!(seqs, expected, "no gaps, no duplicates");
@@ -815,7 +842,7 @@ pub fn assert_same_log(server: &[Event], local: &[(Seq, Event)]) {
 /// new session's `SessionCreated` right before each move's `ContextMoved`,
 /// and an adopted session's `SessionCreated` and imported history before
 /// its `ImportFinished`.
-pub fn assert_exactly_once(daemon: &Daemon, clients: &[&Client]) {
+pub(crate) fn assert_exactly_once(daemon: &Daemon, clients: &[&Client]) {
     let events = daemon.events();
     let results = daemon.command_results();
     let event_at = |seq: Seq| &events[(seq.0 - 1) as usize].kind;
@@ -1046,7 +1073,7 @@ fn shared_device(device: DeviceRef) -> DeviceRef {
 
 /// A timeline with what differs per device (who is `me`, delivery state)
 /// blanked, for comparing devices.
-pub fn shared_timeline(timeline: &[TimelineItem]) -> Vec<TimelineItem> {
+pub(crate) fn shared_timeline(timeline: &[TimelineItem]) -> Vec<TimelineItem> {
     timeline
         .iter()
         .cloned()
@@ -1118,7 +1145,7 @@ pub fn shared_timeline(timeline: &[TimelineItem]) -> Vec<TimelineItem> {
 
 /// Two devices show the same session list and, session by session, the
 /// same timeline.
-pub async fn assert_same_view(a: &Client, b: &Client) {
+pub(crate) async fn assert_same_view(a: &mut Client, b: &mut Client) {
     let (list_a, list_b) = (a.session_list().await, b.session_list().await);
     assert_eq!(list_a, list_b, "session lists");
     for row in &list_a {

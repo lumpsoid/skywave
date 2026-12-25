@@ -13,6 +13,7 @@ import 'package:skywave_gui/session/background_work.dart';
 import 'package:skywave_gui/session/composer.dart';
 import 'package:skywave_gui/session/context_picker.dart';
 import 'package:skywave_gui/session/look.dart';
+import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/now_strip.dart';
 import 'package:skywave_gui/session/pick_rule.dart';
 import 'package:skywave_gui/session/reader_page.dart';
@@ -72,6 +73,7 @@ class SessionPage extends StatefulWidget {
     required this.onDetails,
     required this.onWorkdir,
     required this.onCrop,
+    required this.openText,
     this.hit,
     this.onHitTaken,
     super.key,
@@ -115,6 +117,9 @@ class SessionPage extends StatefulWidget {
   /// Opens the crop page on an output.
   final void Function(BlobTargetView target) onCrop;
 
+  /// Opens a file on this device as plain text, for a row's Open.
+  final OpenTextFile openText;
+
   /// The search page hit to open the session at: the page's next `Open`
   /// carries it, then hands it to [onHitTaken].
   final SessionHit? hit;
@@ -142,6 +147,15 @@ class _SessionPageState extends State<SessionPage> {
   /// Why the last intent failed, shown until the user's next one: on the
   /// page, and on a sheet of its while one is open, which would cover it.
   final _failure = ValueNotifier<String?>(null);
+
+  /// Where a message's link that did not open is told: Rust words it, and
+  /// the link's dialog and the reader show [_failure], its answer.
+  late final _links = LinkFailures(
+    report: (reason) => _send(
+      SessionIntentLinkNotOpened(sessionId: _sessionId, reason: reason),
+    ),
+    failure: _failure,
+  );
 
   /// The session whose new name is asked for, as it was then.
   SessionShownPage? _renaming;
@@ -294,11 +308,12 @@ class _SessionPageState extends State<SessionPage> {
 
   Future<void> _openFile(String path) async {
     try {
-      await openTextFile(path);
+      await widget.openText(path);
     } on Exception catch (error) {
-      if (mounted) {
-        setState(() => _failure.value = 'Cannot open the file: $error');
-      }
+      // Rust words it, and answers with why.
+      _send(
+        SessionIntentOpenFailed(sessionId: widget.sessionId, reason: '$error'),
+      );
     }
   }
 
@@ -581,6 +596,7 @@ class _SessionPageState extends State<SessionPage> {
         ),
         onOpenFull: (blob) =>
             _send(SessionIntentOpenFull(sessionId: sessionId, blobId: blob)),
+        links: _links,
         onShowCall: onShowCall,
       ),
       AskViewQuestion(:final question) => QuestionAskView(
@@ -630,16 +646,15 @@ class _SessionPageState extends State<SessionPage> {
   /// Approves with the one rule offered, or with the one picked from several.
   Future<void> _approveAlways(
     String sessionId,
-    SessionApprovalView approval,
+    ApprovalPromptView approval,
   ) async {
-    final rules = approval.rules;
-    final rule = rules.length == 1 ? 0 : await pickRule(context, rules);
+    final rule = await ruleToAlwaysAllow(context, approval);
     if (rule == null) return;
     _resolve(sessionId, approval.approvalId, DecisionView.approve, rule: rule);
   }
 
   /// Trusts the prefixes the user keeps, and approves.
-  Future<void> _trust(String sessionId, SessionApprovalView approval) async {
+  Future<void> _trust(String sessionId, ApprovalPromptView approval) async {
     final rules = await askTrustCommand(
       context,
       approval.commands,
@@ -906,7 +921,9 @@ class _SessionPageState extends State<SessionPage> {
                           shown: _shown,
                           rowKey: key,
                           sendSession: _send,
+                          links: _links,
                         ),
+                        links: _links,
                         note: _rowNote(shown),
                         onSubagent: widget.onSubagent,
                         onCrop: widget.onCrop,
@@ -1068,8 +1085,8 @@ class _Column extends StatelessWidget {
 const viewTabsHeight = 40.0;
 
 /// The tabs under the header: the views as Rust lists them (Chat, Shell,
-/// Screen), then in the chat view Search at the right end. A lone Chat
-/// tab is left out: there is nothing to switch to.
+/// Screen; none when Chat is the only one), then in the chat view Search at
+/// the right end.
 class _ViewTabs extends StatelessWidget {
   const _ViewTabs({
     required this.view,
@@ -1111,7 +1128,7 @@ class _ViewTabs extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
             child: Row(
               children: [
-                if (tabs.length > 1)
+                if (tabs.isNotEmpty)
                   SegmentedButton<SessionViewKind>(
                     key: const Key('view-tabs'),
                     showSelectedIcon: false,

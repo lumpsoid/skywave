@@ -5,17 +5,16 @@ use skywave_pages::pages::storage::{
     Grouping, Kind, Question, Reclaim, Selection, StorageModules, StoragePage, StoragePageError,
     StorageRow, StorageScreen, Store, StoredSession, Total,
 };
-use skywave_present::format::bytes;
-use skywave_replica::{DeviceStorage, SessionId, StorageReport, TransportError};
+use skywave_replica::{SessionId, StorageReport, TransportError};
 
 use super::forward::PageIntent;
 use super::{Out, Shared};
+use crate::intents;
 use crate::signals::{
     StorageGroupingView, StorageIntent, StorageKindView, StorageQuestionView, StorageReclaimView,
     StorageRowView, StorageSelectionView, StorageSessionView, StorageShown, StorageStoreView,
     StorageTotalView, count,
 };
-use crate::{crop, intents};
 
 impl PageIntent for StorageIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -39,7 +38,11 @@ impl PageIntent for StorageIntent {
 
 /// Answers one storage intent with the page's screen, or its failure. Nothing
 /// while the page is closed.
-pub(crate) fn handle(shared: &Shared, page: &mut StoragePage, intent: StorageIntent) -> Vec<Out> {
+pub(crate) fn handle(
+    shared: &mut Shared,
+    page: &mut StoragePage,
+    intent: StorageIntent,
+) -> Vec<Out> {
     match screen(shared, page, intent) {
         Ok(screen) => outs(screen),
         Err(message) => vec![Out::Storage(StorageShown::Failed { message })],
@@ -47,37 +50,39 @@ pub(crate) fn handle(shared: &Shared, page: &mut StoragePage, intent: StorageInt
 }
 
 fn screen(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut StoragePage,
     intent: StorageIntent,
 ) -> Result<Option<StorageScreen>, String> {
-    let modules = modules(shared);
+    let core = &shared.core;
     let answer = match intent {
-        StorageIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, modules))),
+        StorageIntent::Open { epoch: _, visit } => Ok(Some(page.open(visit, core))),
         StorageIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
         }
-        StorageIntent::Refresh => Ok(page.refresh(modules)),
-        StorageIntent::ReclaimServer => Ok(page.reclaim_server(modules)),
-        StorageIntent::ReclaimDevice => Ok(page.reclaim_device(modules)),
-        StorageIntent::PickGrouping { grouping } => {
-            Ok(page.pick_grouping(grouping.into(), modules))
-        }
+        StorageIntent::Refresh => Ok(page.refresh(core)),
+        StorageIntent::ReclaimServer => Ok(page.reclaim_server(core)),
+        StorageIntent::ReclaimDevice => Ok(page.reclaim_device(core)),
+        StorageIntent::PickGrouping { grouping } => Ok(page.pick_grouping(grouping.into(), core)),
         StorageIntent::Tick { session_id, ticked } => {
-            Ok(page.tick(intents::id("session", &session_id)?, ticked, modules))
+            Ok(page.tick(intents::id("session", &session_id)?, ticked, core))
         }
-        StorageIntent::ClearTicks => Ok(page.clear_ticks(modules)),
-        StorageIntent::Archive { session_ids } => page.archive(&sessions(&session_ids)?, modules),
-        StorageIntent::Remove { session_ids } => page.remove(&sessions(&session_ids)?, modules),
+        StorageIntent::ClearTicks => Ok(page.clear_ticks(core)),
+        StorageIntent::Archive { session_ids } => {
+            page.archive(&sessions(&session_ids)?, modules(shared))
+        }
+        StorageIntent::Remove { session_ids } => {
+            page.remove(&sessions(&session_ids)?, modules(shared))
+        }
         StorageIntent::DeleteEverywhere { session_ids } => {
-            page.delete_everywhere(&sessions(&session_ids)?, modules)
+            page.delete_everywhere(&sessions(&session_ids)?, modules(shared))
         }
         StorageIntent::DeleteBlob { blob_id } => {
-            page.delete_blob(intents::id("blob", &blob_id)?, modules)
+            page.delete_blob(intents::id("blob", &blob_id)?, modules(shared))
         }
         StorageIntent::Discard { command_id } => {
-            page.discard(intents::id("command", &command_id)?, modules)
+            page.discard(intents::id("command", &command_id)?, modules(shared))
         }
     };
     answer.map_err(|error: StoragePageError| error.to_string())
@@ -90,7 +95,7 @@ pub(crate) fn reported(
     req: u64,
     result: Result<StorageReport, TransportError>,
 ) -> Vec<Out> {
-    outs(page.reported(req, result, modules(shared)))
+    outs(page.reported(req, result, &shared.core))
 }
 
 /// Hands the page the server's report after its reclaim `req`.
@@ -100,39 +105,37 @@ pub(crate) fn reclaimed(
     req: u64,
     result: Result<StorageReport, TransportError>,
 ) -> Vec<Out> {
-    outs(page.reclaimed(req, result, modules(shared)))
+    outs(page.reclaimed(req, result, &shared.core))
 }
 
-/// Hands the page this device's report, the answer to its request `req`.
-pub(crate) fn device_read(
-    shared: &Shared,
-    page: &mut StoragePage,
-    req: u64,
-    result: Result<DeviceStorage, String>,
-) -> Vec<Out> {
-    outs(page.device_read(req, result, modules(shared)))
+/// Takes the next step of reading this device's report for the page's
+/// request `req`.
+pub(crate) fn device_step(shared: &Shared, page: &mut StoragePage, req: u64) -> Vec<Out> {
+    outs(page.device_step(req, &shared.core))
 }
 
 /// Takes one step of this device's reclaim `req`, the page open or not: once
 /// asked for, a reclaim goes on. The page is told if the step fails.
 pub(crate) fn reclaim_step(shared: &Shared, page: &mut StoragePage, req: u64) -> Vec<Out> {
-    match shared.core.seam().reclaim_step(req) {
-        Ok(()) => Vec::new(),
-        Err(error) => {
-            tracing::warn!(%error, "cannot reclaim this device's storage");
-            outs(page.device_reclaim_failed(req, error.to_string(), modules(shared)))
-        }
-    }
+    outs(page.reclaim_step(req, &shared.core))
+}
+
+/// Has the page follow the replica's change: a blob of its report gone since
+/// its last look asks for the reports again. Before the follows.
+pub(crate) fn follow(shared: &Shared, page: &mut StoragePage) {
+    page.follow(&shared.core);
 }
 
 /// The storage screen after the replica changed, for a follow; `None` while
-/// closed.
+/// closed. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut StoragePage) -> Option<Out> {
-    page.synced(modules(shared)).map(shown).map(Out::Storage)
+    page.synced(&shared.core).map(shown).map(Out::Storage)
 }
 
-fn modules(shared: &Shared) -> StorageModules<'_> {
-    StorageModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> StorageModules<'_> {
+    StorageModules {
+        core: &mut shared.core,
+    }
 }
 
 fn outs(screen: Option<StorageScreen>) -> Vec<Out> {
@@ -173,7 +176,7 @@ fn kind_view(kind: Kind) -> StorageKindView {
     StorageKindView {
         label: kind.label.to_owned(),
         bytes: i64::try_from(kind.bytes).unwrap_or(i64::MAX),
-        size: bytes(kind.bytes),
+        size: kind.size,
     }
 }
 
@@ -189,7 +192,7 @@ fn row_view(row: StorageRow) -> StorageRowView {
         label: row.label,
         detail: row.detail,
         size: row.size,
-        target: row.target.as_ref().map(crop::target_view),
+        target: row.target.map(Into::into),
         session: row.session.map(session_view),
     }
 }
@@ -249,8 +252,8 @@ mod tests {
         BlobId, BlobStorage, BlobUse, Event, EventBatch, EventKind, SessionStorage,
     };
     use skywave_replica::{
-        ContextId, DeviceId, LinkReport, PageAnswer, PairedLink, Request as CoreRequest, Seq,
-        SyncReport,
+        ContextId, DeviceId, LinkReport, OwnerRequest, PageAnswer, PairedLink,
+        Request as CoreRequest, Seq, SyncReport,
     };
 
     use super::super::Request;
@@ -297,6 +300,12 @@ mod tests {
             }));
             synced.requests.try_iter().for_each(drop);
 
+            // Free pages, so that this device's report offers a reclaim.
+            let ballast = "CREATE TABLE ballast (x);
+                INSERT INTO ballast VALUES (zeroblob(65536));
+                DROP TABLE ballast;";
+            synced.replica.core.db().run_sql(ballast).unwrap();
+
             let mut f = Fixture {
                 synced,
                 session,
@@ -307,21 +316,14 @@ mod tests {
             };
             f.ask(StorageIntent::Open { epoch: 0, visit: 1 });
             let asked: Vec<_> = f.synced.requests.try_iter().collect();
-            let [
-                CoreRequest::Storage { req },
-                CoreRequest::DeviceStorage { req: device },
-            ] = asked[..]
-            else {
-                panic!("expected both reports asked for, got {asked:?}");
+            let [CoreRequest::Storage { req }] = asked[..] else {
+                panic!("expected the server's report asked for, got {asked:?}");
             };
-            let read = DeviceStorage {
-                database: 16384,
-                reclaimable: 2048,
-                blobs: 1024,
-                attachments: 0,
-                sessions: Vec::new(),
+            let asked: Vec<_> = f.synced.owner.try_iter().collect();
+            let [OwnerRequest::DeviceStorage { req: device }] = asked[..] else {
+                panic!("expected this device's report asked for, got {asked:?}");
             };
-            f.answered(device, PageAnswer::DeviceStorage(Ok(read)));
+            f.read_device(device);
             let report = f.report();
             f.shown = f.answered(req, PageAnswer::Storage(Ok(report)));
             f
@@ -357,6 +359,21 @@ mod tests {
 
         fn ask(&mut self, intent: StorageIntent) -> Vec<Out> {
             self.synced.worker.answer(Request::Storage(intent))
+        }
+
+        /// Takes each step of reading this device's report `req`, as the
+        /// step before asks for it.
+        fn read_device(&mut self, req: u64) {
+            loop {
+                let step = OwnerRequest::DeviceStorage { req };
+                self.synced.worker.answer(Request::Owner(step));
+                let asked: Vec<_> = self.synced.owner.try_iter().collect();
+                match &asked[..] {
+                    [OwnerRequest::DeviceStorage { req: next }] if *next == req => {}
+                    [] => break,
+                    other => panic!("expected the next step, got {other:?}"),
+                }
+            }
         }
 
         fn answered(&mut self, req: u64, answer: PageAnswer) -> StorageShown {
@@ -400,8 +417,15 @@ mod tests {
     #[test]
     fn the_answers_show_what_each_disk_holds() {
         let f = Fixture::new();
-        let offered = |size: &str| StorageReclaimView::Offered { size: size.into() };
-        assert_eq!(reclaims(&f.shown), [offered("4.0 KiB"), offered("2.0 KiB")]);
+        let [server, device] = reclaims(&f.shown);
+        let four = StorageReclaimView::Offered {
+            size: "4.0 KiB".into(),
+        };
+        assert_eq!(server, four);
+        assert!(
+            matches!(device, StorageReclaimView::Offered { .. }),
+            "{device:?}"
+        );
         let expected = StorageSessionView {
             session_id: f.session.0.to_string(),
             opens: true,
@@ -435,6 +459,10 @@ mod tests {
             .answer(Request::Sessions(SessionsIntent::Open {
                 epoch: 0,
                 visit: 1,
+            }));
+        f.synced
+            .worker
+            .answer(Request::Sessions(SessionsIntent::Show {
                 list: ListKindView::Archived,
             }));
         let session_ids = f.session_ids();
@@ -468,12 +496,12 @@ mod tests {
         let running = StorageReclaimView::Running;
         assert_eq!(reclaims(&shown), [running.clone(), running.clone()]);
         let asked: Vec<_> = f.synced.requests.try_iter().collect();
-        let [
-            CoreRequest::ReclaimStorage { req },
-            CoreRequest::ReclaimDeviceStorage { req: device },
-        ] = asked[..]
-        else {
-            panic!("expected both reclaims asked for, got {asked:?}");
+        let [CoreRequest::ReclaimStorage { req }] = asked[..] else {
+            panic!("expected the server's reclaim asked for, got {asked:?}");
+        };
+        let asked: Vec<_> = f.synced.owner.try_iter().collect();
+        let [OwnerRequest::ReclaimDeviceStorage { req: device }] = asked[..] else {
+            panic!("expected this device's reclaim asked for, got {asked:?}");
         };
         let fresh = StorageReport {
             reclaimable: 0,
@@ -483,8 +511,8 @@ mod tests {
         assert_eq!(reclaims(&shown), [StorageReclaimView::Nothing, running]);
 
         f.synced.replica.core.db().refuse_writes().unwrap();
-        let step = SyncReport::ReclaimDeviceSpace { req: device };
-        let shown = storage(f.synced.worker.answer(Request::Sync(step)));
+        let step = OwnerRequest::ReclaimDeviceStorage { req: device };
+        let shown = storage(f.synced.worker.answer(Request::Owner(step)));
         let StorageShown::Storage {
             device_status_label: Some(said),
             ..

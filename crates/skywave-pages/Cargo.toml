@@ -17,8 +17,6 @@ skywave-safety.workspace = true
 skywave-proto.workspace = true
 # The login's expiry and the days left to it.
 chrono.workspace = true
-# The preferences' rows, over the replica's connection.
-rusqlite.workspace = true
 # The file an older build kept the preferences in.
 serde.workspace = true
 serde_json.workspace = true
@@ -29,10 +27,5 @@ tracing.workspace = true
 skywave-replica = { workspace = true, features = ["fakes"] }
 tempfile.workspace = true
 
-[lints.rust]
-unreachable_pub = "warn"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
+[lints]
+workspace = true

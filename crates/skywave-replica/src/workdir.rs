@@ -164,6 +164,9 @@ pub enum PushOutcome {
     Unreadable { reason: String },
     /// The upload was refused; nothing was written.
     UploadRefused(UploadRefusal),
+    /// The upload gave up, as the server's offset moved at every PUT;
+    /// nothing was written. Pushing again starts it over.
+    UploadGaveUp,
     /// The server's answer to the write.
     Written(WriteFileResult),
     /// Cancelled by the user before its write was sent: nothing was
@@ -203,13 +206,6 @@ struct Push {
     state: PushState,
 }
 
-/// Why a side request (a workdir read, a listing) fails at once while
-/// the link is down, unpaired, suspended or rejected: in the engine and,
-/// for a workdir read the model does not send, in the model.
-pub fn not_connected() -> TransportError {
-    TransportError::Unreachable("not connected".into())
-}
-
 impl Workdirs {
     /// Asks the server for `ask`, or, offline, fails it at once: nothing is
     /// queued for later.
@@ -218,7 +214,8 @@ impl Workdirs {
         self.asked.insert(ask.clone(), self.req);
         if !online {
             self.pending.remove(&ask);
-            self.failed.insert(ask, not_connected().to_string());
+            self.failed
+                .insert(ask, TransportError::not_connected().to_string());
             return None;
         }
         self.failed.remove(&ask);
@@ -342,7 +339,7 @@ impl Workdirs {
         }
         self.req += 1;
         if !online {
-            let state = PushState::Failed(not_connected().to_string());
+            let state = PushState::Failed(TransportError::not_connected().to_string());
             self.pushes.insert(
                 key,
                 Push {

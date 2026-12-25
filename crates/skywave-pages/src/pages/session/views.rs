@@ -14,7 +14,8 @@ pub enum Shown {
     /// The session itself, by one of its tabs.
     Session {
         view: ViewKind,
-        /// In order, `view` among them. Chat is always one.
+        /// The tabs to switch between, in order, `view` among them; empty
+        /// when Chat is the only one, as there is nothing to switch to.
         tabs: Vec<ViewTab>,
     },
     /// A subagent's own steps: always its timeline.
@@ -60,7 +61,10 @@ pub(super) fn shown(scope: &SessionScopeView, app_screen: bool, title: &str) -> 
         Some(header) => Shown::Subagent(subagent(header, title)),
         None => Shown::Session {
             view: view_on(scope, app_screen),
-            tabs: tabs(scope),
+            tabs: match tabs(scope) {
+                lone if lone.len() == 1 => Vec::new(),
+                tabs => tabs,
+            },
         },
     }
 }

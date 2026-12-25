@@ -11,7 +11,7 @@ mod opening;
 mod screen;
 mod text;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use skywave_replica::{
@@ -19,7 +19,8 @@ use skywave_replica::{
 };
 
 pub use screen::{
-    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Fetch, PushRow, PushStage, WorkdirScreen,
+    ChangeRow, CommitRow, Content, DownloadRow, DownloadStage, EntryRow, Fetch, PaneBody, PushRow,
+    PushStage, WorkdirScreen,
 };
 pub use text::{Line, Text};
 
@@ -39,21 +40,46 @@ pub struct OpenFile {
     pub stale: Option<String>,
 }
 
-/// Why an intent on the page did nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+/// Where a device file the user picked is proposed to land, for the head to
+/// ask about before it sends the push. In the screen until the user's next
+/// intent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushProposal {
+    /// Grows with each file picked while the page is open, so a screen sent
+    /// again asks nothing twice.
+    pub number: u32,
+    pub source: PathBuf,
+    /// The last directory shown and the file's name, or what the user
+    /// entered when it was refused.
+    pub path: String,
+    /// Why the path entered was refused, shown under the field; `None` for
+    /// a file just picked.
+    pub problem: Option<String>,
+}
+
+/// Under a push's path field left empty.
+const NO_TARGET: &str = "Enter the path in the workdir to write the file to.";
+
+/// Why an intent on the page did nothing, or what the head could not do.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkdirPageError {
     #[error("This session is no longer on this device.")]
     Gone,
     #[error("That could not be saved on this device. Free some space and try again.")]
     Storage,
-    #[error("The file was not pushed: enter the path in the workdir to write it to.")]
-    NoTarget,
+    /// `reason` is the system's, as the head gave it.
+    #[error("{file} did not open on this device: {reason}")]
+    NotOpened { file: String, reason: String },
+    /// `reason` is the system's, as the head gave it.
+    #[error("{file} was not saved: {reason}. Save it again.")]
+    NotSaved { file: String, reason: String },
 }
 
-/// The shared modules a workdir operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a workdir operation writes, lent for one call. Every
+/// operation writes, [`WorkdirPage::synced`] too: a look that finds a file's
+/// content missing asks for it.
 pub struct WorkdirModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 type Answer = Result<WorkdirScreen, WorkdirPageError>;
@@ -88,6 +114,9 @@ struct Opened {
     /// The files opened so far.
     files_opened: u32,
     opened: Option<OpenFile>,
+    /// The files picked to push so far.
+    pushes_proposed: u32,
+    proposal: Option<PushProposal>,
     /// The last answer given.
     shown: Option<Answer>,
 }
@@ -112,6 +141,8 @@ impl WorkdirPage {
             wish: None,
             files_opened: 0,
             opened: None,
+            pushes_proposed: 0,
+            proposal: None,
             shown: None,
         });
         modules.core.read_workdir(session, &opened.pane);
@@ -129,6 +160,9 @@ impl WorkdirPage {
         }
     }
 
+    /// Whether the page is open. A closed page answers nothing, so a caller
+    /// that must read the time first asks this before it does: a clock that
+    /// can't be read then fails no closed page.
     pub fn is_open(&self) -> bool {
         matches!(self.state, State::Open(_))
     }
@@ -241,9 +275,47 @@ impl WorkdirPage {
         })
     }
 
+    /// Proposes where the device file `source`, which the user picked, lands:
+    /// the last directory shown and the file's name
+    /// ([`WorkdirScreen::push_proposal`]). Sends nothing.
+    pub fn propose_push(
+        &mut self,
+        source: PathBuf,
+        modules: WorkdirModules<'_>,
+        now: i64,
+    ) -> Option<Answer> {
+        self.act(modules, now, |open, _| {
+            open.pushes_proposed += 1;
+            open.proposal = Some(PushProposal {
+                number: open.pushes_proposed,
+                path: push_target(&open.last_dir, &source),
+                source,
+                problem: None,
+            });
+            Ok(())
+        })
+    }
+
+    /// The head could not open `file`, a file the screen named, for the
+    /// system's `reason`: answers with why. Changes nothing; `None` while
+    /// closed.
+    pub fn open_failed(&self, file: String, reason: String) -> Option<Answer> {
+        self.is_open()
+            .then_some(Err(WorkdirPageError::NotOpened { file, reason }))
+    }
+
+    /// The head could not save `file`, a download the screen named, for the
+    /// system's `reason`: answers with why. Changes nothing; `None` while
+    /// closed.
+    pub fn save_failed(&self, file: String, reason: String) -> Option<Answer> {
+        self.is_open()
+            .then_some(Err(WorkdirPageError::NotSaved { file, reason }))
+    }
+
     /// Pushes the device file `source` into the workdir at `path`. `replace` is
     /// the hash of the file there that the user agreed to replace. While a push
-    /// to `path` is under way, nothing changes.
+    /// to `path` is under way, nothing changes. An empty `path` sends nothing
+    /// and proposes the file again, the field marked with why.
     pub fn push(
         &mut self,
         source: PathBuf,
@@ -255,7 +327,14 @@ impl WorkdirPage {
         self.act(modules, now, |open, core| {
             let path = path.trim();
             if path.is_empty() {
-                return Err(WorkdirPageError::NoTarget);
+                open.pushes_proposed += 1;
+                open.proposal = Some(PushProposal {
+                    number: open.pushes_proposed,
+                    source,
+                    path: String::new(),
+                    problem: Some(NO_TARGET.to_owned()),
+                });
+                return Ok(());
             }
             save(
                 core,
@@ -287,15 +366,30 @@ impl WorkdirPage {
         })
     }
 
-    /// The screen after the replica changed or time passed; `None` while
-    /// closed, and when it is the one already shown.
-    pub fn synced(&mut self, modules: WorkdirModules<'_>, now: i64) -> Option<Answer> {
+    /// Follows the replica's change: asks once for the content a read
+    /// brought that is not here, reads the text of the blob shown once it is,
+    /// and opens the file waiting to open once it is here. Nothing while
+    /// closed, or while the session is gone.
+    pub fn follow(&mut self, modules: WorkdirModules<'_>) {
+        if let State::Open(open) = &mut self.state {
+            // A gone session is the screen's to say, at the next look.
+            let _gone = open.follow(modules.core);
+        }
+    }
+
+    /// The screen after the replica changed or time passed, as
+    /// [`WorkdirPage::follow`] left the page; `None` while closed, and when it
+    /// is the one already shown. Asks for nothing.
+    pub fn synced(&mut self, core: &Core, now: i64) -> Option<Answer> {
         let State::Open(open) = &mut self.state else {
             return None;
         };
-        let before = open.shown.take();
-        let next = open.answer(modules.core, now);
-        (before.as_ref() != Some(&next)).then_some(next)
+        let next = open.look(core, now);
+        if open.shown.as_ref() == Some(&next) {
+            return None;
+        }
+        open.shown = Some(next.clone());
+        Some(next)
     }
 
     /// Runs one intent of the user's on the open page and answers with its
@@ -304,12 +398,13 @@ impl WorkdirPage {
         &mut self,
         modules: WorkdirModules<'_>,
         now: i64,
-        change: impl FnOnce(&mut Opened, &Core) -> Result<(), WorkdirPageError>,
+        change: impl FnOnce(&mut Opened, &mut Core) -> Result<(), WorkdirPageError>,
     ) -> Option<Answer> {
         let State::Open(open) = &mut self.state else {
             return None;
         };
         open.opened = None;
+        open.proposal = None;
         if let Err(error) = change(open, modules.core) {
             return Some(Err(error));
         }
@@ -318,7 +413,7 @@ impl WorkdirPage {
 }
 
 impl Opened {
-    fn show(&mut self, pane: WorkdirPane, core: &Core) {
+    fn show(&mut self, pane: WorkdirPane, core: &mut Core) {
         if pane == self.pane {
             return;
         }
@@ -330,7 +425,7 @@ impl Opened {
         core.read_workdir(self.session, &self.pane);
     }
 
-    fn download(&self, path: String, core: &Core) -> Result<(), WorkdirPageError> {
+    fn download(&self, path: String, core: &mut Core) -> Result<(), WorkdirPageError> {
         save(
             core,
             Action::DownloadWorkdirFile {
@@ -345,27 +440,39 @@ impl Opened {
             .ok_or(WorkdirPageError::Gone)
     }
 
-    /// The page as the replica now has it, kept as the last answer.
-    fn answer(&mut self, core: &Core, now: i64) -> Answer {
-        let answer = self.look(core, now);
+    /// The page as the replica now has it, followed, kept as the last answer.
+    fn answer(&mut self, core: &mut Core, now: i64) -> Answer {
+        let answer = self.follow(core).and_then(|()| self.look(core, now));
         self.shown = Some(answer.clone());
         answer
     }
 
-    fn look(&mut self, core: &Core, now: i64) -> Answer {
+    /// Asks once for the content of the pane shown when its read brought one
+    /// that is not here, reads its text once it is, and opens the file
+    /// waiting to open once it is here.
+    fn follow(&mut self, core: &mut Core) -> Result<(), WorkdirPageError> {
         let mut view = self.view(core)?;
         if self.want_content(&view, core) {
             view = self.view(core)?;
         }
         self.step_opening(&view);
+        self.text.load(&view);
+        Ok(())
+    }
+
+    /// The screen for the replica as it is now. Reads and asks for nothing:
+    /// [`Opened::follow`] did.
+    fn look(&self, core: &Core, now: i64) -> Answer {
+        let view = self.view(core)?;
         let text = self.text.of(&view);
         let now = DateTime::from_timestamp(now, 0).unwrap_or_default();
-        Ok(screen::screen(&view, text, self.opened.clone(), now))
+        let asks = (self.opened.clone(), self.proposal.clone());
+        Ok(screen::screen(&view, text, asks, now))
     }
 
     /// Asks for the content of the pane shown when its read brought one that
     /// is not here, once.
-    fn want_content(&mut self, view: &WorkdirView, core: &Core) -> bool {
+    fn want_content(&mut self, view: &WorkdirView, core: &mut Core) -> bool {
         let new = screen::shown_blob(view).filter(|blob| {
             matches!(blob.state, BlobState::NotDownloaded { .. }) && self.wanted != Some(blob.id)
         });
@@ -394,8 +501,26 @@ impl Opened {
     }
 }
 
+/// Where a device file at `source` lands in the workdir: the file's name in
+/// `dir`, the workdir itself when `dir` is empty or `.`.
+fn push_target(dir: &str, source: &Path) -> String {
+    let name = file_name(source);
+    if dir.is_empty() || dir == "." {
+        name
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// The last part of the device path `path`, empty if it has none.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Applies `action` to the replica.
-fn save(core: &Core, action: Action) -> Result<(), WorkdirPageError> {
+fn save(core: &mut Core, action: Action) -> Result<(), WorkdirPageError> {
     core.dispatch(action).map_err(|error| {
         tracing::warn!(%error, "a workdir page's change was not applied");
         WorkdirPageError::Storage

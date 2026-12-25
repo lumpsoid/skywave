@@ -6,10 +6,9 @@
 use skywave_present::sections::ItemKey;
 use skywave_replica::{BlobId, CallId, CommandId, SafetyJudgment, Seq};
 
-use super::timeline::{
-    BlobTargetView, RowKey, RowKind, SafetyJudgmentView, TimelineRow, can_download,
-};
-use super::{Ask, SessionScreen, ShellRunRow};
+use super::timeline::{RowKey, SafetyJudgmentView, TakeBack, TimelineRow};
+use super::{Ask, CopyTarget, SessionScreen, ShellRunRow};
+use crate::pieces::BlobTargetView;
 
 /// Logged item `seq` shows, with more to show: a tap on it may download.
 pub(super) fn item_download(screen: &SessionScreen, seq: Seq) -> bool {
@@ -38,7 +37,7 @@ pub(super) fn download(screen: &SessionScreen, blob: BlobId) -> bool {
             .preview
             .as_ref()
             .and_then(|preview| preview.blob.as_ref())
-            .is_some_and(|view| view.id == blob && can_download(&view.state)),
+            .is_some_and(|facts| facts.blob_id == blob && facts.can_download),
         Some(Ask::Question(_)) | None => false,
     };
     let in_run = |run: &ShellRunRow| {
@@ -76,7 +75,7 @@ pub(super) fn discard(screen: &SessionScreen, command: CommandId) -> bool {
     });
     dismissed
         || screen.rows.iter().any(|row| {
-            (row.discardable && row.command_id == Some(command))
+            row.offers.take_back.map(TakeBack::command) == Some(command)
                 || takes_back(row.blob_target.as_ref())
         })
         || screen
@@ -88,12 +87,14 @@ pub(super) fn discard(screen: &SessionScreen, command: CommandId) -> bool {
 /// A row offers to take `command`, this device's message on its way, back
 /// into the composer, or a shell run, this device's run on its way.
 pub(super) fn edit_queued(screen: &SessionScreen, command: CommandId) -> bool {
-    screen.rows.iter().any(|row| {
-        row.kind == RowKind::PendingMessage && row.discardable && row.command_id == Some(command)
-    }) || screen
-        .shell
+    screen
+        .rows
         .iter()
-        .any(|run| run.discardable && run.key == command)
+        .any(|row| row.offers.take_back == Some(TakeBack::Message(command)))
+        || screen
+            .shell
+            .iter()
+            .any(|run| run.discardable && run.key == command)
 }
 
 /// The shell run `run` shows: it can be expanded, copied and its command
@@ -110,13 +111,13 @@ pub(super) fn run_stop(screen: &SessionScreen, run: CommandId) -> bool {
         .any(|shown| shown.key == run && shown.can_stop)
 }
 
-/// The row `key` names is a message the user wrote, whose text can be kept as
-/// a snippet.
+/// The row `key` names offers to keep its text as a snippet: a message the
+/// user wrote.
 pub(super) fn snippet(screen: &SessionScreen, key: ItemKey) -> bool {
-    screen.rows.iter().any(|row| {
-        row.key == RowKey::Item(key)
-            && matches!(row.kind, RowKind::UserMessage | RowKind::PendingMessage)
-    })
+    screen
+        .rows
+        .iter()
+        .any(|row| row.key == RowKey::Item(key) && row.offers.snippet)
 }
 
 /// A row offers to send `command`, its refused message, again replacing the
@@ -151,12 +152,15 @@ pub(super) fn trust(screen: &SessionScreen, words: &[String]) -> bool {
         .any(|tool| tool.rule_candidates.iter().any(|offered| offered == words))
 }
 
-/// The row `key` names has a menu with Copy.
-pub(super) fn copy(screen: &SessionScreen, key: ItemKey) -> bool {
-    screen
-        .rows
-        .iter()
-        .any(|row| row.key == RowKey::Item(key) && row.selectable)
+/// The row `key` names offers to copy `target`.
+pub(super) fn copy(screen: &SessionScreen, key: ItemKey, target: CopyTarget) -> bool {
+    screen.rows.iter().any(|row| {
+        row.key == RowKey::Item(key)
+            && match target {
+                CopyTarget::Main => row.offers.copy.is_some(),
+                CopyTarget::Call => row.offers.copy_call,
+            }
+    })
 }
 
 /// The row whose section or image shows `blob`, which it opens whole; `None`

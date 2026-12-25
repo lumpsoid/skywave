@@ -565,6 +565,7 @@ impl ShellRunner {
         let Some(at) = queue.waiting.iter().position(|q| q.run == run) else {
             return Ok(());
         };
+        #[expect(clippy::expect_used, reason = "position found `at` in this queue")]
         let queued = queue.waiting.remove(at).expect("position is in range");
         self.finish(unstarted(queued, ShellEnd::Stopped, None))
     }

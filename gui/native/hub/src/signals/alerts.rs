@@ -1,8 +1,8 @@
 use rinf::{RustSignal, SignalPiece};
 use serde::Serialize;
 
-/// A system notification to post or take down, the one signal of no page
-/// (D72). Dart performs it and keeps nothing.
+/// A system notification to post or take down, a signal of no page (D72).
+/// Dart performs it and keeps nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
 pub enum AlertShown {
     /// Show notification `id`, replacing one with the same id: one per
@@ -11,7 +11,7 @@ pub enum AlertShown {
     /// `make test · exit 1 · <title>`; an agent gone idle, `agent idle ·
     /// <title>`). `title` is the session's, sanitised (may be empty); `body`
     /// the line to show; `session_id` the session to open on a tap. Also the
-    /// hub saying it stopped off screen (`run::STOPPED`, no session).
+    /// app saying it stopped off screen (`alerts::stopped`, no session).
     Post {
         id: i32,
         title: String,

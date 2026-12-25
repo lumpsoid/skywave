@@ -1,7 +1,9 @@
 //! What the app leaving or returning to the screen, and the background
 //! service starting or stopping, do to the core. Dart and Kotlin only
 //! report them (`LifecycleIntent`); [`Awake`] decides, and `run.rs`, which
-//! holds the engine, makes its calls.
+//! holds the engine, makes its calls. It lives in the hub, not in a concept
+//! on the worker, because it must outlive the worker: a hub failure
+//! restarts from the holders it left (D72 names the exception).
 //!
 //! On a phone the system may freeze or kill a backgrounded app, so the
 //! engine's network loops are paused while nothing holds the link, and the
@@ -23,14 +25,14 @@
 
 /// The kind of platform, as far as the app's lifecycle goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     Mobile,
     Desktop,
 }
 
 impl Target {
     /// The platform this hub was built for.
-    pub const BUILT: Target = if cfg!(any(target_os = "android", target_os = "ios")) {
+    pub(crate) const BUILT: Target = if cfg!(any(target_os = "android", target_os = "ios")) {
         Target::Mobile
     } else {
         Target::Desktop
@@ -39,14 +41,14 @@ impl Target {
 
 /// Where the app went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Moved {
+pub(crate) enum Moved {
     Backgrounded,
     Foregrounded,
 }
 
 /// What to do to the core, in order.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Call {
+pub(crate) enum Call {
     /// `SyncEngine::suspend`.
     Suspend,
     /// `Core::resume`.
@@ -58,7 +60,7 @@ pub enum Call {
 
 /// What keeps the link up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Holder {
+pub(crate) enum Holder {
     /// The app is on screen.
     Visible,
     /// The background service runs: Kotlin reported `startForeground`
@@ -76,7 +78,7 @@ impl Holder {
 /// on screen and no service, as every head does, a fresh one after a hub
 /// failure too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Awake {
+pub(crate) struct Awake {
     /// A bit per [`Holder`].
     holders: u8,
     target: Target,
@@ -89,19 +91,19 @@ impl Default for Awake {
 }
 
 impl Awake {
-    pub fn new(target: Target) -> Awake {
+    pub(crate) fn new(target: Target) -> Awake {
         Awake {
             holders: Holder::Visible.bit(),
             target,
         }
     }
 
-    pub fn holds(&self, holder: Holder) -> bool {
+    pub(crate) fn holds(&self, holder: Holder) -> bool {
         self.holders & holder.bit() != 0
     }
 
     /// The calls the app's move makes.
-    pub fn moved(&mut self, moved: Moved) -> Vec<Call> {
+    pub(crate) fn moved(&mut self, moved: Moved) -> Vec<Call> {
         match moved {
             Moved::Backgrounded => self.set(Holder::Visible, false),
             Moved::Foregrounded => {
@@ -124,7 +126,7 @@ impl Awake {
     /// The calls Kotlin's definitive report on the background service
     /// makes: `running` once `startForeground` succeeded, not once the
     /// service stopped or was refused.
-    pub fn service(&mut self, running: bool) -> Vec<Call> {
+    pub(crate) fn service(&mut self, running: bool) -> Vec<Call> {
         self.set(Holder::Service, running)
     }
 

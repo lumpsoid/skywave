@@ -3,13 +3,12 @@ use std::fmt;
 use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
-use super::approvals::DecisionView;
+use super::approvals::{ApprovalPromptView, DecisionView, GivenAnswerView};
 use super::crop::BlobTargetView;
-use super::screen::AgentState;
-use super::search::{SearchHit, Utf16Range};
 use super::session_info::InfoFieldView;
 use super::session_list::{CreatePrompt, CreatePromptIntent, NoteView};
-use super::timeline::{BlobFacts, OutgoingView, SectionView, TimelineRow};
+use super::timeline::{BlobFacts, TimelineHit, TimelineRow};
+use super::{AgentState, Utf16Range};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
 /// page is open and its session is on this device.
@@ -66,9 +65,11 @@ pub enum SessionIntent {
         session_id: String,
         archived: bool,
     },
-    /// Start a session in the same workdir; Rust opens it.
+    /// Start a session in the same workdir; Rust opens it. `new_session_id`
+    /// is the frame's `next_session_id`, so a second tap starts none.
     CreateLike {
         session_id: String,
+        new_session_id: String,
     },
     /// Open the prompt that recreates the session, whose create was refused
     /// (the `Creating` row's Recreate).
@@ -334,8 +335,8 @@ pub enum SessionIntent {
         session_id: String,
         blob_id: String,
     },
-    /// Take back what a row has on its way (its `command_id` while
-    /// `discardable`, or its `blob_target`'s `discard_id`), or dismiss it once
+    /// Take back what a row has on its way (its `offers.take_back`'s
+    /// `command_id`, or its `blob_target`'s `discard_id`), or dismiss it once
     /// refused.
     Discard {
         session_id: String,
@@ -362,23 +363,23 @@ pub enum SessionIntent {
         session_id: String,
         words: Vec<String>,
     },
-    /// Take the row's message on its way (`command_id`, while `discardable`
-    /// on a `PendingMessage` row) back into the composer, before what is
-    /// written there.
+    /// Take the row's message on its way (the `command_id` of its
+    /// `offers.take_back`, a `TakeBack::Message`) back into the composer,
+    /// before what is written there.
     EditQueued {
         session_id: String,
         command_id: String,
     },
-    /// Keep the text of the message the row `key` names (a `UserMessage` or
-    /// `PendingMessage` row's) as a snippet named `name`, blank for none.
+    /// Keep the text of the message the row `key` names (one whose
+    /// `offers.snippet` is set) as a snippet named `name`, blank for none.
     SaveSnippet {
         session_id: String,
         key: String,
         name: String,
     },
-    /// Copy the content of the row `key` names (one that is `selectable`):
-    /// the answer's `row_effect` says what to put on the clipboard, or why
-    /// nothing was copied.
+    /// Copy the content of the row `key` names (`what` as its `offers.copy`
+    /// or `offers.copy_call` allow): the answer's `row_effect` says what to
+    /// put on the clipboard, or why nothing was copied.
     Copy {
         session_id: String,
         key: String,
@@ -389,6 +390,19 @@ pub enum SessionIntent {
     OpenFull {
         session_id: String,
         blob_id: String,
+    },
+    /// Dart could not open the file a `row_effect` named, for the system's
+    /// `reason`: answered with `Failed` and why. Sent only on a failure.
+    OpenFailed {
+        session_id: String,
+        reason: String,
+    },
+    /// Dart could not open a link in a message, for the system's `reason`
+    /// (`None`: no app opens it): answered with `Failed` and why. Sent only
+    /// on a failure; the link's dialog stays and shows the answer.
+    LinkNotOpened {
+        session_id: String,
+        reason: Option<String>,
     },
     /// Show in chat the call the ask waits on (its `call_key`): its run of
     /// steps unfolds and it expands, and the answer's `row_effect` names the
@@ -759,7 +773,7 @@ pub struct TimelineSearchView {
     pub current_line: Option<u32>,
     /// Where the query matches, per matching row; a match in a folded step
     /// has no row.
-    pub hits: Vec<SearchHit>,
+    pub hits: Vec<TimelineHit>,
 }
 
 /// A saved prompt, as the composer's picker lists it.
@@ -818,6 +832,18 @@ pub struct ShellPromptView {
     pub sigil: String,
 }
 
+/// Whether the composer's microphone shows (D69).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum MicrophoneView {
+    /// Not offered: shell mode, or a server that does not transcribe.
+    Off,
+    /// A recording may start.
+    Offered,
+    /// A recording of this session is on its way to text: none starts, and
+    /// the microphone shows only to stop one Dart is still recording.
+    Busy,
+}
+
 /// What a session's composer writes on this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, SignalPiece)]
 pub enum ComposerModeView {
@@ -848,15 +874,17 @@ pub struct ComposerScreenView {
     pub to_label: Option<String>,
     /// In shell mode, the prompt at the start of the field.
     pub prompt: Option<ShellPromptView>,
-    /// The microphone may show (D69): agent mode, and the server transcribes
-    /// recordings. Dart adds its own platform check.
-    pub microphone: bool,
+    /// Whether the microphone shows (D69). Dart adds its own platform check.
+    pub microphone: MicrophoneView,
     /// The session's recording on its way to text; `None` without one, and
     /// once its words are in `text`.
     pub transcription: Option<ComposerTranscription>,
     /// This device's snippets of the mode's kind, for the picker, the most
     /// recently used or saved first.
     pub snippets: Vec<SnippetView>,
+    /// What is written can be kept as a snippet (`SaveAsSnippet`): it is not
+    /// blank.
+    pub can_save_snippet: bool,
     /// `Send` does something: there is something to send, and nothing it must
     /// wait for.
     pub can_send: bool,
@@ -909,7 +937,7 @@ pub enum ShownView {
         view: SessionViewKind,
         /// Under the header, in order: Chat, then Shell while the server runs
         /// shell commands (or shell mode is on), then Screen where it drives
-        /// screens.
+        /// screens. Empty when Chat is the only one: nothing to switch to.
         tabs: Vec<ViewTab>,
     },
     /// A subagent's own steps: its timeline, with no tabs.
@@ -971,6 +999,9 @@ pub struct SessionFrameView {
     pub archived_label: Option<String>,
     /// `CreateLike` can start a session.
     pub can_create_here: bool,
+    /// The id `CreateLike` starts its session with, sent back as its
+    /// `new_session_id`. Another once one is started.
+    pub next_session_id: String,
     /// `StopAgent` has an agent to stop, and no stop is on its way.
     pub can_stop: bool,
     /// Why there is nothing to stop, or `stop queued`, `stop failed: <why>`.
@@ -1015,22 +1046,27 @@ pub struct ContextRow {
     pub current: bool,
     /// `queued`, `sending`, ...: this device's change of it on its way.
     pub outgoing_label: Option<String>,
-    /// The session it was moved to, when it was.
-    pub moved_to_session_id: Option<String>,
-    /// `moved → “fix the flaky test”`; `None` for one not moved.
-    pub moved_label: Option<String>,
     /// `SwitchContext` can make it the current one.
     pub can_switch: bool,
     /// `ViewContext` would change what the timeline shows.
     pub can_view: bool,
-    /// `MoveContext` can move it.
-    pub can_move: bool,
-    /// Why it can't move; `None` while it can, or once moved.
-    pub move_refusal: Option<String>,
-    /// What moving it does to the agent's work; `None` when nothing is lost.
-    pub move_warning: Option<String>,
+    /// Whether `MoveContext` can move it, or why not, or where it went.
+    pub movement: ContextMoveView,
     /// `DiscardMove` has a move to drop.
     pub can_discard_move: bool,
+}
+
+/// Where a context stands on moving to a new session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum ContextMoveView {
+    /// `MoveContext` can move it. `warning` says what moving it does to the
+    /// agent's work; `None` when nothing is lost.
+    Offered { warning: Option<String> },
+    /// It can't move: `reason` says why.
+    Refused { reason: String },
+    /// It was moved to session `session_id`, which it opens; `label` says so:
+    /// `moved → “fix the flaky test”`.
+    Moved { session_id: String, label: String },
 }
 
 /// The Now strip above the composer, one row: the state icon, the step,
@@ -1129,43 +1165,8 @@ pub enum StopTarget {
 /// What the agent waits on the user for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub enum AskView {
-    Approval { approval: Box<SessionApprovalView> },
+    Approval { approval: Box<ApprovalPromptView> },
     Question { question: Box<SessionQuestionView> },
-}
-
-/// A tool call to approve or deny.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct SessionApprovalView {
-    pub approval_id: String,
-    /// `from subagent: Explore`, with `· open it to see the call` where the
-    /// view does not show the call; `None` for the main agent's.
-    pub from: Option<String>,
-    /// The timeline row of the call (to reveal and expand it).
-    pub call_key: Option<String>,
-    pub tool: String,
-    pub title: String,
-    pub detail: Option<String>,
-    /// What the call will do, a few lines of it; its note says what is left
-    /// out.
-    pub preview: Option<SectionView>,
-    /// The whole input's name, when there is no preview: `full input 4.0 KiB`.
-    pub input_label: Option<String>,
-    /// `approval input: differs from the call's · 4.0 KiB`: the call, once
-    /// revealed, shows that input.
-    pub asked_label: Option<String>,
-    /// The server could not keep some of what the user decides on.
-    pub lost: Option<String>,
-    /// This device may answer (again).
-    pub can_answer: bool,
-    /// The lasting rules to approve with, by index; empty unless `can_answer`.
-    pub rules: Vec<String>,
-    /// What approves always: `Always allow <rule> (<scope>)`, or `Always
-    /// allow…` with several to pick from; `None` without `rules`.
-    pub always_label: Option<String>,
-    /// The simple commands of a shell call, each to trust from its first word
-    /// on (D61); empty unless `can_answer`.
-    pub commands: Vec<Vec<String>>,
-    pub answer: Option<GivenAnswerView>,
 }
 
 /// Questions to answer together, or to decline.
@@ -1176,6 +1177,8 @@ pub struct SessionQuestionView {
     pub from: Option<String>,
     /// The timeline row of the call that asks (to reveal it).
     pub call_key: Option<String>,
+    /// What heads the questions: the text of the one asked, else `Questions`.
+    pub title: String,
     /// At least one.
     pub parts: Vec<QuestionPartView>,
     /// One question that takes one option: picking it answers.
@@ -1192,6 +1195,8 @@ pub struct QuestionPartView {
     /// Short, one line; may be empty.
     pub header: String,
     pub text: String,
+    /// `text` shows with the part: the title does not say it already.
+    pub show_text: bool,
     pub options: Vec<QuestionChoiceView>,
     /// Any number of options, and words of the user's own besides; otherwise
     /// one of either.
@@ -1215,14 +1220,6 @@ pub struct QuestionChoiceView {
 pub struct OwnAnswerView {
     pub text: String,
     pub rev: u32,
-}
-
-/// This device's answer: `you approved · queued 14:02:11`, `you answered: Rye
-/// · sent`, and how it stands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct GivenAnswerView {
-    pub label: String,
-    pub outgoing: OutgoingView,
 }
 
 /// What the agent runs outside a turn, and what stopping it does to that.

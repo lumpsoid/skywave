@@ -9,7 +9,7 @@ use skywave_present::format::{
 };
 use skywave_present::session_info::{Field, panel_usage};
 use skywave_present::text::clean_line;
-use skywave_replica::{CallId, Outgoing, SessionFrameView, TaskId};
+use skywave_replica::{CallId, Outgoing, SessionFrameView, SessionId, TaskId};
 
 /// The session's name and place, with what the panel offers to do to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +27,10 @@ pub struct Frame {
     pub archived_label: Option<String>,
     /// A session can be started in the same workdir.
     pub can_create_here: bool,
+    /// The id New session here gives the session it starts: the intent sends
+    /// it back, so a second tap of this screen starts none. Another once one
+    /// is started.
+    pub next_session: SessionId,
     /// The agent runs, and no stop of this device's is on its way.
     pub can_stop: bool,
     /// Why there is nothing to stop, or how this device's stop stands.
@@ -107,10 +111,12 @@ pub struct Loop {
     pub saved_label: Option<&'static str>,
 }
 
-/// `view` in words. `names_model` adds the model to the usage, for a session
-/// whose agent has not named its own.
-pub(super) fn frame(view: &SessionFrameView, names_model: bool) -> Frame {
+/// `view` in words, offering `next_session` to New session here. `names_model`
+/// adds the model to the usage, for a session whose agent has not named its
+/// own.
+pub(super) fn frame(view: &SessionFrameView, next_session: SessionId, names_model: bool) -> Frame {
     Frame {
+        next_session,
         title: clean_line(&view.title),
         rename_initial: if view.named {
             view.title.clone()

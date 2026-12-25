@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:skywave_gui/labels.dart';
 import 'package:skywave_gui/link/app_bar_link.dart';
 import 'package:skywave_gui/session/look.dart' show AgentStateIcon, monoText;
 import 'package:skywave_gui/link/link_status.dart';
@@ -16,8 +17,9 @@ import 'package:skywave_gui/ui/failure_note.dart';
 
 typedef SessionsChannel = PageChannel<SessionsShown, SessionsIntent>;
 
-/// The session list, active, archived or all, with what each row's menu does;
-/// and the sessions this device is creating. Over it, the new-session prompt
+/// The session list, active, archived or all (the tab is Rust's, kept while
+/// away), with what each row's menu does; and the sessions this device is
+/// creating. Over it, the new-session prompt
 /// and the conversation picker while the list Rust sent holds them.
 ///
 /// It shows the latest list Rust sent and sends what the user did. A tap that
@@ -27,8 +29,7 @@ class SessionListPage extends StatefulWidget {
   const SessionListPage({
     required this.link,
     required this.channel,
-    required this.list,
-    required this.onList,
+    required this.onBackInside,
     required this.onOpenSession,
     required this.onSearch,
     required this.onSettings,
@@ -41,9 +42,9 @@ class SessionListPage extends StatefulWidget {
 
   final SessionsChannel channel;
 
-  /// The sessions to show: the page's tab.
-  final ListKindView list;
-  final void Function(ListKindView list) onList;
+  /// While [active], back on the page is [back]: on a list other than the
+  /// active one, back shows the active list (`RouteStack.setBackInside`).
+  final void Function(VoidCallback back, {required bool active}) onBackInside;
 
   /// Nothing covers the page. Under another one it shows no prompt, whose
   /// field would keep the focus.
@@ -100,16 +101,13 @@ class _SessionListPageState extends State<SessionListPage> {
   @override
   void didUpdateWidget(SessionListPage old) {
     super.didUpdateWidget(old);
-    if (widget.list != old.list) {
-      _failure = null;
-      widget.channel.send(SessionsIntentShow(list: widget.list));
-    }
     // The rename goes with what it was asked over.
-    if (widget.list != old.list || !widget.onTop) _renaming = null;
+    if (!widget.onTop) _renaming = null;
   }
 
   @override
   void dispose() {
+    widget.onBackInside(_goBackInside, active: false);
     widget.channel.epoch.removeListener(_open);
     widget.channel.send(SessionsIntentClose(visit: _visit));
     unawaited(_subscription.cancel());
@@ -117,11 +115,7 @@ class _SessionListPageState extends State<SessionListPage> {
   }
 
   void _open() => widget.channel.send(
-    SessionsIntentOpen(
-      epoch: widget.channel.epoch.value,
-      visit: _visit,
-      list: widget.list,
-    ),
+    SessionsIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
   );
 
   void _onShown(SessionsShown shown) {
@@ -130,9 +124,14 @@ class _SessionListPageState extends State<SessionListPage> {
         case SessionsShownFailed(:final message):
           _failure = message;
         case final SessionsShownList list:
+          // The rename goes with the list it was asked over.
+          if (list.list != _shown?.list) _renaming = null;
           _shown = list;
       }
     });
+    if (shown case final SessionsShownList list) {
+      widget.onBackInside(_goBackInside, active: list.canGoBack);
+    }
     if (shown case SessionsShownList(:final openedId?)
         when openedId != _opened) {
       _opened = openedId;
@@ -149,6 +148,8 @@ class _SessionListPageState extends State<SessionListPage> {
 
   void _openSession(String sessionId) => widget.onOpenSession(sessionId);
 
+  void _goBackInside() => _send(const SessionsIntentBack());
+
   @override
   Widget build(BuildContext context) {
     final newSession = widget.onTop ? _shown?.newSession : null;
@@ -160,8 +161,8 @@ class _SessionListPageState extends State<SessionListPage> {
           child: Scaffold(
             appBar: AppBar(
               leading: backButton(
-                canGoBack: widget.list != ListKindView.active,
-                onBack: () => widget.onList(ListKindView.active),
+                canGoBack: _shown?.canGoBack ?? false,
+                onBack: _goBackInside,
               ),
               toolbarHeight: LinkTitle.toolbarHeight(context),
               flexibleSpace: LinkProgress(link: widget.link),
@@ -206,17 +207,19 @@ class _SessionListPageState extends State<SessionListPage> {
                   Expanded(
                     child: CustomScrollView(
                       slivers: [
-                        SliverToBoxAdapter(
-                          child: _ScopeBar(
-                            list: widget.list,
-                            onList: widget.onList,
-                            plain: _shown?.plain ?? false,
-                            onPlain: (on) =>
-                                _send(SessionsIntentSetPlain(on: on)),
+                        if (_shown case final shown?) ...[
+                          SliverToBoxAdapter(
+                            child: _ScopeBar(
+                              list: shown.list,
+                              onList: (list) =>
+                                  _send(SessionsIntentShow(list: list)),
+                              plain: shown.plain,
+                              onPlain: (on) =>
+                                  _send(SessionsIntentSetPlain(on: on)),
+                            ),
                           ),
-                        ),
-                        if (_shown case final shown?)
                           ..._listSlivers(context, shown),
+                        ],
                         // Room for the floating button over the last row.
                         const SliverToBoxAdapter(child: SizedBox(height: 88)),
                       ],
@@ -313,6 +316,7 @@ class _SessionListPageState extends State<SessionListPage> {
           _RowEntry(:final row) => SessionRow(
             key: ValueKey(row.sessionId),
             row: row,
+            nextSessionId: shown.nextSessionId,
             onOpen: () => _openSession(row.sessionId),
             onRename: () => setState(() => _renaming = row),
             send: _send,
@@ -394,16 +398,12 @@ class _ScopeBar extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: SegmentedButton<ListKindView>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(
-                    value: ListKindView.active,
-                    label: Text('Active'),
-                  ),
-                  ButtonSegment(
-                    value: ListKindView.archived,
-                    label: Text('Archived'),
-                  ),
-                  ButtonSegment(value: ListKindView.all, label: Text('All')),
+                segments: [
+                  for (final kind in ListKindView.values)
+                    ButtonSegment(
+                      value: kind,
+                      label: Text(listKindLabel(kind)),
+                    ),
                 ],
                 selected: {list},
                 onSelectionChanged: (selected) => onList(selected.first),

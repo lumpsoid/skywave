@@ -31,7 +31,7 @@ pub struct WorktreeRow {
     /// The archived sessions that ran in it.
     pub archived: Vec<SessionLink>,
     /// The session to remove this worktree by; `None` when Skywave did not
-    /// make it, or it is removed.
+    /// make it, it is removed, or a removal of it is on its way.
     pub remove: Option<SessionLink>,
     /// A removal on its way, or why one failed.
     pub removal: Option<String>,
@@ -108,8 +108,10 @@ fn worktree_row(entry: &WorktreeEntry, sessions: &[WorktreeSession]) -> Worktree
         path: clean_line(&entry.path),
         branch: clean_line(&wording::branch_label(entry)),
         tags: tags(entry),
-        remove: all()
-            .find(|session| session.worktree && !session.worktree_removed)
+        // Not while a removal is on its way, whichever session asked for it.
+        remove: (!all().any(WorktreeSession::removal_on_its_way))
+            .then(|| all().find(|session| session.removable()))
+            .flatten()
             .map(session_link),
         removal: all().find_map(|session| wording::removal_label(session.removal.as_ref())),
         sessions: active.iter().copied().map(session_link).collect(),
@@ -300,6 +302,8 @@ mod tests {
             &[session("a", "/srv/x"), asked],
         );
         assert_eq!(rows[0].worktrees[0].removal.as_deref(), Some("queued"));
+        // Nor is the worktree offered again through the other session.
+        assert_eq!(rows[0].worktrees[0].remove, None);
     }
 
     #[test]

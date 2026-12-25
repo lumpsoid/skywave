@@ -339,19 +339,32 @@ void main() {
     expect(sent(), isEmpty, reason: 'leaving does not dismiss');
   });
 
-  testWidgets('a URL that does not open says so on the page, and the code '
-      'being pasted stays', (tester) async {
+  testWidgets('a URL that does not open goes to Rust with the reason, whose '
+      'answer shows on the page while the code being pasted stays', (
+    tester,
+  ) async {
     const bad = 'https://[not-a-url';
     await show(tester, login(LoginFlowState.open, [], url: bad));
     await tester.enterText(code, 'abc');
     await tester.tap(find.byTooltip('Open in browser'));
     await tester.pumpAndSettle();
-    expect(find.text('Could not open $bad'), findsOneWidget);
+    expect(sent(), [
+      isA<SettingsIntentLoginNotOpened>().having(
+        (intent) => intent.reason,
+        'reason',
+        isNotNull,
+      ),
+    ]);
+
+    const message = 'The login page did not open on this device: bad.';
+    shown.add(const SettingsShownFailed(message: message));
+    await tester.pump();
+    expect(find.text(message), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(find.text('abc'), findsOneWidget);
 
     await tester.tap(find.text('Send code'));
     await tester.pump();
-    expect(find.text('Could not open $bad'), findsNothing);
+    expect(find.text(message), findsNothing);
   });
 }

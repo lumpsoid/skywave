@@ -36,22 +36,27 @@ pub struct ContextRow {
     pub current: bool,
     /// `queued`, `sending`, ...: this device's change of it on its way.
     pub outgoing_label: Option<String>,
-    /// The session it was moved to, when it was.
-    pub moved_to: Option<SessionId>,
-    /// `moved → “fix the flaky test”`; `None` for one not moved.
-    pub moved_label: Option<String>,
     /// Messages can be sent here instead: it is neither current nor moved.
     pub can_switch: bool,
     /// Viewing it would change what the timeline shows.
     pub can_view: bool,
-    pub can_move: bool,
-    /// Why it can't move; `None` while it can, or once moved.
-    pub move_refusal: Option<String>,
-    /// What moving it does to the agent's work: moving the current one stops the
-    /// agent. `None` when nothing is lost.
-    pub move_warning: Option<String>,
+    /// Whether it can move to a new session, or why not, or where it went.
+    pub movement: ContextMove,
     /// This device's refused or untried move of it can be discarded.
     pub can_discard_move: bool,
+}
+
+/// Where a context stands on moving to a new session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextMove {
+    /// It can move. `warning` says what moving it does to the agent's work:
+    /// moving the current one stops the agent. `None` when nothing is lost.
+    Offered { warning: Option<String> },
+    /// It can't move: `reason` says why.
+    Refused { reason: String },
+    /// It was moved to session `to`; `label` says so: `moved → “fix the flaky
+    /// test”`.
+    Moved { to: SessionId, label: String },
 }
 
 /// `view` in words. `stop_warning` says what stopping the agent ends.
@@ -84,20 +89,32 @@ fn row(
     context: &ContextView,
     stop_warning: Option<&str>,
 ) -> ContextRow {
-    let moved = context.moved_to.is_some();
     ContextRow {
         id: context.id,
         label: label(context),
         current: context.current,
         outgoing_label: context.outgoing.as_ref().map(outgoing_label),
-        moved_to: context.moved_to.as_ref().map(|to| to.id),
-        moved_label: context_moved_label(context).map(|label| clean_line(&label)),
         can_switch: can_switch(context),
         can_view: scope(context) != view.viewing,
-        can_move: context.can_move,
-        move_refusal: (!context.can_move && !moved).then(|| move_refusal(context).to_owned()),
-        move_warning: stop_warning.filter(|_| context.current).map(str::to_owned),
+        movement: movement(context, stop_warning),
         can_discard_move: context.discard_move.is_some(),
+    }
+}
+
+fn movement(context: &ContextView, stop_warning: Option<&str>) -> ContextMove {
+    if let (Some(to), Some(label)) = (&context.moved_to, context_moved_label(context)) {
+        ContextMove::Moved {
+            to: to.id,
+            label: clean_line(&label),
+        }
+    } else if context.can_move {
+        ContextMove::Offered {
+            warning: stop_warning.filter(|_| context.current).map(str::to_owned),
+        }
+    } else {
+        ContextMove::Refused {
+            reason: move_refusal(context).to_owned(),
+        }
     }
 }
 

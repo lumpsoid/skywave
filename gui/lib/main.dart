@@ -43,7 +43,7 @@ Future<void> main() async {
   final background = BackgroundService((intent) => intent.sendSignalToRust())
     ..listen();
   final sink = AppEffectSink(notifications, background);
-  EffectsListener(sink).connect();
+  BackgroundServiceListener(sink).connect();
   AlertsListener(sink).connect();
   // Not awaited: on iOS and macOS it waits for the permission prompt.
   unawaited(notifications.init());

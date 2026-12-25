@@ -51,7 +51,7 @@ const EXIT: Duration = Duration::from_secs(20);
 /// What every process of a scenario adds up to: the recording, and what
 /// the shape check found.
 #[derive(Debug, Default)]
-pub struct Recorder {
+pub(crate) struct Recorder {
     /// Fixture records, in the order they happened.
     pub records: Vec<Value>,
     /// Lines with a field the adapter reads that no longer decodes.
@@ -59,11 +59,11 @@ pub struct Recorder {
     pub new_kinds: BTreeSet<String>,
 }
 
-pub type Shared = Rc<RefCell<Recorder>>;
+pub(crate) type Shared = Rc<RefCell<Recorder>>;
 
 /// How to start a process.
 #[derive(Debug, Default)]
-pub struct Setup {
+pub(crate) struct Setup {
     /// Flags after the fixture flags (in place of `--setting-sources
     /// project` if they name `--setting-sources` again: the CLI takes the
     /// last).
@@ -89,7 +89,7 @@ pub struct Setup {
 /// transcripts of its conversations) along: nothing could resume them once
 /// the dir is gone.
 #[derive(Debug)]
-pub struct Workdir {
+pub(crate) struct Workdir {
     root: TempDir,
     /// The dir the CLI runs in, canonical: the `cwd` its transcripts carry.
     cwd: PathBuf,
@@ -97,7 +97,7 @@ pub struct Workdir {
 
 impl Workdir {
     /// A fresh scratch dir; the CLI runs in its `subdir` when one is given.
-    pub fn new(subdir: Option<&str>) -> Result<Rc<Workdir>, Stop> {
+    pub(crate) fn new(subdir: Option<&str>) -> Result<Rc<Workdir>, Stop> {
         let root = tempfile::Builder::new()
             .prefix("skywave-bakery-")
             .tempdir()
@@ -113,17 +113,17 @@ impl Workdir {
     }
 
     /// The scratch dir itself, the root a listing looks under.
-    pub fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         self.root.path()
     }
 
-    pub fn cwd(&self) -> &Path {
+    pub(crate) fn cwd(&self) -> &Path {
         &self.cwd
     }
 
     /// Where the CLI keeps this workdir's transcripts, as the adapter
     /// reckons it ([`project_dir`]).
-    pub fn project_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn project_dir(&self) -> Option<PathBuf> {
         Some(projects_dir()?.join(project_dir(self.cwd.to_str()?)))
     }
 }
@@ -140,14 +140,14 @@ impl Drop for Workdir {
 
 /// One stdout message and the events the adapter made of it.
 #[derive(Debug)]
-pub struct Seen {
+pub(crate) struct Seen {
     pub msg: Value,
     pub events: Vec<AdapterEvent>,
 }
 
 impl Seen {
     /// `type`, or `system/<subtype>`.
-    pub fn is(&self, kind: &str) -> bool {
+    pub(crate) fn is(&self, kind: &str) -> bool {
         let field = |key| self.msg.get(key).and_then(Value::as_str).unwrap_or("");
         match kind.split_once('/') {
             Some(("system", subtype)) => field("type") == "system" && field("subtype") == subtype,
@@ -155,12 +155,12 @@ impl Seen {
         }
     }
 
-    pub fn str(&self, pointer: &str) -> Option<&str> {
+    pub(crate) fn str(&self, pointer: &str) -> Option<&str> {
         self.msg.pointer(pointer).and_then(Value::as_str)
     }
 
     /// A `control_request` of `subtype`.
-    pub fn is_request(&self, subtype: &str) -> bool {
+    pub(crate) fn is_request(&self, subtype: &str) -> bool {
         self.is("control_request") && self.str("/request/subtype") == Some(subtype)
     }
 }
@@ -178,7 +178,7 @@ enum Pumped {
     Closed,
 }
 
-pub struct Session {
+pub(crate) struct Session {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<Line>,
@@ -200,7 +200,7 @@ pub struct Session {
 impl Session {
     /// Starts `claude` in the setup's workdir and completes the handshake
     /// (none with [`Setup::no_handshake`]).
-    pub fn start(claude: &str, recorder: Shared, setup: Setup) -> Result<Session, Stop> {
+    pub(crate) fn start(claude: &str, recorder: Shared, setup: Setup) -> Result<Session, Stop> {
         Session::start_or_refusal(claude, recorder, setup)?
             .map_err(|why| Stop::Stalled(format!("the CLI refused to start: {why}")))
     }
@@ -208,7 +208,7 @@ impl Session {
     /// Starts `claude` as [`Session::start`] does; `Ok(Err)` when the CLI
     /// fails before the handshake ends, with the error text the adapter's
     /// start would get (an error `result`, or the exit's).
-    pub fn start_or_refusal(
+    pub(crate) fn start_or_refusal(
         claude: &str,
         recorder: Shared,
         setup: Setup,
@@ -247,7 +247,9 @@ impl Session {
             .map_err(|e| Stop::Stalled(format!("cannot start {claude}: {e}")))?;
 
         let (tx, lines) = mpsc::channel();
+        #[expect(clippy::expect_used, reason = "the command pipes stdout")]
         let stdout = child.stdout.take().expect("piped stdout");
+        #[expect(clippy::expect_used, reason = "the command pipes stderr")]
         let stderr = child.stderr.take().expect("piped stderr");
         let out_tx = tx.clone();
         std::thread::spawn(move || {
@@ -310,54 +312,54 @@ impl Session {
     }
 
     /// The dir the CLI runs in.
-    pub fn workdir(&self) -> &Path {
+    pub(crate) fn workdir(&self) -> &Path {
         self.workdir.cwd()
     }
 
     /// A driver remark in the recording.
-    pub fn note(&mut self, text: &str) {
+    pub(crate) fn note(&mut self, text: &str) {
         let text = format!("t+{}s {text}", self.t0.elapsed().as_secs());
         self.record(json!({ "dir": "note", "text": text }));
     }
 
     /// The index the next stdout message will get: wait from here to see
     /// only what comes after a step.
-    pub fn mark(&self) -> usize {
+    pub(crate) fn mark(&self) -> usize {
         self.seen.len()
     }
 
     /// Writes what a protocol step asked for.
-    pub fn apply(&mut self, out: Output) {
+    pub(crate) fn apply(&mut self, out: Output) {
         for line in out.writes {
             self.write(line);
         }
     }
 
     /// Sends a user message, as the adapter does.
-    pub fn send(&mut self, text: &str) {
+    pub(crate) fn send(&mut self, text: &str) {
         let out = self.protocol.send_message(text.to_owned());
         self.apply(out);
     }
 
     /// Sends a user message with images, as the adapter does once it read them.
-    pub fn send_input(&mut self, input: ReadInput) {
+    pub(crate) fn send_input(&mut self, input: ReadInput) {
         let out = self.protocol.send_input(input);
         self.apply(out);
     }
 
     /// Writes `line` as is: a line the adapter does not send.
-    pub fn raw(&mut self, line: Value) {
+    pub(crate) fn raw(&mut self, line: Value) {
         self.write(line);
     }
 
     /// Closes the CLI's stdin, as a stopping skywaved does.
-    pub fn close_stdin(&mut self) {
+    pub(crate) fn close_stdin(&mut self) {
         self.note("closing stdin");
         self.stdin = None;
     }
 
     /// Waits until stdout closes, up to `secs`.
-    pub fn wait_closed(&mut self, secs: u64) -> Result<(), Stop> {
+    pub(crate) fn wait_closed(&mut self, secs: u64) -> Result<(), Stop> {
         let deadline = Instant::now() + Duration::from_secs(secs);
         loop {
             match self.pump(deadline) {
@@ -371,7 +373,7 @@ impl Session {
     }
 
     /// Writes a control request the adapter does not send; its request id.
-    pub fn control(&mut self, request: Value) -> String {
+    pub(crate) fn control(&mut self, request: Value) -> String {
         self.next_raw += 1;
         let id = format!("compat_{}", self.next_raw);
         self.write(json!({ "type": "control_request", "request_id": id, "request": request }));
@@ -379,7 +381,7 @@ impl Session {
     }
 
     /// The `response` object answering request `id`.
-    pub fn response(&mut self, id: &str, secs: u64) -> Result<Value, Stop> {
+    pub(crate) fn response(&mut self, id: &str, secs: u64) -> Result<Value, Stop> {
         let at = self.wait(&format!("answer to request {id}"), secs, 0, |s| {
             s.is("control_response") && s.str("/response/request_id") == Some(id)
         })?;
@@ -388,7 +390,7 @@ impl Session {
 
     /// Waits for the first message from index `from` on that `found`
     /// accepts; its index.
-    pub fn wait(
+    pub(crate) fn wait(
         &mut self,
         what: &str,
         secs: u64,
@@ -417,7 +419,7 @@ impl Session {
     }
 
     /// Waits for the first event from index `from` on that `pick` maps.
-    pub fn wait_event<T>(
+    pub(crate) fn wait_event<T>(
         &mut self,
         what: &str,
         secs: u64,
@@ -427,6 +429,10 @@ impl Session {
         let at = self.wait(what, secs, from, |s| {
             s.events.iter().any(|e| pick(e).is_some())
         })?;
+        #[expect(
+            clippy::expect_used,
+            reason = "`wait` returned a message that `pick` matched"
+        )]
         let value = self.seen[at]
             .events
             .iter()
@@ -436,7 +442,11 @@ impl Session {
     }
 
     /// Waits for the next `TurnEnded` from index `from` on.
-    pub fn turn_end(&mut self, from: usize, secs: u64) -> Result<(usize, TurnOutcome), Stop> {
+    pub(crate) fn turn_end(
+        &mut self,
+        from: usize,
+        secs: u64,
+    ) -> Result<(usize, TurnOutcome), Stop> {
         self.wait_event("end of the turn", secs, from, |e| match e {
             AdapterEvent::TurnEnded(outcome) => Some(outcome.clone()),
             _ => None,
@@ -445,7 +455,7 @@ impl Session {
 
     /// The first event from index `from` on that `pick` maps, with its
     /// message's index.
-    pub fn find_event<T>(
+    pub(crate) fn find_event<T>(
         &self,
         from: usize,
         pick: impl Fn(&AdapterEvent) -> Option<T>,
@@ -458,7 +468,7 @@ impl Session {
     }
 
     /// The first message from index `from` on that `found` accepts.
-    pub fn find(&self, from: usize, found: impl Fn(&Seen) -> bool) -> Option<usize> {
+    pub(crate) fn find(&self, from: usize, found: impl Fn(&Seen) -> bool) -> Option<usize> {
         self.seen
             .iter()
             .skip(from)
@@ -590,6 +600,7 @@ impl Drop for Session {
         if let Ok(pid) = i32::try_from(self.child.id()) {
             // SAFETY: signals the group this process leads; no memory is
             // shared.
+            #[expect(unsafe_code, reason = "std can't signal a process group")]
             unsafe {
                 libc::kill(-pid, libc::SIGKILL);
             }

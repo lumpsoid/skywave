@@ -9,6 +9,17 @@ rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 publish = false
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
 [workspace.dependencies]
 skywave-proto = { path = "crates/skywave-proto" }
 skywave-replica = { path = "crates/skywave-replica" }

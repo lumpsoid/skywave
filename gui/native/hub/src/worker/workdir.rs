@@ -4,11 +4,11 @@
 use std::path::PathBuf;
 
 use skywave_pages::pages::workdir::{
-    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PushRow, PushStage, Text,
-    WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
+    ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PaneBody, PushProposal,
+    PushRow, Text, WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
 };
 use skywave_present::workdir::DiffLine;
-use skywave_replica::{BlobState, BlobView, ContentHash, FileChange, WorkdirPane};
+use skywave_replica::{ContentHash, FileChange, WorkdirPane};
 
 use super::forward::PageIntent;
 use super::{Clock, Out, Shared};
@@ -16,9 +16,9 @@ use crate::intents;
 use crate::signals::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
-    WorkdirPaneKind, WorkdirPushRow, WorkdirScreen as WorkdirScreenView, WorkdirShown,
+    WorkdirPaneKind, WorkdirPushProposal, WorkdirPushRow, WorkdirScreen as WorkdirScreenView,
+    WorkdirShown,
 };
-use crate::views::blob_facts;
 
 impl PageIntent for WorkdirIntent {
     fn opened_at(&self) -> Option<u32> {
@@ -33,6 +33,9 @@ impl PageIntent for WorkdirIntent {
             | WorkdirIntent::OpenFile { .. }
             | WorkdirIntent::CancelDownload { .. }
             | WorkdirIntent::DownloadBlob { .. }
+            | WorkdirIntent::PushPicked { .. }
+            | WorkdirIntent::OpenFailed { .. }
+            | WorkdirIntent::SaveFailed { .. }
             | WorkdirIntent::Push { .. }
             | WorkdirIntent::CancelPush { .. } => None,
         }
@@ -42,19 +45,19 @@ impl PageIntent for WorkdirIntent {
 /// Answers one workdir intent with the page's screen, or why it did nothing.
 /// Nothing while the page is closed.
 pub(crate) fn handle(
-    shared: &Shared,
+    shared: &mut Shared,
     page: &mut WorkdirPage,
     intent: WorkdirIntent,
     clock: Clock,
 ) -> Vec<Out> {
-    let modules = modules(shared);
     let screen = match intent {
         WorkdirIntent::Open {
             epoch: _,
             visit,
             session_id,
-        } => intents::id("session", &session_id)
-            .and_then(|session| clock.run(|now| page.open(visit, session, modules, now).map(Some))),
+        } => intents::id("session", &session_id).and_then(|session| {
+            clock.run(|now| page.open(visit, session, modules(shared), now).map(Some))
+        }),
         WorkdirIntent::Close { visit } => {
             page.close(visit);
             Ok(None)
@@ -64,53 +67,78 @@ pub(crate) fn handle(
             path,
             untracked,
         } => clock.run(|now| {
-            page.show(core_pane(pane, path, untracked), modules, now)
+            page.show(core_pane(pane, path, untracked), modules(shared), now)
                 .transpose()
         }),
-        WorkdirIntent::ShowFiles => clock.run(|now| page.show_files(modules, now).transpose()),
-        WorkdirIntent::Back => clock.run(|now| page.back(modules, now).transpose()),
-        WorkdirIntent::Refresh => clock.run(|now| page.refresh(modules, now).transpose()),
+        WorkdirIntent::ShowFiles => {
+            clock.run(|now| page.show_files(modules(shared), now).transpose())
+        }
+        WorkdirIntent::Back => clock.run(|now| page.back(modules(shared), now).transpose()),
+        WorkdirIntent::Refresh => clock.run(|now| page.refresh(modules(shared), now).transpose()),
         WorkdirIntent::Download { path } => {
-            clock.run(|now| page.download(path, modules, now).transpose())
+            clock.run(|now| page.download(path, modules(shared), now).transpose())
         }
         WorkdirIntent::OpenFile { path } => {
-            clock.run(|now| page.open_file(path, modules, now).transpose())
+            clock.run(|now| page.open_file(path, modules(shared), now).transpose())
         }
         WorkdirIntent::CancelDownload { path } => {
-            clock.run(|now| page.cancel_download(path, modules, now).transpose())
+            clock.run(|now| page.cancel_download(path, modules(shared), now).transpose())
         }
-        WorkdirIntent::DownloadBlob { blob_id } => intents::id("blob", &blob_id)
-            .and_then(|blob| clock.run(|now| page.download_blob(blob, modules, now).transpose())),
+        WorkdirIntent::DownloadBlob { blob_id } => intents::id("blob", &blob_id).and_then(|blob| {
+            clock.run(|now| page.download_blob(blob, modules(shared), now).transpose())
+        }),
+        WorkdirIntent::PushPicked { source } => clock.run(|now| {
+            page.propose_push(PathBuf::from(source), modules(shared), now)
+                .transpose()
+        }),
         WorkdirIntent::Push {
             source,
             path,
             replace,
         } => file_hash(replace).and_then(|replace| {
             clock.run(|now| {
-                page.push(PathBuf::from(source), &path, replace, modules, now)
+                page.push(PathBuf::from(source), &path, replace, modules(shared), now)
                     .transpose()
             })
         }),
         WorkdirIntent::CancelPush { path } => {
-            clock.run(|now| page.cancel_push(path, modules, now).transpose())
+            clock.run(|now| page.cancel_push(path, modules(shared), now).transpose())
         }
+        WorkdirIntent::OpenFailed { file, reason } => page
+            .open_failed(file, reason)
+            .transpose()
+            .map_err(|error| error.to_string()),
+        WorkdirIntent::SaveFailed { file, reason } => page
+            .save_failed(file, reason)
+            .transpose()
+            .map_err(|error| error.to_string()),
     };
     answer(screen).into_iter().collect()
 }
 
+/// Has the page follow the replica's change: what it shows asks for its
+/// content, and a file waiting to open opens. Before the follows.
+pub(crate) fn follow(shared: &mut Shared, page: &mut WorkdirPage) {
+    page.follow(modules(shared));
+}
+
 /// The page if the replica's change, or the time passed, changed it. `None`
-/// while closed.
+/// while closed. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut WorkdirPage, clock: Clock) -> Option<Out> {
     if !page.is_open() {
         return None;
     }
-    answer(clock.run(|now| -> Result<_, WorkdirPageError> {
-        page.synced(modules(shared), now).transpose()
-    }))
+    answer(
+        clock.run(|now| -> Result<_, WorkdirPageError> {
+            page.synced(&shared.core, now).transpose()
+        }),
+    )
 }
 
-fn modules(shared: &Shared) -> WorkdirModules<'_> {
-    WorkdirModules { core: &shared.core }
+fn modules(shared: &mut Shared) -> WorkdirModules<'_> {
+    WorkdirModules {
+        core: &mut shared.core,
+    }
 }
 
 fn file_hash(sha256: Option<String>) -> Result<Option<ContentHash>, String> {
@@ -143,7 +171,7 @@ fn pane_view(pane: WorkdirPane) -> (WorkdirPaneKind, String) {
 fn answer(screen: Result<Option<WorkdirScreen>, String>) -> Option<Out> {
     let shown = match screen {
         Ok(screen) => WorkdirShown::Workdir {
-            workdir: view(screen?),
+            workdir: Box::new(view(screen?)),
         },
         Err(message) => WorkdirShown::Failed { message },
     };
@@ -156,6 +184,17 @@ fn view(screen: WorkdirScreen) -> WorkdirScreenView {
         Some(fetch) => (Some(fetch.label), fetch.failed),
         None => (None, false),
     };
+    // One of these is filled, as the body is one of them.
+    let (mut wording, mut changes, mut commits, mut entries, mut shown) =
+        (None, Vec::new(), Vec::new(), Vec::new(), None);
+    match screen.body {
+        PaneBody::Nothing => {}
+        PaneBody::Said(said) => wording = Some(said),
+        PaneBody::Changes(rows) => changes = rows.into_iter().map(change_row).collect(),
+        PaneBody::Commits(rows) => commits = rows.into_iter().map(commit_row).collect(),
+        PaneBody::Entries(rows) => entries = rows.into_iter().map(entry_row).collect(),
+        PaneBody::Content(body) => shown = Some(content(*body)),
+    }
     WorkdirScreenView {
         session_id: screen.session.0.to_string(),
         title: screen.title,
@@ -167,16 +206,17 @@ fn view(screen: WorkdirScreen) -> WorkdirScreenView {
         header: screen.header,
         fetch_label,
         fetch_failed,
-        wording: screen.wording,
+        wording,
         notes: screen.note.into_iter().collect(),
-        changes: screen.changes.into_iter().map(change_row).collect(),
-        commits: screen.commits.into_iter().map(commit_row).collect(),
-        can_go_up: pane == WorkdirPaneKind::Dir && screen.can_go_back,
-        entries: screen.entries.into_iter().map(entry_row).collect(),
-        content: screen.content.map(content),
+        changes,
+        commits,
+        can_go_up: screen.can_go_up,
+        entries,
+        content: shown,
         downloads: screen.downloads.into_iter().map(download_row).collect(),
         pushes: screen.pushes.into_iter().map(push_row).collect(),
         opened: screen.opened.map(opened),
+        push_proposal: screen.push_proposal.map(push_proposal),
     }
 }
 
@@ -227,21 +267,11 @@ fn content(content: Content) -> WorkdirContent {
         None => (Vec::new(), None, None),
     };
     WorkdirContent {
-        blob: blob_facts(&content.blob),
-        local_path: local_path(&content.blob),
+        blob: content.blob.into(),
+        local_path: content.local_path.map(|path| path.display().to_string()),
         lines,
         cut,
         error,
-    }
-}
-
-fn local_path(blob: &BlobView) -> Option<String> {
-    match &blob.state {
-        BlobState::Available { path } => Some(path.display().to_string()),
-        BlobState::NotDownloaded { .. }
-        | BlobState::Requested { .. }
-        | BlobState::Downloading { .. }
-        | BlobState::Failed { .. } => None,
     }
 }
 
@@ -270,28 +300,24 @@ fn line_kind(kind: Option<DiffLine>) -> WorkdirLineKind {
 fn download_row(row: DownloadRow) -> WorkdirDownloadRow {
     WorkdirDownloadRow {
         path: row.path,
+        name: row.name,
         label: row.label,
-        failed: row.failed,
-        blob: row.blob.as_ref().map(blob_facts),
-        local_path: row.file.map(|file| file.display().to_string()),
-        can_cancel: row.can_cancel,
+        failed: row.stage.failed(),
+        blob: row.blob.map(Into::into),
+        local_path: row.stage.file().map(|file| file.display().to_string()),
+        can_cancel: row.stage.can_cancel(),
     }
 }
 
 fn push_row(row: PushRow) -> WorkdirPushRow {
-    let (existing_sha256, failed, can_cancel) = match row.stage {
-        PushStage::Sending => (None, false, true),
-        PushStage::Done => (None, false, false),
-        PushStage::Exists(there) => (Some(there.to_string()), false, false),
-        PushStage::Failed => (None, true, false),
-    };
     WorkdirPushRow {
         path: row.path,
         source: row.source.display().to_string(),
+        name: row.name,
         label: row.label,
-        existing_sha256,
-        failed,
-        can_cancel,
+        existing_sha256: row.stage.existing().map(|there| there.to_string()),
+        failed: row.stage.failed(),
+        can_cancel: row.stage.can_cancel(),
     }
 }
 
@@ -304,6 +330,15 @@ fn opened(file: OpenFile) -> WorkdirOpenedFile {
     }
 }
 
+fn push_proposal(proposal: PushProposal) -> WorkdirPushProposal {
+    WorkdirPushProposal {
+        number: proposal.number,
+        source: proposal.source.display().to_string(),
+        path: proposal.path,
+        problem: proposal.problem,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -311,16 +346,16 @@ mod tests {
         BlobRef, ChangeSet, ChangedFile, ChangesResult, DiffBody, Event, EventBatch, EventKind,
         FileBody, FileResult, WriteFileResult,
     };
-    use skywave_replica::workdir::{PushOutcome, WorkdirAnswer, WorkdirAsk};
     use skywave_replica::{
         BlobId, BlobQueueChange, BlobStatus, ContextId, LinkReport, PageAnswer, PairedLink,
         Request as CoreRequest, Seq, SessionId, SyncReport, TransportError,
     };
+    use skywave_replica::{PushOutcome, WorkdirAnswer, WorkdirAsk};
 
     use super::super::tests::{Replica, Synced, hello, linked, next_request};
-    use super::super::{ClockError, Request, Worker};
+    use super::super::{ClockError, Request, WallClock, Worker};
     use super::*;
-    use crate::signals::{BlobStateKind, ListKindView, SessionsIntent};
+    use crate::signals::{BlobStateKind, SessionsIntent};
 
     fn open(session: SessionId) -> WorkdirIntent {
         WorkdirIntent::Open {
@@ -337,7 +372,7 @@ mod tests {
     /// The page's screen, the one answer in `outs`.
     fn page(outs: Vec<Out>) -> WorkdirScreenView {
         match <[Out; 1]>::try_from(outs) {
-            Ok([Out::Workdir(WorkdirShown::Workdir { workdir })]) => workdir,
+            Ok([Out::Workdir(WorkdirShown::Workdir { workdir })]) => *workdir,
             other => panic!("expected the page alone, got {other:?}"),
         }
     }
@@ -551,6 +586,22 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_file_comes_back_with_where_it_would_land() {
+        let (mut synced, _) = opened();
+        let picked = WorkdirIntent::PushPicked {
+            source: "/home/me/a.txt".into(),
+        };
+        let proposal = page(answer(&mut synced.worker, picked)).push_proposal;
+        let expected = WorkdirPushProposal {
+            number: 1,
+            source: "/home/me/a.txt".into(),
+            path: "a.txt".into(),
+            problem: None,
+        };
+        assert_eq!(proposal, Some(expected));
+    }
+
+    #[test]
     fn a_push_carries_the_hash_of_the_file_to_replace() {
         let (mut synced, session) = opened();
         let push = |replace: Option<String>| WorkdirIntent::Push {
@@ -605,11 +656,7 @@ mod tests {
     fn it_follows_the_sessions_name_and_not_once_closed() {
         let (mut synced, session) = opened();
         // The list, open under the page, is where a session is renamed.
-        let list = SessionsIntent::Open {
-            epoch: 0,
-            visit: 1,
-            list: ListKindView::Active,
-        };
+        let list = SessionsIntent::Open { epoch: 0, visit: 1 };
         synced.worker.answer(Request::Sessions(list));
         let rename = |title: &str| {
             Request::Sessions(SessionsIntent::Rename {
@@ -645,15 +692,6 @@ mod tests {
     #[test]
     fn why_an_intent_did_nothing_goes_out_as_failed() {
         let (mut synced, _) = opened();
-        let blank = WorkdirIntent::Push {
-            source: "/home/me/a.txt".into(),
-            path: " ".into(),
-            replace: None,
-        };
-        assert_eq!(
-            answer(&mut synced.worker, blank),
-            failed(&WorkdirPageError::NoTarget.to_string())
-        );
         let blob = WorkdirIntent::DownloadBlob {
             blob_id: "b1".into(),
         };
@@ -661,11 +699,27 @@ mod tests {
             answer(&mut synced.worker, blob),
             failed("not a blob id: \"b1\"")
         );
+        let not_opened = WorkdirIntent::OpenFailed {
+            file: "a.txt".into(),
+            reason: "no app".into(),
+        };
+        assert_eq!(
+            answer(&mut synced.worker, not_opened),
+            failed("a.txt did not open on this device: no app")
+        );
+        let not_saved = WorkdirIntent::SaveFailed {
+            file: "a.txt".into(),
+            reason: "disk full".into(),
+        };
+        assert_eq!(
+            answer(&mut synced.worker, not_saved),
+            failed("a.txt was not saved: disk full. Save it again.")
+        );
         assert_eq!(
             answer(&mut synced.worker, open(SessionId::new())),
             failed(&WorkdirPageError::Gone.to_string())
         );
-        let mut worker = Replica::new().worker(Clock(|| Err(ClockError)));
+        let mut worker = Replica::new().worker(WallClock(|| Err(ClockError)));
         assert_eq!(
             answer(&mut worker, open(SessionId::new())),
             failed(&ClockError.to_string())

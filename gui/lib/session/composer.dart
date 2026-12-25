@@ -156,13 +156,15 @@ class ComposerState extends State<Composer> {
     super.dispose();
   }
 
-  /// The microphone shows: the platform records, the hub offers it (agent
-  /// mode, a server that transcribes), and no recording of this session is
-  /// on its way to text.
+  /// The microphone shows: the platform records, and Rust offers it, or
+  /// offers it only to stop the recording under way here.
   bool get _microphone =>
       microphoneAvailable &&
-      (widget.composer?.microphone ?? false) &&
-      (widget.composer?.transcription == null || _recording);
+      switch (widget.composer?.microphone) {
+        MicrophoneView.offered => true,
+        MicrophoneView.busy => _recording,
+        MicrophoneView.off || null => false,
+      };
 
   /// Starts recording, or stops and sends the recording for its words.
   Future<void> _toggleRecording() async {
@@ -250,8 +252,6 @@ class ComposerState extends State<Composer> {
       ),
     );
   }
-
-  bool get _blank => _field.text.trim().isEmpty;
 
   bool get _shell => widget.composer?.mode == ComposerModeView.shell;
 
@@ -341,7 +341,7 @@ class ComposerState extends State<Composer> {
     context,
     sessionId: widget.sessionId,
     snippets: _snippets,
-    composerBlank: _blank,
+    canSave: widget.composer?.canSaveSnippet ?? false,
     shell: _shell,
     send: widget.sendPage,
     onInserted: _focus.requestFocus,

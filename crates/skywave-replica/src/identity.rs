@@ -117,19 +117,16 @@ pub struct Pairing {
     pub addresses: ServerAddresses,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IdentityError {
-    #[error("pairing I/O at {path}: {source}")]
-    Io { path: PathBuf, source: io::Error },
-    #[error("pairing file {path} cannot be read: {source}")]
-    Malformed {
-        path: PathBuf,
-        source: serde_json::Error,
-    },
+    #[error("pairing I/O at {path}: {reason}")]
+    Io { path: PathBuf, reason: String },
+    #[error("pairing file {path} cannot be read: {reason}")]
+    Malformed { path: PathBuf, reason: String },
     #[error("identity file {0} is missing; the identity directory is incomplete")]
     Incomplete(PathBuf),
-    #[error("identity file {path} holds an invalid device id: {source}")]
-    BadDeviceId { path: PathBuf, source: uuid::Error },
+    #[error("identity file {path} holds an invalid device id: {reason}")]
+    BadDeviceId { path: PathBuf, reason: String },
 }
 
 const FILE: &str = "pairing.json";
@@ -165,10 +162,18 @@ impl Pairing {
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => return Err(IdentityError::Io { path, source }),
+            Err(source) => {
+                return Err(IdentityError::Io {
+                    path,
+                    reason: source.to_string(),
+                });
+            }
         };
-        let record: Record<'_> = serde_json::from_slice(&bytes)
-            .map_err(|source| IdentityError::Malformed { path, source })?;
+        let record: Record<'_> =
+            serde_json::from_slice(&bytes).map_err(|source| IdentityError::Malformed {
+                path,
+                reason: source.to_string(),
+            })?;
         Ok(Some(Pairing {
             credentials: PairedCredentials {
                 device_id: record.device_id,
@@ -188,10 +193,17 @@ impl Pairing {
     /// owner, flushed, renamed over the record and the rename flushed. A
     /// crash at any point leaves the old pairing or this one, never a mix
     /// of the two, nor none where there was one.
+    #[expect(
+        clippy::expect_used,
+        reason = "a record of strings and addresses always serializes"
+    )]
     pub(crate) fn save(&self, data_dir: &Path) -> Result<(), IdentityError> {
         let io_err = |path: &Path| {
             let path = path.to_path_buf();
-            move |source| IdentityError::Io { path, source }
+            move |source: io::Error| IdentityError::Io {
+                path,
+                reason: source.to_string(),
+            }
         };
         let record = Record {
             device_id: self.credentials.device_id,
@@ -340,7 +352,10 @@ mod legacy {
             let path = dir.join(name);
             fs::read_to_string(&path).map_err(|source| match source.kind() {
                 io::ErrorKind::NotFound => IdentityError::Incomplete(path),
-                _ => IdentityError::Io { path, source },
+                _ => IdentityError::Io {
+                    path,
+                    reason: source.to_string(),
+                },
             })
         };
         let id_text = read(DEVICE_ID)?;
@@ -348,7 +363,7 @@ mod legacy {
             .map(DeviceId)
             .map_err(|source| IdentityError::BadDeviceId {
                 path: dir.join(DEVICE_ID),
-                source,
+                reason: source.to_string(),
             })?;
         Ok(PairedCredentials {
             device_id,
@@ -364,7 +379,10 @@ mod legacy {
             let path = data_dir.join(name);
             match fs::remove_dir_all(&path) {
                 Err(source) if source.kind() != io::ErrorKind::NotFound => {
-                    return Err(IdentityError::Io { path, source });
+                    return Err(IdentityError::Io {
+                        path,
+                        reason: source.to_string(),
+                    });
                 }
                 _ => {}
             }

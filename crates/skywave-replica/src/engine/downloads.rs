@@ -1,5 +1,5 @@
-//! Which blob is downloaded next ([`Queue`]), and what a try at one that
-//! failed means ([`Tries`]). The downloader (`skywave-sync`) carries both
+//! Which blob is downloaded next ([`BlobQueue`]), and what a try at one that
+//! failed means ([`BlobTries`]). The downloader (`skywave-sync`) carries both
 //! out, and its docs tell the whole story. What a rule needs to know of the
 //! replica comes in as a value ([`BlobFacts`]), and what a change of the queue
 //! means for it goes out as one ([`BlobQueueChange`]).
@@ -27,20 +27,20 @@ pub enum Source {
 
 /// A blob waiting for a download, or held by a worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Queued {
+pub struct QueuedBlob {
     pub id: BlobId,
     /// Asked for by the user (or resumed): kept when the policy goes back
     /// to `OnDemand`.
     pub wanted: bool,
-    /// Let go by an eager worker to the [`Slot::Wanted`] worker: only that
+    /// Let go by an eager worker to the [`BlobSlot::Wanted`] worker: only that
     /// one takes it.
     pub reserved: bool,
     pub source: Source,
 }
 
-impl Queued {
-    pub fn eager(id: BlobId) -> Queued {
-        Queued {
+impl QueuedBlob {
+    pub fn eager(id: BlobId) -> QueuedBlob {
+        QueuedBlob {
             id,
             wanted: false,
             reserved: false,
@@ -48,17 +48,17 @@ impl Queued {
         }
     }
 
-    pub fn wanted(id: BlobId) -> Queued {
-        Queued {
+    pub fn wanted(id: BlobId) -> QueuedBlob {
+        QueuedBlob {
             wanted: true,
-            ..Queued::eager(id)
+            ..QueuedBlob::eager(id)
         }
     }
 
-    pub fn local_crop(crop: PendingCrop) -> Queued {
-        Queued {
+    pub fn local_crop(crop: PendingCrop) -> QueuedBlob {
+        QueuedBlob {
             source: Source::LocalCrop { from: crop.from },
-            ..Queued::eager(crop.into)
+            ..QueuedBlob::eager(crop.into)
         }
     }
 
@@ -77,7 +77,7 @@ impl Queued {
 /// change goes through these methods, so the two never disagree.
 #[derive(Debug, Default)]
 struct Waiting {
-    order: VecDeque<Queued>,
+    order: VecDeque<QueuedBlob>,
     ids: HashSet<BlobId>,
 }
 
@@ -86,7 +86,7 @@ impl Waiting {
         self.ids.contains(&id)
     }
 
-    fn iter(&self) -> impl DoubleEndedIterator<Item = &Queued> + ExactSizeIterator {
+    fn iter(&self) -> impl DoubleEndedIterator<Item = &QueuedBlob> + ExactSizeIterator {
         self.order.iter()
     }
 
@@ -95,29 +95,29 @@ impl Waiting {
         debug_assert!(fresh, "{id:?} waits twice");
     }
 
-    fn push_front(&mut self, item: Queued) {
+    fn push_front(&mut self, item: QueuedBlob) {
         self.admit(item.id);
         self.order.push_front(item);
     }
 
-    fn push_back(&mut self, item: Queued) {
+    fn push_back(&mut self, item: QueuedBlob) {
         self.admit(item.id);
         self.order.push_back(item);
     }
 
-    fn insert(&mut self, at: usize, item: Queued) {
+    fn insert(&mut self, at: usize, item: QueuedBlob) {
         self.admit(item.id);
         self.order.insert(at, item);
     }
 
-    fn remove_at(&mut self, at: usize) -> Option<Queued> {
+    fn remove_at(&mut self, at: usize) -> Option<QueuedBlob> {
         let item = self.order.remove(at)?;
         self.ids.remove(&item.id);
         Some(item)
     }
 
     /// Takes `id` out; a scan only when it is there.
-    fn remove(&mut self, id: BlobId) -> Option<Queued> {
+    fn remove(&mut self, id: BlobId) -> Option<QueuedBlob> {
         if !self.ids.remove(&id) {
             return None;
         }
@@ -126,7 +126,7 @@ impl Waiting {
     }
 
     /// Keeps the entries `keep` says, in order.
-    fn retain(&mut self, mut keep: impl FnMut(&Queued) -> bool) {
+    fn retain(&mut self, mut keep: impl FnMut(&QueuedBlob) -> bool) {
         let ids = &mut self.ids;
         self.order.retain(|q| {
             let kept = keep(q);
@@ -147,7 +147,7 @@ impl Waiting {
 
 /// Which blobs a worker takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Slot {
+pub enum BlobSlot {
     /// The front of the queue, asked for or not.
     Any,
     /// Only blobs the user asked for (or resumed).
@@ -156,20 +156,20 @@ pub enum Slot {
 
 /// How a worker lets go of a blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LetGo {
+pub enum BlobLetGo {
     /// Available, failed or gone.
     Finished,
     /// The downloader stopped, the blob must wait for the one it is cropped
-    /// from, the disk is full, or the blob is dropped ([`Queue::drops`]).
+    /// from, the disk is full, or the blob is dropped ([`BlobQueue::drops`]).
     Unfinished,
-    /// To the [`Slot::Wanted`] worker, idle now.
+    /// To the [`BlobSlot::Wanted`] worker, idle now.
     HandedOver,
     /// To a local crop waiting, which needs no network; queued again
     /// behind it.
     Yielded,
 }
 
-/// What a change of the [`Queue`] changes in the replica and its views.
+/// What a change of the [`BlobQueue`] changes in the replica and its views.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlobQueueChange {
@@ -183,7 +183,7 @@ pub enum BlobQueueChange {
 /// What a worker waiting to retry a blob does.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackingOff {
+pub enum BlobBackingOff {
     /// Keep the blob, and wait on.
     Wait,
     /// The queue took the blob back.
@@ -202,7 +202,7 @@ pub struct BlobFacts {
 /// What a worker does first with a blob it took.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum First {
+pub enum BlobStart {
     /// Let go of it: the blob it is cropped from is not here yet.
     Wait,
     /// Make it by this crop.
@@ -214,13 +214,13 @@ pub enum First {
 
 /// The blobs waiting for the downloader and those its workers hold.
 #[derive(Debug, Default)]
-pub struct Queue {
+pub struct BlobQueue {
     policy: BlobPolicy,
     waiting: Waiting,
     /// Blobs whose download may have started since the store was read: a
     /// worker took them, or the store left them `Downloading`. Only these
     /// can be `Downloading` with nobody holding them, so only these are
-    /// stopped when `OnDemand` drops them ([`Queue::set_policy`]), rather
+    /// stopped when `OnDemand` drops them ([`BlobQueue::set_policy`]), rather
     /// than one replica read per blob dropped.
     started: HashSet<BlobId>,
     /// Blobs a worker holds.
@@ -231,14 +231,14 @@ pub struct Queue {
     /// Blobs the user stopped while a worker held them: it lets them go,
     /// `Stopped` with what they got, whatever the policy.
     cancelled: HashSet<BlobId>,
-    /// The [`Slot::Wanted`] worker waits for a blob.
+    /// The [`BlobSlot::Wanted`] worker waits for a blob.
     wanted_idle: bool,
     /// A write failed on a full device disk: no worker takes a blob until
     /// one is asked for.
     disk_full: bool,
 }
 
-impl Queue {
+impl BlobQueue {
     /// The queue as the replica leaves it: pending local crops first, in
     /// log order, then blobs left `Downloading`, then, with `Eager`, every
     /// event blob not downloaded yet.
@@ -249,19 +249,19 @@ impl Queue {
     /// background's, so it resumes as one and a later switch to `OnDemand`
     /// stops it: a user who asked before the restart asks again. A workdir
     /// blob is never fetched in the background: asked for.
-    pub fn restored(policy: BlobPolicy, blobs: &[BlobRecord], crops: &[PendingCrop]) -> Queue {
-        let mut queue = Queue {
+    pub fn restored(policy: BlobPolicy, blobs: &[BlobRecord], crops: &[PendingCrop]) -> BlobQueue {
+        let mut queue = BlobQueue {
             policy,
-            ..Queue::default()
+            ..BlobQueue::default()
         };
         for blob in blobs {
             if matches!(blob.status, BlobStatus::Downloading { .. }) {
                 queue.started.insert(blob.id);
                 let asked = policy == BlobPolicy::OnDemand || blob.workdir;
                 queue.waiting.push_back(if asked {
-                    Queued::wanted(blob.id)
+                    QueuedBlob::wanted(blob.id)
                 } else {
-                    Queued::eager(blob.id)
+                    QueuedBlob::eager(blob.id)
                 });
             }
         }
@@ -281,10 +281,10 @@ impl Queue {
             self.again.insert(id);
         } else {
             let found = self.waiting.remove(id);
-            self.waiting.push_front(Queued {
+            self.waiting.push_front(QueuedBlob {
                 reserved: found.is_some_and(|q| q.reserved),
                 source: found.map_or(Source::Network, |q| q.source),
-                ..Queued::wanted(id)
+                ..QueuedBlob::wanted(id)
             });
         }
         self.set_disk_full(false)
@@ -292,7 +292,7 @@ impl Queue {
 
     /// The user stopped `id`'s download, asked for or not: a waiting one
     /// leaves the queue, and one a worker holds is dropped
-    /// ([`Queue::drops`]).
+    /// ([`BlobQueue::drops`]).
     pub fn cancel(&mut self, id: BlobId) -> Option<BlobQueueChange> {
         self.again.remove(&id);
         if self.active.contains(&id) {
@@ -305,7 +305,7 @@ impl Queue {
 
     /// The policy changed; `blobs` is every blob the replica knows, read only
     /// for `Eager`. With `OnDemand`, the waiting blobs nobody asked for go,
-    /// and a worker holding one lets it go ([`Queue::drops`]).
+    /// and a worker holding one lets it go ([`BlobQueue::drops`]).
     ///
     /// Every dropped one that may have started is stopped, whatever `blobs`
     /// says: a worker may have recorded progress and let it go since they
@@ -364,16 +364,16 @@ impl Queue {
     /// and ahead of anything queued for the same blob. One a worker holds
     /// already is left to it: it was queued after the batch that made the
     /// crop pending was stored, so the worker, asking the replica about it,
-    /// makes it locally ([`Queue::first`]).
+    /// makes it locally ([`BlobQueue::first`]).
     pub fn local_crops(&mut self, crops: &[PendingCrop]) {
         for crop in crops.iter().rev() {
             if self.active.contains(&crop.into) {
                 continue;
             }
             let wanted = self.waiting.remove(crop.into).is_some_and(|q| q.wanted);
-            self.waiting.push_front(Queued {
+            self.waiting.push_front(QueuedBlob {
                 wanted,
-                ..Queued::local_crop(*crop)
+                ..QueuedBlob::local_crop(*crop)
             });
         }
     }
@@ -389,24 +389,24 @@ impl Queue {
         self.cancelled.retain(|id| !ids.contains(id));
         // One a worker holds may record progress (on a row registered
         // again) until it lets go: it stays started.
-        let Queue {
+        let BlobQueue {
             started, active, ..
         } = self;
         started.retain(|id| !ids.contains(id) || active.contains(id));
     }
 
     /// The next blob for `slot`, now held by its worker, if there is one.
-    pub fn take(&mut self, slot: Slot) -> Option<Queued> {
+    pub fn take(&mut self, slot: BlobSlot) -> Option<QueuedBlob> {
         if self.disk_full {
             // Whatever a worker takes would write to the full disk.
             return None;
         }
-        let ready = |q: &Queued| self.ready(q);
+        let ready = |q: &QueuedBlob| self.ready(q);
         let at = match slot {
-            Slot::Any => (self.waiting.iter()).position(|q| !q.reserved && ready(q)),
+            BlobSlot::Any => (self.waiting.iter()).position(|q| !q.reserved && ready(q)),
             // The blob handed over first: it was asked for before anything
             // queued since, and nothing else may take it.
-            Slot::Wanted => (self.waiting.iter().position(|q| q.reserved))
+            BlobSlot::Wanted => (self.waiting.iter().position(|q| q.reserved))
                 .or_else(|| self.waiting.iter().position(|q| q.wanted && ready(q))),
         };
         let mut item = self.waiting.remove_at(at?)?;
@@ -419,11 +419,11 @@ impl Queue {
     /// The worker of `slot` found nothing to take. Whether an eager worker
     /// waiting to retry may hand its blob over now, which it could not
     /// before.
-    pub fn now_idle(&mut self, slot: Slot) -> bool {
-        slot == Slot::Wanted && !std::mem::replace(&mut self.wanted_idle, true)
+    pub fn now_idle(&mut self, slot: BlobSlot) -> bool {
+        slot == BlobSlot::Wanted && !std::mem::replace(&mut self.wanted_idle, true)
     }
 
-    /// The [`Slot::Wanted`] worker waits no longer.
+    /// The [`BlobSlot::Wanted`] worker waits no longer.
     pub fn not_idle(&mut self) {
         self.wanted_idle = false;
     }
@@ -432,7 +432,11 @@ impl Queue {
     /// says of it. However the blob was queued (a request or `Eager` may
     /// queue it before its crop is), a crop pending for it is made first. A
     /// replica that can't say leaves it as queued.
-    pub fn first(&self, item: &mut Queued, facts: &Result<BlobFacts, BlobRefusal>) -> First {
+    pub fn first(
+        &self,
+        item: &mut QueuedBlob,
+        facts: &Result<BlobFacts, BlobRefusal>,
+    ) -> BlobStart {
         let queued_as_crop = item.is_local_crop();
         let crop = match (facts, item.source) {
             (Ok(facts), _) => facts.crop,
@@ -448,14 +452,14 @@ impl Queue {
             return if queued_as_crop {
                 self.after_crop(item, facts)
             } else {
-                First::Fetch
+                BlobStart::Fetch
             };
         };
         item.source = Source::LocalCrop { from: crop.from };
         if self.ready(item) {
-            First::Crop(crop)
+            BlobStart::Crop(crop)
         } else {
-            First::Wait
+            BlobStart::Wait
         }
     }
 
@@ -463,21 +467,25 @@ impl Queue {
     /// it is wanted (asked for, or `Eager`) and the server still has it. One
     /// with a fate of its own (the middle of a crop of a crop) is gone from
     /// the server; the next crop, reading it, purges it.
-    pub fn after_crop(&self, item: &mut Queued, facts: &Result<BlobFacts, BlobRefusal>) -> First {
+    pub fn after_crop(
+        &self,
+        item: &mut QueuedBlob,
+        facts: &Result<BlobFacts, BlobRefusal>,
+    ) -> BlobStart {
         item.source = Source::Network;
         let wanted = item.wanted || self.again.contains(&item.id);
         let fated = facts.as_ref().is_ok_and(|facts| facts.fated);
         if (wanted || self.policy == BlobPolicy::Eager) && !fated {
-            First::Fetch
+            BlobStart::Fetch
         } else {
-            First::Finish
+            BlobStart::Finish
         }
     }
 
     /// Whether a worker holding `item` lets it go now: the user stopped it
-    /// ([`Queue::cancel`]), or the policy is `OnDemand`, and nobody asked for
+    /// ([`BlobQueue::cancel`]), or the policy is `OnDemand`, and nobody asked for
     /// it (nor is it a local crop).
-    pub fn drops(&self, item: &Queued) -> bool {
+    pub fn drops(&self, item: &QueuedBlob) -> bool {
         self.cancelled.contains(&item.id)
             || (self.policy == BlobPolicy::OnDemand
                 && !item.kept_on_demand()
@@ -486,63 +494,65 @@ impl Queue {
 
     /// What an eager worker waiting to retry `item` does, asked whenever the
     /// queue changed. It lets the blob go when downloads pause; when nobody
-    /// wants it any more; to the [`Slot::Wanted`] worker, once the blob is
+    /// wants it any more; to the [`BlobSlot::Wanted`] worker, once the blob is
     /// asked for and that worker idle; or for a local crop, which needs no
     /// network, so never waits on a link that is down. A hand-over ends the
     /// idle spell, so one spell takes one blob.
-    pub fn backing_off(&mut self, item: &Queued) -> BackingOff {
+    pub fn backing_off(&mut self, item: &QueuedBlob) -> BlobBackingOff {
         let wanted = item.wanted || self.again.contains(&item.id);
         let how = if self.disk_full || self.drops(item) {
-            LetGo::Unfinished
+            BlobLetGo::Unfinished
         } else if wanted && self.wanted_idle {
             self.wanted_idle = false;
-            LetGo::HandedOver
+            BlobLetGo::HandedOver
         } else if self.crop_ready() {
-            LetGo::Yielded
+            BlobLetGo::Yielded
         } else {
-            return BackingOff::Wait;
+            return BlobBackingOff::Wait;
         };
-        BackingOff::LetGo(self.let_go(item, how))
+        BlobBackingOff::LetGo(self.let_go(item, how))
     }
 
     /// The worker holding `item` lets it go. Asked for again meanwhile, or
     /// left unfinished while asked for or under `Eager`, it waits at the
     /// front.
-    pub fn let_go(&mut self, item: &Queued, how: LetGo) -> Option<BlobQueueChange> {
+    pub fn let_go(&mut self, item: &QueuedBlob, how: BlobLetGo) -> Option<BlobQueueChange> {
         let id = item.id;
         self.active.remove(&id);
         let again = self.again.remove(&id);
         let cancelled = self.cancelled.remove(&id);
         let kept = item.kept_on_demand() || self.policy == BlobPolicy::Eager;
         match how {
-            LetGo::HandedOver => self.waiting.push_front(Queued {
+            BlobLetGo::HandedOver => self.waiting.push_front(QueuedBlob {
                 reserved: true,
-                ..Queued::wanted(id)
+                ..QueuedBlob::wanted(id)
             }),
             // Behind the local crops, which it let go for.
-            LetGo::Yielded if again || kept => {
+            BlobLetGo::Yielded if again || kept => {
                 let at = (self.waiting.iter())
-                    .rposition(Queued::is_local_crop)
+                    .rposition(QueuedBlob::is_local_crop)
                     .map_or(0, |at| at + 1);
                 let wanted = item.wanted || again;
-                self.waiting.insert(at, Queued { wanted, ..*item });
+                self.waiting.insert(at, QueuedBlob { wanted, ..*item });
             }
-            LetGo::Yielded => return self.stop(id),
+            BlobLetGo::Yielded => return self.stop(id),
             // Stopped by the user: what it got stays, whatever the policy.
-            LetGo::Unfinished if cancelled => return self.stop(id),
+            BlobLetGo::Unfinished if cancelled => return self.stop(id),
             // A local crop not yet tried keeps its source.
-            LetGo::Finished | LetGo::Unfinished if again => self.waiting.push_front(Queued {
-                wanted: true,
-                reserved: false,
-                ..*item
-            }),
+            BlobLetGo::Finished | BlobLetGo::Unfinished if again => {
+                self.waiting.push_front(QueuedBlob {
+                    wanted: true,
+                    reserved: false,
+                    ..*item
+                })
+            }
             // Not asked for, it waits only while the policy is Eager (or it
             // is a local crop): one switched to OnDemand while a worker
             // held it goes, as the switch dropped the waiting ones.
-            LetGo::Unfinished if kept => self.waiting.push_front(*item),
-            LetGo::Unfinished => return self.stop(id),
+            BlobLetGo::Unfinished if kept => self.waiting.push_front(*item),
+            BlobLetGo::Unfinished => return self.stop(id),
             // Nothing left to stop.
-            LetGo::Finished => {
+            BlobLetGo::Finished => {
                 self.started.remove(&id);
             }
         }
@@ -552,8 +562,8 @@ impl Queue {
     /// A write of the worker holding `item` failed on a full device disk: it
     /// lets go of the blob, which waits at the front, and every download
     /// pauses until one is asked for.
-    pub fn disk_full(&mut self, item: &Queued) -> Vec<BlobQueueChange> {
-        let let_go = self.let_go(item, LetGo::Unfinished);
+    pub fn disk_full(&mut self, item: &QueuedBlob) -> Vec<BlobQueueChange> {
+        let let_go = self.let_go(item, BlobLetGo::Unfinished);
         let_go.into_iter().chain(self.set_disk_full(true)).collect()
     }
 
@@ -563,14 +573,14 @@ impl Queue {
 
     fn push_back(&mut self, id: BlobId) {
         if !self.holds(id) {
-            self.waiting.push_back(Queued::eager(id));
+            self.waiting.push_back(QueuedBlob::eager(id));
         }
     }
 
     /// Whether a worker may take `item` now: a local crop waits while the
     /// blob it reads is still queued or held (the `into` of an earlier
     /// crop, a crop of a crop), so the two run in log order.
-    fn ready(&self, item: &Queued) -> bool {
+    fn ready(&self, item: &QueuedBlob) -> bool {
         match item.source {
             Source::Network => true,
             Source::LocalCrop { from } => !self.holds(from),
@@ -613,14 +623,19 @@ impl Queue {
 }
 
 /// Why one try at a blob failed.
-#[derive(Debug, thiserror::Error)]
-pub enum FetchError {
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BlobFetchError {
     #[error(transparent)]
     Transport(#[from] TransportError),
     #[error(transparent)]
     Replica(#[from] BlobRefusal),
+    /// The blob's file could not be read or written.
     #[error("blob file: {0}")]
-    File(#[from] std::io::Error),
+    File(String),
+    /// Writing the blob's file found the device's disk, or the user's
+    /// quota, full.
+    #[error("blob file: the device's disk is full")]
+    DiskFull,
     #[error("blob size mismatch: expected {expected} bytes, the server has {actual}")]
     Size { expected: u64, actual: u64 },
     #[error("asked for the blob from byte {asked}, the server sent it from {sent}")]
@@ -630,25 +645,38 @@ pub enum FetchError {
         expected: ContentHash,
         actual: ContentHash,
     },
-    /// Nobody wants the blob any more ([`Queue::drops`]): no failure, and
+    /// Nobody wants the blob any more ([`BlobQueue::drops`]): no failure, and
     /// no retry.
     #[error("blob download stopped: nobody asked for it")]
     Stopped,
 }
 
-impl FetchError {
+impl BlobFetchError {
     /// A write, to the blob file or to the replica recording its progress,
     /// found the device's disk (or the user's quota) full: nothing wrong
     /// with the blob, and no try succeeds until space is freed.
     pub fn is_disk_full(&self) -> bool {
         match self {
-            FetchError::File(error) => io_disk_full(error),
-            FetchError::Replica(refusal) => *refusal == BlobRefusal::DiskFull,
-            FetchError::Transport(_)
-            | FetchError::Size { .. }
-            | FetchError::Offset { .. }
-            | FetchError::Hash { .. }
-            | FetchError::Stopped => false,
+            BlobFetchError::DiskFull => true,
+            BlobFetchError::Replica(refusal) => *refusal == BlobRefusal::DiskFull,
+            BlobFetchError::File(_)
+            | BlobFetchError::Transport(_)
+            | BlobFetchError::Size { .. }
+            | BlobFetchError::Offset { .. }
+            | BlobFetchError::Hash { .. }
+            | BlobFetchError::Stopped => false,
+        }
+    }
+}
+
+/// A file system error at the blob's file: [`BlobFetchError::DiskFull`] when
+/// it says the disk is full, else [`BlobFetchError::File`].
+impl From<std::io::Error> for BlobFetchError {
+    fn from(error: std::io::Error) -> BlobFetchError {
+        if io_disk_full(&error) {
+            BlobFetchError::DiskFull
+        } else {
+            BlobFetchError::File(error.to_string())
         }
     }
 }
@@ -656,7 +684,7 @@ impl FetchError {
 /// What to do after a try at a blob failed.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AfterFailure {
+pub enum BlobAfterFailure {
     /// Nobody wants it any more: let it go unfinished.
     LetGo,
     /// It left the replica: remove what this try wrote, which may have
@@ -676,14 +704,14 @@ pub enum AfterFailure {
 
 /// The tries at one blob while a worker holds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Tries {
+pub struct BlobTries {
     /// Failures in a row, for their backoff.
     failures: u32,
     /// The content was found not to match its hash once.
     mismatched: bool,
 }
 
-impl Tries {
+impl BlobTries {
     /// What the failure of a try means; `progressed`: it received some bytes.
     /// `unit` is the random value of a backoff ([`Backoff::delay`]).
     ///
@@ -695,35 +723,36 @@ impl Tries {
     /// which would refetch the span since the last report for ever.
     pub fn failed(
         &mut self,
-        error: &FetchError,
+        error: &BlobFetchError,
         progressed: bool,
         backoff: &Backoff,
         unit: f64,
-    ) -> AfterFailure {
+    ) -> BlobAfterFailure {
         if error.is_disk_full() {
-            return AfterFailure::PauseAll;
+            return BlobAfterFailure::PauseAll;
         }
         match error {
-            FetchError::Stopped => return AfterFailure::LetGo,
-            FetchError::Replica(BlobRefusal::Gone) => return AfterFailure::RemoveFiles,
-            FetchError::Hash { .. } if !self.mismatched => {
+            BlobFetchError::Stopped => return BlobAfterFailure::LetGo,
+            BlobFetchError::Replica(BlobRefusal::Gone) => return BlobAfterFailure::RemoveFiles,
+            BlobFetchError::Hash { .. } if !self.mismatched => {
                 self.mismatched = true;
-                return AfterFailure::TryAgain;
+                return BlobAfterFailure::TryAgain;
             }
-            FetchError::Transport(e) if e.is_retryable() || e.rejection().is_some() => {}
-            FetchError::Replica(BlobRefusal::DiskFull | BlobRefusal::Failed(_)) => {}
-            FetchError::Transport(_)
-            | FetchError::File(_)
-            | FetchError::Size { .. }
-            | FetchError::Offset { .. }
-            | FetchError::Hash { .. } => return AfterFailure::GiveUp,
+            BlobFetchError::Transport(e) if e.is_retryable() || e.rejection().is_some() => {}
+            BlobFetchError::Replica(BlobRefusal::DiskFull | BlobRefusal::Failed(_)) => {}
+            BlobFetchError::Transport(_)
+            | BlobFetchError::File(_)
+            | BlobFetchError::DiskFull
+            | BlobFetchError::Size { .. }
+            | BlobFetchError::Offset { .. }
+            | BlobFetchError::Hash { .. } => return BlobAfterFailure::GiveUp,
         }
         self.failures = if progressed {
             1
         } else {
             self.failures.saturating_add(1)
         };
-        AfterFailure::Retry(backoff.delay(self.failures, unit))
+        BlobAfterFailure::Retry(backoff.delay(self.failures, unit))
     }
 }
 
@@ -732,7 +761,7 @@ impl Tries {
 /// follows an fsync of the bytes it counts. The file may be longer (written
 /// after the last report) and, after a power loss, hold a kept length over
 /// lost data.
-pub fn resume_from(status: &BlobStatus, held: u64) -> u64 {
+pub fn blob_resume_from(status: &BlobStatus, held: u64) -> u64 {
     match status {
         BlobStatus::Downloading { got, .. } | BlobStatus::Stopped { got, .. } => held.min(*got),
         BlobStatus::NotDownloaded | BlobStatus::Failed { .. } | BlobStatus::Available { .. } => 0,
@@ -742,9 +771,14 @@ pub fn resume_from(status: &BlobStatus, held: u64) -> u64 {
 /// The byte the server's body for a blob of `size` bytes starts at, asked for
 /// from `asked`: there, or at 0 if the server sends the whole blob instead of
 /// the range. The server must agree on the size.
-pub fn body_start(size: u64, asked: u64, total: u64, offset: u64) -> Result<u64, FetchError> {
+pub fn blob_body_start(
+    size: u64,
+    asked: u64,
+    total: u64,
+    offset: u64,
+) -> Result<u64, BlobFetchError> {
     if total != size {
-        return Err(FetchError::Size {
+        return Err(BlobFetchError::Size {
             expected: size,
             actual: total,
         });
@@ -752,7 +786,7 @@ pub fn body_start(size: u64, asked: u64, total: u64, offset: u64) -> Result<u64,
     if offset == asked || offset == 0 {
         Ok(offset)
     } else {
-        Err(FetchError::Offset {
+        Err(BlobFetchError::Offset {
             asked,
             sent: offset,
         })
@@ -760,9 +794,9 @@ pub fn body_start(size: u64, asked: u64, total: u64, offset: u64) -> Result<u64,
 }
 
 /// Refuses a body that brings a blob of `size` bytes past its size, to `got`.
-pub fn check_fits(size: u64, got: u64) -> Result<(), FetchError> {
+pub fn check_blob_fits(size: u64, got: u64) -> Result<(), BlobFetchError> {
     if got > size {
-        Err(FetchError::Size {
+        Err(BlobFetchError::Size {
             expected: size,
             actual: got,
         })
@@ -775,8 +809,8 @@ pub fn check_fits(size: u64, got: u64) -> Result<(), FetchError> {
 mod tests {
     use super::*;
 
-    fn eager_queue(ids: &[BlobId]) -> Queue {
-        let mut queue = Queue::default();
+    fn eager_queue(ids: &[BlobId]) -> BlobQueue {
+        let mut queue = BlobQueue::default();
         assert_eq!(queue.set_policy(BlobPolicy::Eager, &[]), []);
         queue.registered(ids);
         queue
@@ -823,18 +857,18 @@ mod tests {
         assert_eq!(queue.waiting(), [(b, false), (c, false), (eager, false)]);
         assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), []);
         assert_eq!(queue.want(c), None);
-        let waiting: Vec<Queued> = queue.waiting.iter().copied().collect();
-        let asked = Queued {
+        let waiting: Vec<QueuedBlob> = queue.waiting.iter().copied().collect();
+        let asked = QueuedBlob {
             wanted: true,
-            ..Queued::local_crop(second)
+            ..QueuedBlob::local_crop(second)
         };
-        assert_eq!(waiting, [asked, Queued::local_crop(first)]);
+        assert_eq!(waiting, [asked, QueuedBlob::local_crop(first)]);
 
-        let taken = queue.take(Slot::Any).unwrap();
+        let taken = queue.take(BlobSlot::Any).unwrap();
         assert_eq!(taken.id, b, "c waits for the crop that makes b");
-        assert_eq!(queue.take(Slot::Any), None);
-        assert_eq!(queue.let_go(&taken, LetGo::Finished), None);
-        assert_eq!(queue.take(Slot::Any), Some(asked));
+        assert_eq!(queue.take(BlobSlot::Any), None);
+        assert_eq!(queue.let_go(&taken, BlobLetGo::Finished), None);
+        assert_eq!(queue.take(BlobSlot::Any), Some(asked));
     }
 
     /// What the engine sees for a blob purged by one answer and registered
@@ -842,7 +876,7 @@ mod tests {
     /// stays queued.
     #[test]
     fn a_purge_before_a_request_for_the_registered_again_blob_keeps_it_queued() {
-        let mut queue = Queue::default();
+        let mut queue = BlobQueue::default();
         let id = BlobId::new();
         assert_eq!(queue.want(id), None);
         queue.purged(&[id]);
@@ -853,7 +887,7 @@ mod tests {
 
     #[test]
     fn the_queue_follows_the_policy() {
-        let mut queue = Queue::default();
+        let mut queue = BlobQueue::default();
         let a = record(BlobStatus::NotDownloaded);
         let b = record(BlobStatus::Available { path: "/x".into() });
         let c = record(BlobStatus::NotDownloaded);
@@ -903,16 +937,16 @@ mod tests {
         let mut queue = eager_queue(&ids);
         queue.registered(&ids);
         assert_eq!(queue.set_policy(BlobPolicy::Eager, &records), []);
-        let waiting = |queue: &Queue| -> Vec<BlobId> {
+        let waiting = |queue: &BlobQueue| -> Vec<BlobId> {
             queue.waiting().into_iter().map(|(id, _)| id).collect()
         };
         assert_eq!(waiting(&queue), ids, "registration order, no duplicates");
 
         // A worker takes the first and lets it go unfinished: it waits at
         // the front again, started.
-        let taken = queue.take(Slot::Any).unwrap();
+        let taken = queue.take(BlobSlot::Any).unwrap();
         assert_eq!(taken.id, ids[0]);
-        assert_eq!(queue.let_go(&taken, LetGo::Unfinished), None);
+        assert_eq!(queue.let_go(&taken, BlobLetGo::Unfinished), None);
         assert_eq!(waiting(&queue).len(), COUNT);
 
         let (gone, kept) = ids.split_at(COUNT / 2);
@@ -933,7 +967,7 @@ mod tests {
             workdir: true,
             ..record(BlobStatus::NotDownloaded)
         };
-        let mut queue = Queue::default();
+        let mut queue = BlobQueue::default();
         let known = [event.clone(), workdir.clone()];
         assert_eq!(queue.set_policy(BlobPolicy::Eager, &known), []);
         assert_eq!(queue.waiting(), [(event.id, false)]);
@@ -961,11 +995,11 @@ mod tests {
         };
         let blobs = [under_way.clone(), workdir.clone(), stopped.clone()];
 
-        let queue = Queue::restored(BlobPolicy::OnDemand, &blobs, &[crop]);
+        let queue = BlobQueue::restored(BlobPolicy::OnDemand, &blobs, &[crop]);
         let resumed = [(crop.into, false), (under_way.id, true), (workdir.id, true)];
         assert_eq!(queue.waiting(), resumed);
 
-        let mut queue = Queue::restored(BlobPolicy::Eager, &blobs, &[crop]);
+        let mut queue = BlobQueue::restored(BlobPolicy::Eager, &blobs, &[crop]);
         let queued = [
             (crop.into, false),
             (under_way.id, false),
@@ -984,24 +1018,24 @@ mod tests {
     fn asking_for_a_blob_an_eager_worker_holds_survives_on_demand() {
         let (id, other) = (BlobId::new(), BlobId::new());
         let mut queue = eager_queue(&[id, other]);
-        let held = queue.take(Slot::Any).unwrap();
-        let unasked = queue.take(Slot::Any).unwrap();
+        let held = queue.take(BlobSlot::Any).unwrap();
+        let unasked = queue.take(BlobSlot::Any).unwrap();
         assert_eq!((held.id, unasked.id), (id, other));
         assert_eq!(queue.want(id), None);
         // The downloader stops, then the policy goes back to OnDemand:
         // the blob asked for waits, the other one goes.
-        assert_eq!(queue.let_go(&held, LetGo::Unfinished), None);
-        assert_eq!(queue.let_go(&unasked, LetGo::Unfinished), None);
+        assert_eq!(queue.let_go(&held, BlobLetGo::Unfinished), None);
+        assert_eq!(queue.let_go(&unasked, BlobLetGo::Unfinished), None);
         assert_eq!(queue.waiting(), [(other, false), (id, true)]);
         let stopped = BlobQueueChange::Stopped(other);
         assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), [stopped]);
         assert_eq!(queue.waiting(), [(id, true)]);
 
         // The other order: switched while held, then stopped.
-        let held = queue.take(Slot::Any).unwrap();
+        let held = queue.take(BlobSlot::Any).unwrap();
         assert_eq!(queue.want(id), None);
         assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), []);
-        assert_eq!(queue.let_go(&held, LetGo::Unfinished), None);
+        assert_eq!(queue.let_go(&held, BlobLetGo::Unfinished), None);
         assert_eq!(queue.waiting(), [(id, true)]);
     }
 
@@ -1013,25 +1047,25 @@ mod tests {
         let (id, other) = (BlobId::new(), BlobId::new());
 
         let mut queue = eager_queue(&[id]);
-        let held = queue.take(Slot::Any).unwrap();
+        let held = queue.take(BlobSlot::Any).unwrap();
         assert!(!queue.drops(&held));
         assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), []);
         assert!(queue.drops(&held));
         let stopped = Some(BlobQueueChange::Stopped(id));
-        assert_eq!(queue.let_go(&held, LetGo::Unfinished), stopped);
+        assert_eq!(queue.let_go(&held, BlobLetGo::Unfinished), stopped);
         assert!(!queue.holds(id), "let go");
 
         let mut queue = eager_queue(&[id]);
-        let held = queue.take(Slot::Any).unwrap();
+        let held = queue.take(BlobSlot::Any).unwrap();
         assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), []);
         assert_eq!(queue.want(id), None);
         assert!(!queue.drops(&held));
-        assert_eq!(queue.let_go(&held, LetGo::Unfinished), None);
+        assert_eq!(queue.let_go(&held, BlobLetGo::Unfinished), None);
         assert_eq!(queue.waiting(), [(id, true)]);
 
         let mut queue = eager_queue(&[id, other]);
-        let held = queue.take(Slot::Any).unwrap();
-        assert_eq!(queue.let_go(&held, LetGo::Unfinished), None);
+        let held = queue.take(BlobSlot::Any).unwrap();
+        assert_eq!(queue.let_go(&held, BlobLetGo::Unfinished), None);
         assert_eq!(queue.waiting(), [(id, false), (other, false)]);
     }
 
@@ -1039,13 +1073,13 @@ mod tests {
     fn a_cancelled_blob_is_stopped_whatever_the_policy() {
         let (held, waiting) = (BlobId::new(), BlobId::new());
         let mut queue = eager_queue(&[held, waiting]);
-        let item = queue.take(Slot::Any).unwrap();
+        let item = queue.take(BlobSlot::Any).unwrap();
         assert_eq!(queue.cancel(waiting), None, "it never started");
         assert_eq!(queue.waiting(), []);
         assert_eq!(queue.cancel(held), None, "its worker lets it go");
         assert!(queue.drops(&item));
         let stopped = Some(BlobQueueChange::Stopped(held));
-        assert_eq!(queue.let_go(&item, LetGo::Unfinished), stopped);
+        assert_eq!(queue.let_go(&item, BlobLetGo::Unfinished), stopped);
         assert_eq!(queue.waiting(), []);
     }
 
@@ -1055,19 +1089,23 @@ mod tests {
     fn a_blob_asked_for_goes_to_the_idle_wanted_worker() {
         let (a, b) = (BlobId::new(), BlobId::new());
         let mut queue = eager_queue(&[a, b]);
-        let held_a = queue.take(Slot::Any).unwrap();
-        let held_b = queue.take(Slot::Any).unwrap();
+        let held_a = queue.take(BlobSlot::Any).unwrap();
+        let held_b = queue.take(BlobSlot::Any).unwrap();
         assert_eq!(queue.want(a), None);
         assert_eq!(queue.want(b), None);
-        assert_eq!(queue.backing_off(&held_a), BackingOff::Wait, "it is busy");
+        assert_eq!(
+            queue.backing_off(&held_a),
+            BlobBackingOff::Wait,
+            "it is busy"
+        );
 
-        assert_eq!(queue.take(Slot::Wanted), None);
-        assert!(queue.now_idle(Slot::Wanted));
-        assert!(!queue.now_idle(Slot::Wanted), "it was already");
-        assert_eq!(queue.backing_off(&held_a), BackingOff::LetGo(None));
-        assert_eq!(queue.backing_off(&held_b), BackingOff::Wait);
-        assert_eq!(queue.take(Slot::Any), None, "reserved");
-        assert_eq!(queue.take(Slot::Wanted), Some(Queued::wanted(a)));
+        assert_eq!(queue.take(BlobSlot::Wanted), None);
+        assert!(queue.now_idle(BlobSlot::Wanted));
+        assert!(!queue.now_idle(BlobSlot::Wanted), "it was already");
+        assert_eq!(queue.backing_off(&held_a), BlobBackingOff::LetGo(None));
+        assert_eq!(queue.backing_off(&held_b), BlobBackingOff::Wait);
+        assert_eq!(queue.take(BlobSlot::Any), None, "reserved");
+        assert_eq!(queue.take(BlobSlot::Wanted), Some(QueuedBlob::wanted(a)));
     }
 
     /// A worker backing off lets its blob go for a local crop, behind it.
@@ -1075,14 +1113,14 @@ mod tests {
     fn a_worker_backing_off_yields_to_a_local_crop() {
         let id = BlobId::new();
         let mut queue = eager_queue(&[id]);
-        let held = queue.take(Slot::Any).unwrap();
-        assert_eq!(queue.backing_off(&held), BackingOff::Wait);
+        let held = queue.take(BlobSlot::Any).unwrap();
+        assert_eq!(queue.backing_off(&held), BlobBackingOff::Wait);
         let crop = PendingCrop {
             into: BlobId::new(),
             from: BlobId::new(),
         };
         queue.local_crops(&[crop]);
-        assert_eq!(queue.backing_off(&held), BackingOff::LetGo(None));
+        assert_eq!(queue.backing_off(&held), BlobBackingOff::LetGo(None));
         assert_eq!(queue.waiting(), [(crop.into, false), (id, false)]);
     }
 
@@ -1090,17 +1128,17 @@ mod tests {
     fn a_full_disk_pauses_every_download_until_one_is_asked_for() {
         let (id, other) = (BlobId::new(), BlobId::new());
         let mut queue = eager_queue(&[id, other]);
-        let held = queue.take(Slot::Any).unwrap();
-        let backing_off = queue.take(Slot::Any).unwrap();
+        let held = queue.take(BlobSlot::Any).unwrap();
+        let backing_off = queue.take(BlobSlot::Any).unwrap();
         let paused = BlobQueueChange::DiskFull(true);
         assert_eq!(queue.disk_full(&held), [paused]);
-        assert_eq!(queue.backing_off(&backing_off), BackingOff::LetGo(None));
+        assert_eq!(queue.backing_off(&backing_off), BlobBackingOff::LetGo(None));
         assert_eq!(queue.waiting(), [(other, false), (id, false)]);
-        assert_eq!(queue.take(Slot::Any), None);
-        assert_eq!(queue.take(Slot::Wanted), None);
+        assert_eq!(queue.take(BlobSlot::Any), None);
+        assert_eq!(queue.take(BlobSlot::Wanted), None);
 
         assert_eq!(queue.want(id), Some(BlobQueueChange::DiskFull(false)));
-        assert_eq!(queue.take(Slot::Any), Some(Queued::wanted(id)));
+        assert_eq!(queue.take(BlobSlot::Any), Some(QueuedBlob::wanted(id)));
     }
 
     /// The replica says whether a blob is made by a crop, however it was
@@ -1115,20 +1153,20 @@ mod tests {
             crop: Some(crop),
             fated: false,
         });
-        let mut queue = Queue::default();
+        let mut queue = BlobQueue::default();
         assert_eq!(queue.want(crop.into), None);
-        let mut item = queue.take(Slot::Any).unwrap();
-        assert_eq!(queue.first(&mut item, &unreadable()), First::Fetch);
-        assert_eq!(queue.first(&mut item, &FREE), First::Fetch);
-        assert_eq!(queue.first(&mut item, &pending), First::Crop(crop));
+        let mut item = queue.take(BlobSlot::Any).unwrap();
+        assert_eq!(queue.first(&mut item, &unreadable()), BlobStart::Fetch);
+        assert_eq!(queue.first(&mut item, &FREE), BlobStart::Fetch);
+        assert_eq!(queue.first(&mut item, &pending), BlobStart::Crop(crop));
         assert_eq!(item.source, Source::LocalCrop { from: crop.from });
-        assert_eq!(queue.first(&mut item, &unreadable()), First::Crop(crop));
+        assert_eq!(queue.first(&mut item, &unreadable()), BlobStart::Crop(crop));
 
         assert_eq!(queue.want(crop.from), None);
-        assert_eq!(queue.first(&mut item, &pending), First::Wait);
-        assert_eq!(queue.let_go(&item, LetGo::Unfinished), None);
-        assert_eq!(queue.take(Slot::Any).unwrap().id, crop.from);
-        assert_eq!(queue.take(Slot::Any), None, "it waits as a crop now");
+        assert_eq!(queue.first(&mut item, &pending), BlobStart::Wait);
+        assert_eq!(queue.let_go(&item, BlobLetGo::Unfinished), None);
+        assert_eq!(queue.take(BlobSlot::Any).unwrap().id, crop.from);
+        assert_eq!(queue.take(BlobSlot::Any), None, "it waits as a crop now");
     }
 
     #[test]
@@ -1141,39 +1179,39 @@ mod tests {
             crop: None,
             fated: true,
         });
-        let mut queue = Queue::default();
+        let mut queue = BlobQueue::default();
         queue.local_crops(&[crop]);
-        let taken = queue.take(Slot::Any).unwrap();
+        let taken = queue.take(BlobSlot::Any).unwrap();
         let unreadable = unreadable();
-        let first = |queue: &Queue, facts| queue.first(&mut { taken }, facts);
-        let after = |queue: &Queue, facts| queue.after_crop(&mut { taken }, facts);
-        assert_eq!(first(&queue, &FREE), First::Finish, "made already");
-        assert_eq!(after(&queue, &FREE), First::Finish);
+        let first = |queue: &BlobQueue, facts| queue.first(&mut { taken }, facts);
+        let after = |queue: &BlobQueue, facts| queue.after_crop(&mut { taken }, facts);
+        assert_eq!(first(&queue, &FREE), BlobStart::Finish, "made already");
+        assert_eq!(after(&queue, &FREE), BlobStart::Finish);
 
         assert_eq!(queue.want(crop.into), None);
-        assert_eq!(first(&queue, &FREE), First::Fetch);
-        assert_eq!(after(&queue, &FREE), First::Fetch);
-        assert_eq!(after(&queue, &unreadable), First::Fetch);
-        assert_eq!(after(&queue, &fated), First::Finish);
+        assert_eq!(first(&queue, &FREE), BlobStart::Fetch);
+        assert_eq!(after(&queue, &FREE), BlobStart::Fetch);
+        assert_eq!(after(&queue, &unreadable), BlobStart::Fetch);
+        assert_eq!(after(&queue, &fated), BlobStart::Finish);
 
         let mut queue = eager_queue(&[]);
-        assert_eq!(after(&queue, &FREE), First::Fetch);
+        assert_eq!(after(&queue, &FREE), BlobStart::Fetch);
         assert_eq!(queue.set_policy(BlobPolicy::OnDemand, &[]), []);
-        assert_eq!(after(&queue, &FREE), First::Finish);
+        assert_eq!(after(&queue, &FREE), BlobStart::Finish);
     }
 
-    fn failed(tries: &mut Tries, error: FetchError, progressed: bool) -> AfterFailure {
+    fn failed(tries: &mut BlobTries, error: BlobFetchError, progressed: bool) -> BlobAfterFailure {
         tries.failed(&error, progressed, &Backoff::default(), 1.0)
     }
 
-    fn offline() -> FetchError {
+    fn offline() -> BlobFetchError {
         TransportError::Io("offline".into()).into()
     }
 
     #[test]
     fn a_retryable_failure_backs_off_from_the_last_progress() {
-        let retry = |ms| AfterFailure::Retry(Duration::from_millis(ms));
-        let mut tries = Tries::default();
+        let retry = |ms| BlobAfterFailure::Retry(Duration::from_millis(ms));
+        let mut tries = BlobTries::default();
         assert_eq!(failed(&mut tries, offline(), false), retry(500));
         assert_eq!(failed(&mut tries, offline(), false), retry(1000));
         let busy = BlobRefusal::Failed("busy".into());
@@ -1184,37 +1222,47 @@ mod tests {
 
     #[test]
     fn a_second_hash_mismatch_in_a_hold_is_the_servers() {
-        let mismatch = || FetchError::Hash {
+        let mismatch = || BlobFetchError::Hash {
             expected: ContentHash::of(b"a"),
             actual: ContentHash::of(b"b"),
         };
-        let mut tries = Tries::default();
-        assert_eq!(failed(&mut tries, mismatch(), true), AfterFailure::TryAgain);
-        let retry = AfterFailure::Retry(Duration::from_millis(500));
+        let mut tries = BlobTries::default();
+        assert_eq!(
+            failed(&mut tries, mismatch(), true),
+            BlobAfterFailure::TryAgain
+        );
+        let retry = BlobAfterFailure::Retry(Duration::from_millis(500));
         assert_eq!(failed(&mut tries, offline(), false), retry);
-        assert_eq!(failed(&mut tries, mismatch(), true), AfterFailure::GiveUp);
+        assert_eq!(
+            failed(&mut tries, mismatch(), true),
+            BlobAfterFailure::GiveUp
+        );
     }
 
     #[test]
     fn a_failure_no_retry_mends_ends_the_tries() {
-        let size = FetchError::Size {
+        let size = BlobFetchError::Size {
             expected: 1,
             actual: 2,
         };
-        let offset = FetchError::Offset { asked: 2, sent: 1 };
+        let offset = BlobFetchError::Offset { asked: 2, sent: 1 };
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
         for (error, after) in [
-            (size, AfterFailure::GiveUp),
-            (offset, AfterFailure::GiveUp),
-            (denied.into(), AfterFailure::GiveUp),
-            (full().into(), AfterFailure::PauseAll),
-            (BlobRefusal::DiskFull.into(), AfterFailure::PauseAll),
-            (BlobRefusal::Gone.into(), AfterFailure::RemoveFiles),
-            (FetchError::Stopped, AfterFailure::LetGo),
+            (size, BlobAfterFailure::GiveUp),
+            (offset, BlobAfterFailure::GiveUp),
+            (denied.into(), BlobAfterFailure::GiveUp),
+            (full().into(), BlobAfterFailure::PauseAll),
+            (BlobRefusal::DiskFull.into(), BlobAfterFailure::PauseAll),
+            (BlobRefusal::Gone.into(), BlobAfterFailure::RemoveFiles),
+            (BlobFetchError::Stopped, BlobAfterFailure::LetGo),
         ] {
             let what = error.to_string();
-            assert_eq!(failed(&mut Tries::default(), error, true), after, "{what}");
+            assert_eq!(
+                failed(&mut BlobTries::default(), error, true),
+                after,
+                "{what}"
+            );
         }
     }
 
@@ -1223,7 +1271,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn only_a_full_disk_or_quota_is_disk_full() {
-        let file = |raw| FetchError::File(std::io::Error::from_raw_os_error(raw));
+        let file = |raw| BlobFetchError::from(std::io::Error::from_raw_os_error(raw));
         assert!(file(libc::ENOSPC).is_disk_full());
         assert!(file(libc::EDQUOT).is_disk_full());
         assert!(!file(libc::EACCES).is_disk_full());
@@ -1238,32 +1286,36 @@ mod tests {
             got,
             path: path.clone(),
         };
-        assert_eq!(resume_from(&got(5), 9), 5, "the rest may not be durable");
-        assert_eq!(resume_from(&got(5), 3), 3);
+        assert_eq!(
+            blob_resume_from(&got(5), 9),
+            5,
+            "the rest may not be durable"
+        );
+        assert_eq!(blob_resume_from(&got(5), 3), 3);
         let stopped = BlobStatus::Stopped {
             got: 5,
             path: path.clone(),
         };
-        assert_eq!(resume_from(&stopped, 9), 5);
-        assert_eq!(resume_from(&BlobStatus::NotDownloaded, 9), 0);
+        assert_eq!(blob_resume_from(&stopped, 9), 5);
+        assert_eq!(blob_resume_from(&BlobStatus::NotDownloaded, 9), 0);
     }
 
     #[test]
     fn a_body_starts_where_asked_or_at_zero_and_never_passes_the_size() {
-        assert_eq!(body_start(10, 4, 10, 4).unwrap(), 4);
-        assert_eq!(body_start(10, 4, 10, 0).unwrap(), 0, "the whole blob");
+        assert_eq!(blob_body_start(10, 4, 10, 4).unwrap(), 4);
+        assert_eq!(blob_body_start(10, 4, 10, 0).unwrap(), 0, "the whole blob");
         assert!(matches!(
-            body_start(10, 4, 10, 3),
-            Err(FetchError::Offset { asked: 4, sent: 3 })
+            blob_body_start(10, 4, 10, 3),
+            Err(BlobFetchError::Offset { asked: 4, sent: 3 })
         ));
         assert!(matches!(
-            body_start(10, 0, 11, 0),
-            Err(FetchError::Size {
+            blob_body_start(10, 0, 11, 0),
+            Err(BlobFetchError::Size {
                 expected: 10,
                 actual: 11
             })
         ));
-        assert!(check_fits(10, 10).is_ok());
-        assert!(check_fits(10, 11).is_err());
+        assert!(check_blob_fits(10, 10).is_ok());
+        assert!(check_blob_fits(10, 11).is_err());
     }
 }

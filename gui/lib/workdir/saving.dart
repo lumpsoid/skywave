@@ -12,17 +12,16 @@ typedef SaveWorkdirFile = Future<String?> Function({
   required String name,
 });
 
-/// The saver the workdir page uses. Tests replace it.
-SaveWorkdirFile saveWorkdirFile = _savePlatform;
-
-/// file_selector has no save dialog on a phone, so a phone gets the system
-/// save-as sheet, which copies the file itself.
-Future<String?> _savePlatform({required String source, required String name}) =>
-    switch (defaultTargetPlatform) {
-      TargetPlatform.android ||
-      TargetPlatform.iOS => _saveMobile(source: source, name: name),
-      _ => _saveDesktop(source: source, name: name),
-    };
+/// The system's save dialog. file_selector has no save dialog on a phone, so
+/// a phone gets the system save-as sheet, which copies the file itself.
+Future<String?> platformSaveWorkdirFile({
+  required String source,
+  required String name,
+}) => switch (defaultTargetPlatform) {
+  TargetPlatform.android ||
+  TargetPlatform.iOS => _saveMobile(source: source, name: name),
+  _ => _saveDesktop(source: source, name: name),
+};
 
 Future<String?> _saveDesktop({
   required String source,

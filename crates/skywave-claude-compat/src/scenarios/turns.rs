@@ -19,7 +19,7 @@ pub(super) const TURN: u64 = 120;
 
 /// Two turns in one process, then a second process resuming the
 /// conversation for a third. Its recording is the fixture `basic.ndjson`.
-pub fn basic(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn basic(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(None)?;
     let mut s = ctx.session(Setup {
         workdir: Some(workdir.clone()),
@@ -119,7 +119,7 @@ const RED_PNG: &[u8] = &[
 
 /// A message with an image and text, then one with the image alone. Its
 /// recording is the fixture `image.ndjson`.
-pub fn image(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn image(ctx: &mut Ctx) -> Result<(), Stop> {
     let red_square = || Image {
         media_type: ImageType::Png,
         bytes: RED_PNG.to_vec(),
@@ -156,7 +156,7 @@ pub fn image(ctx: &mut Ctx) -> Result<(), Stop> {
 /// turn whose tool runs unasked, an interrupt while idle (written raw: the
 /// adapter sends none then), and a turn after it. Its recording is the
 /// fixture `interrupt.ndjson` (docs/agents/claude-code.md §4).
-pub fn interrupt(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn interrupt(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup {
         args: vec!["--include-partial-messages".into()],
         ..Setup::default()
@@ -218,7 +218,7 @@ pub fn interrupt(ctx: &mut Ctx) -> Result<(), Stop> {
 /// tool call approved; the last switch comes while an approval waits. Its
 /// recording is the fixture `permission_modes.ndjson`
 /// (docs/agents/claude-code.md §3.7); each turn starts at a `step:` note.
-pub fn permission_modes(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn permission_modes(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     let write = |file: &str, text: &str| {
         format!("Use the Write tool to create {file} containing exactly: {text}")
@@ -273,7 +273,7 @@ pub fn permission_modes(ctx: &mut Ctx) -> Result<(), Stop> {
 
 /// Plan from `default`: the approved `ExitPlanMode` returns to `default`.
 /// Its recording is the fixture `permission_modes_plan.ndjson`.
-pub fn permission_modes_plan(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn permission_modes_plan(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     switch_mode(ctx, &mut s, PermissionMode::Plan)?;
     mode_step(
@@ -309,7 +309,7 @@ fn switch_mode(ctx: &mut Ctx, s: &mut Session, mode: PermissionMode) -> Result<(
     Ok(())
 }
 
-pub fn permissions(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn permissions(ctx: &mut Ctx) -> Result<(), Stop> {
     // `local`: the CLI keeps a project rule in .claude/settings.local.json
     // (docs/agents/claude-code.md §3.5).
     let mut s = ctx.session(Setup {
@@ -417,7 +417,7 @@ pub fn permissions(ctx: &mut Ctx) -> Result<(), Stop> {
 /// then spares the next call of the same tool: a tool rule, a directory
 /// outside the workdir, and file edits. Its recording is the fixture
 /// `rules_granted.ndjson` (docs/agents/claude-code.md §3.5).
-pub fn rules_granted(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn rules_granted(ctx: &mut Ctx) -> Result<(), Stop> {
     let workdir = Workdir::new(Some("kitchen"))?;
     let pantry = workdir.root().join("pantry");
     std::fs::create_dir_all(&pantry)
@@ -540,7 +540,7 @@ fn grant_then_repeat(
     Ok(())
 }
 
-pub fn interrupt_pending(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn interrupt_pending(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     s.auto_approve = false;
     let start = s.mark();
@@ -647,7 +647,7 @@ pub fn interrupt_pending(ctx: &mut Ctx) -> Result<(), Stop> {
 /// that is no error, the denial in an error result, and every turn goes
 /// on. Its recording is the fixture `ask_user_question.ndjson`
 /// (docs/agents/claude-code.md §3.14).
-pub fn ask_user_question(ctx: &mut Ctx) -> Result<(), Stop> {
+pub(super) fn ask_user_question(ctx: &mut Ctx) -> Result<(), Stop> {
     let mut s = ctx.session(Setup::default())?;
     s.auto_approve = false;
     let asks: [(&str, &str, Reply); 4] = [

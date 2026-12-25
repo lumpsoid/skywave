@@ -19,6 +19,7 @@ use skywave_replica::{
     LineIndex, LineSpan, Request,
 };
 
+use crate::pieces::BlobFacts;
 use lines::ShownLines;
 
 /// What the crop page shows.
@@ -53,7 +54,7 @@ pub enum Content {
     Unready {
         message: String,
         /// The output, while it is not on this device.
-        download: Option<BlobView>,
+        download: Option<BlobFacts>,
     },
     Ready(Ready),
 }
@@ -106,10 +107,9 @@ pub enum CropPageError {
     CropNotDiscarded { title: String },
 }
 
-/// The shared modules a crop operation uses, lent for one call.
-#[derive(Clone, Copy)]
+/// The shared modules a crop operation writes, lent for one call.
 pub struct CropModules<'a> {
-    pub core: &'a Core,
+    pub core: &'a mut Core,
 }
 
 type Answer = Result<Option<CropScreen>, CropPageError>;
@@ -161,14 +161,9 @@ enum Index {
 
 impl CropPage {
     /// Opens the page for `visit` on the output `blob`, called `title`, with
-    /// nothing kept. An output that is here has its lines indexed.
-    pub fn open(
-        &mut self,
-        visit: u32,
-        blob: BlobId,
-        title: &str,
-        modules: CropModules<'_>,
-    ) -> CropScreen {
+    /// nothing kept. An output that is here has its lines indexed. `title`
+    /// comes with the id because no shared concept can load it (D72).
+    pub fn open(&mut self, visit: u32, blob: BlobId, title: &str, core: &Core) -> CropScreen {
         let mut opened = Box::new(Opened {
             visit,
             blob,
@@ -178,7 +173,8 @@ impl CropPage {
             lines: ShownLines::default(),
             shown: None,
         });
-        let screen = opened.answer(&mut self.last_req, modules.core);
+        opened.follow(&mut self.last_req, core);
+        let screen = opened.answer(core);
         self.state = State::Open(opened);
         screen
     }
@@ -191,31 +187,22 @@ impl CropPage {
         }
     }
 
-    pub fn is_open(&self) -> bool {
+    #[cfg(test)]
+    fn is_open(&self) -> bool {
         matches!(self.state, State::Open(_))
     }
 
     /// Asks for lines `from .. from + count`, at most 1,000. They are in the
     /// screen once read. `None` while closed.
-    pub fn show_lines(
-        &mut self,
-        from: u32,
-        count: u32,
-        modules: CropModules<'_>,
-    ) -> Option<CropScreen> {
-        self.select(modules, |open| open.lines.ask(from, count))
+    pub fn show_lines(&mut self, from: u32, count: u32, core: &Core) -> Option<CropScreen> {
+        self.select(core, |open| open.lines.ask(from, count))
     }
 
     /// Keeps lines `first ..= last`, given in either order, or drops them when
     /// all are kept. Lines the output doesn't have change nothing. `None` while
     /// closed.
-    pub fn toggle(
-        &mut self,
-        first: u32,
-        last: u32,
-        modules: CropModules<'_>,
-    ) -> Option<CropScreen> {
-        self.select(modules, |open| {
+    pub fn toggle(&mut self, first: u32, last: u32, core: &Core) -> Option<CropScreen> {
+        self.select(core, |open| {
             if matches!(open.index, Index::Built { lines, .. } if first.max(last) < lines) {
                 open.keep = toggle(&open.keep, first, last);
             }
@@ -223,8 +210,8 @@ impl CropPage {
     }
 
     /// Keeps `keep` alone, as a preset does. `None` while closed.
-    pub fn set_keep(&mut self, keep: &[LineSpan], modules: CropModules<'_>) -> Option<CropScreen> {
-        self.select(modules, |open| open.keep = normalise(keep))
+    pub fn set_keep(&mut self, keep: &[LineSpan], core: &Core) -> Option<CropScreen> {
+        self.select(core, |open| open.keep = normalise(keep))
     }
 
     /// Downloads the output, or tries again. One here, gone or already on its
@@ -243,7 +230,7 @@ impl CropPage {
                 }
             })?;
         }
-        Ok(self.answer(modules))
+        Ok(self.answer(modules.core))
     }
 
     /// Queues the crop to `keep`, the selection the user confirmed, and ends
@@ -255,9 +242,9 @@ impl CropPage {
         };
         let blob = open.blob;
         let pending = modules.core.blob_pending(blob);
-        let content = open.content(&mut self.last_req, modules.core);
+        let content = open.content(modules.core);
         if keep != open.keep || !crop_enabled(&content, keep, pending.as_ref()) {
-            return Ok(self.answer(modules));
+            return Ok(self.answer(modules.core));
         }
         let keep = keep.to_vec();
         save(modules.core, Action::CropBlob { blob, keep }, || {
@@ -266,7 +253,7 @@ impl CropPage {
             }
         })?;
         if modules.core.blob_pending(blob).is_none() {
-            return Ok(self.answer(modules));
+            return Ok(self.answer(modules.core));
         }
         self.state = State::Closed;
         Ok(Some(CropScreen::Sent(blob)))
@@ -292,7 +279,7 @@ impl CropPage {
                 }
             })?;
         }
-        Ok(self.answer(modules))
+        Ok(self.answer(modules.core))
     }
 
     /// Takes the index of the output's lines, the answer to request `req`; an
@@ -302,7 +289,7 @@ impl CropPage {
         &mut self,
         req: u64,
         result: Result<Arc<LineIndex>, String>,
-        modules: CropModules<'_>,
+        core: &Core,
     ) -> Option<CropScreen> {
         if let State::Open(open) = &mut self.state
             && matches!(open.index, Index::Asked { req: asked } if asked == req)
@@ -315,7 +302,7 @@ impl CropPage {
                 Err(error) => Index::Failed(error),
             };
         }
-        self.synced(modules)
+        self.synced(core)
     }
 
     /// Takes the texts of a window of lines, the answer to request `req`, and
@@ -326,49 +313,50 @@ impl CropPage {
         &mut self,
         req: u64,
         result: Result<Vec<String>, String>,
-        modules: CropModules<'_>,
+        core: &Core,
     ) -> Option<CropScreen> {
         if let State::Open(open) = &mut self.state {
             open.lines.take(req, result);
         }
-        self.synced(modules)
+        self.synced(core)
     }
 
     /// The screen after the replica changed; `None` while closed, and when it is
     /// the one already shown.
-    pub fn synced(&mut self, modules: CropModules<'_>) -> Option<CropScreen> {
+    pub fn synced(&mut self, core: &Core) -> Option<CropScreen> {
         let State::Open(open) = &mut self.state else {
             return None;
         };
+        open.follow(&mut self.last_req, core);
         let before = open.shown.take();
-        let next = open.answer(&mut self.last_req, modules.core);
+        let next = open.answer(core);
         (before.as_ref() != Some(&next)).then_some(next)
     }
 
-    fn select(
-        &mut self,
-        modules: CropModules<'_>,
-        change: impl FnOnce(&mut Opened),
-    ) -> Option<CropScreen> {
+    fn select(&mut self, core: &Core, change: impl FnOnce(&mut Opened)) -> Option<CropScreen> {
         if let State::Open(open) = &mut self.state {
             change(open);
         }
-        self.answer(modules)
+        self.answer(core)
     }
 
-    fn answer(&mut self, modules: CropModules<'_>) -> Option<CropScreen> {
+    fn answer(&mut self, core: &Core) -> Option<CropScreen> {
         match &mut self.state {
-            State::Open(open) => Some(open.answer(&mut self.last_req, modules.core)),
+            State::Open(open) => {
+                open.follow(&mut self.last_req, core);
+                Some(open.answer(core))
+            }
             State::Closed => None,
         }
     }
 }
 
 impl Opened {
-    /// The page as the replica now has it, kept as the last answer.
-    fn answer(&mut self, last_req: &mut u64, core: &Core) -> CropScreen {
+    /// The page as the replica now has it, kept as the last answer. Asks for
+    /// nothing.
+    fn answer(&mut self, core: &Core) -> CropScreen {
         let pending = core.blob_pending(self.blob);
-        let content = self.content(last_req, core);
+        let content = self.content(core);
         let screen = CropScreen::Crop(Box::new(Crop {
             blob: self.blob,
             title: self.title.clone(),
@@ -382,9 +370,42 @@ impl Opened {
         screen
     }
 
-    /// Where the output stands. One that came here has its lines indexed, then
-    /// the window asked for read; one that went is read anew once it is back.
-    fn content(&mut self, last_req: &mut u64, core: &Core) -> CropContent {
+    /// Follows the output: one that went forgets its lines, and one that came
+    /// here has them indexed, then the window asked for read.
+    fn follow(&mut self, last_req: &mut u64, core: &Core) {
+        match core.blob_state(self.blob) {
+            None => {}
+            Some(BlobState::Available { path }) => match &self.index {
+                Index::Unasked => {
+                    *last_req += 1;
+                    let req = *last_req;
+                    self.index = Index::Asked { req };
+                    core.request(Request::IndexLines { req, path });
+                }
+                Index::Built { index, lines } => {
+                    let req = *last_req + 1;
+                    if let Some(window) = self.lines.start_read(req, *lines) {
+                        *last_req = req;
+                        let index = Arc::clone(index);
+                        core.request(Request::ReadLines { req, index, window });
+                    }
+                }
+                Index::Asked { .. } | Index::Failed(_) => {}
+            },
+            Some(
+                BlobState::NotDownloaded { .. }
+                | BlobState::Requested { .. }
+                | BlobState::Downloading { .. }
+                | BlobState::Failed { .. },
+            ) => {
+                self.index = Index::Unasked;
+                self.lines.forget();
+            }
+        }
+    }
+
+    /// Where the output stands. Asks for nothing: [`Opened::follow`] does.
+    fn content(&self, core: &Core) -> CropContent {
         let path = match core.blob_state(self.blob) {
             None => return CropContent::Gone,
             Some(BlobState::Available { path }) => path,
@@ -393,33 +414,14 @@ impl Opened {
                 | BlobState::Requested { .. }
                 | BlobState::Downloading { .. }
                 | BlobState::Failed { .. }),
-            ) => {
-                self.index = Index::Unasked;
-                self.lines.forget();
-                return CropContent::NotHere(state);
-            }
+            ) => return CropContent::NotHere(state),
         };
         match &self.index {
-            Index::Unasked => {
-                *last_req += 1;
-                let req = *last_req;
-                self.index = Index::Asked { req };
-                core.request(Request::IndexLines { req, path });
-                CropContent::Counting
-            }
-            Index::Asked { .. } => CropContent::Counting,
-            Index::Built { index, lines } => {
-                let req = *last_req + 1;
-                if let Some(window) = self.lines.start_read(req, *lines) {
-                    *last_req = req;
-                    let index = Arc::clone(index);
-                    core.request(Request::ReadLines { req, index, window });
-                }
-                CropContent::Ready {
-                    path,
-                    lines: *lines,
-                }
-            }
+            Index::Unasked | Index::Asked { .. } => CropContent::Counting,
+            Index::Built { lines, .. } => CropContent::Ready {
+                path,
+                lines: *lines,
+            },
             Index::Failed(reason) => CropContent::Unreadable {
                 reason: reason.clone(),
             },
@@ -436,12 +438,12 @@ impl Opened {
                     message: format!(
                         "This output isn't on this device. Download{size} to choose lines."
                     ),
-                    download: Some(BlobView {
+                    download: Some(BlobFacts::of(&BlobView {
                         id: self.blob,
                         state,
                         change: None,
                         pending: None,
-                    }),
+                    })),
                 }
             }
             CropContent::Counting => unready("Counting its lines…".to_owned()),
@@ -510,7 +512,7 @@ fn window(from: u32, text: &[String], keep: &[LineSpan]) -> Window {
 
 /// Applies `action` to the replica, or says why not in `failure`'s words.
 fn save(
-    core: &Core,
+    core: &mut Core,
     action: Action,
     failure: impl FnOnce() -> CropPageError,
 ) -> Result<(), CropPageError> {

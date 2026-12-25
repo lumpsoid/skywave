@@ -26,7 +26,7 @@ impl From<StartPage> for StartPageView {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::super::tests::{Replica, Synced};
-    use super::super::{Clock, Request};
+    use super::super::{Request, WallClock};
     use super::*;
 
     fn start(outs: &[Out]) -> StartPageView {
@@ -39,7 +39,7 @@ mod tests {
     #[test]
     fn a_boot_starts_a_device_never_paired_on_pairing_and_a_paired_one_on_the_list() {
         let replica = Replica::new();
-        let unpaired = replica.worker(Clock::WALL).answer(Request::Booted);
+        let unpaired = replica.worker(WallClock::WALL).answer(Request::Booted);
         assert_eq!(start(&unpaired), StartPageView::Pairing);
 
         let mut synced = Synced::new();

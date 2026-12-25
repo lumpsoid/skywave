@@ -12,7 +12,7 @@ use skywaved::agent::claude_code::protocol::{parse_effort, parse_mode};
 
 /// What [`check`] found in one line.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Shape {
+pub(crate) enum Shape {
     /// Every field the adapter reads decodes.
     Fits,
     /// A kind or variant the adapter has never seen, by name.
@@ -36,7 +36,7 @@ const IGNORED: &[&str] = &[
 ];
 
 /// Checks one stdout message.
-pub fn check(msg: &Value) -> Shape {
+pub(crate) fn check(msg: &Value) -> Shape {
     let kind = kind(msg);
     match kind.as_str() {
         "system/init" => all(&[
@@ -267,7 +267,7 @@ fn control_response(msg: &Value) -> Shape {
 }
 
 /// `text`, cut to one short line for a report.
-pub fn clip(text: &str) -> String {
+pub(crate) fn clip(text: &str) -> String {
     const MAX: usize = 160;
     let line = text.replace('\n', " ");
     match line.char_indices().nth(MAX) {

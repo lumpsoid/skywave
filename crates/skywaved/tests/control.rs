@@ -3,6 +3,13 @@
 //! and the supervisor (`tests/shell.rs`, `tests/supervisor.rs`); here, the
 //! commands themselves and the restart's new process.
 #![cfg(unix)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "an integration test: a failed step fails the test"
+)]
+#![allow(unsafe_code, reason = "the tests signal the daemon through libc")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
