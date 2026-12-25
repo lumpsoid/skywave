@@ -213,12 +213,16 @@ void main() {
     expect(sent, [resolve('a1', DecisionView.approve, 0)]);
   });
 
+  // The panel's line above names the offer in Rust's words, which for several
+  // rules are the button's own: tap the button.
+  final alwaysButton = find.widgetWithText(TextButton, 'Always allow…');
+
   testWidgets('always allow asks which of several rules, and dismissed grants '
       'none', (tester) async {
     await pump(tester, [
       waiting('a1', rules: const ['Bash(rm:*)', 'Bash(*)']),
     ]);
-    await tester.tap(find.text('Always allow…'));
+    await tester.tap(alwaysButton);
     await tester.pumpAndSettle();
     expect(find.text('Always allow which rule?'), findsOneWidget);
     await tester.tapAt(const Offset(4, 4));
@@ -226,7 +230,7 @@ void main() {
     expect(find.text('Always allow which rule?'), findsNothing);
     expect(sent, isEmpty);
 
-    await tester.tap(find.text('Always allow…'));
+    await tester.tap(alwaysButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bash(*)'));
     await tester.pumpAndSettle();
@@ -254,7 +258,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('Always allow…'));
+    await tester.tap(alwaysButton);
     await tester.pumpAndSettle();
     open.value = false;
     await tester.pump();
