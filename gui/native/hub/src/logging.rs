@@ -42,6 +42,7 @@ fn install(filter: EnvFilter) {
 
 /// Writes each event to logcat through liblog.
 #[cfg(target_os = "android")]
+#[expect(unsafe_code, reason = "liblog is a C API: its declaration and call")]
 mod logcat {
     use std::ffi::{CString, c_char, c_int};
     use std::io;
@@ -56,7 +57,7 @@ mod logcat {
         fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
     }
 
-    pub struct MakeLogcatWriter;
+    pub(super) struct MakeLogcatWriter;
 
     impl<'a> MakeWriter<'a> for MakeLogcatWriter {
         type Writer = LogcatWriter;
@@ -78,7 +79,7 @@ mod logcat {
     }
 
     /// Buffers one formatted event and writes it to logcat when dropped.
-    pub struct LogcatWriter {
+    pub(super) struct LogcatWriter {
         prio: c_int,
         buf: Vec<u8>,
     }

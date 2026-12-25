@@ -227,8 +227,10 @@ cargo test --workspace
   (libc for process groups, the shell host, rlimits, free space, socket
   queues; each block states its SAFETY); the replica's data-dir lock
   (`flock`: std's lock is `Unsupported` on Android), `skywave-replica-https`'s
-  TCP options and `skywave-claude-compat`'s group kill expect it on the one
-  item.
+  TCP options, `skywave-claude-compat`'s group kill and the hub's logcat
+  writer (liblog, Android only) expect it on the one item. CI builds no
+  Android target, so check a change there with
+  `cargo clippy -p hub --target aarch64-linux-android -- -D warnings`.
 - Tests run on CI, never on this machine: not the full suite, not one
   crate (`cargo test -p`, `agent-check test`), not `flutter test`. While
   iterating, check locally at most that it compiles or analyzes

@@ -929,9 +929,9 @@ void main() {
       'scrolling 5000 rows reports per-frame layout time',
       (tester) => measureScroll(tester, 5000),
     );
-    // A row per event: 10,000 events, the size 52 measured the hub at.
+    // 10,000 events, the longest session the hub's probe measures.
     testWidgets(
-      'a session page of 10000 rows reports its decode and draw time',
+      'a session page of 10000 events reports its decode and draw time',
       (tester) => measureDecodeAndDraw(tester, 10000),
     );
   });

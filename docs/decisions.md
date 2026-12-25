@@ -2203,6 +2203,17 @@ replaces most of D24; each says how.
   timeline, shell and app screen. It is split only once its state is big,
   its parts update unrelatedly and a clean cut shows. There are no timeline
   diffs; they may return only after a split, as an optimization.
+  Amended 2026-12-25 (bde6fc, the user): the timeline splits off, and row
+  diffs return on its channel. Measured on the OnePlus 6 in profile mode
+  (e681ca52), each agent event costs the UI thread, at the p50, about 30 ms
+  at 500 events, 40 ms at 2,000 and 100 ms at 10,000 (decode 56, the page's
+  deep `==` 12.5, the frame 28 to 45). Decoding the whole screen and
+  comparing it grow by about 18 µs a row and are most of the cost on a long
+  session, and only diffs remove them. Rust's side adds about 55 ms on a
+  Pi 5 at 10,000 events (0491e4dd). The rows and the search stay on one
+  channel, since a jump's expand and unfold need both (1ee34533). The
+  frame's own floor, about 27 ms at any length, is a separate problem
+  (d65512).
 - **Ordering.** rinf orders signals only within a type, so:
   - `DraftEdited` names the `draft_rev` its composer was filled at; an edit
     on an older revision changes nothing. This stops a late keystroke from
