@@ -1940,7 +1940,10 @@ search marks the matches there, so the results only lead into a session.
   (17.5) for each downloaded output whose 1 MiB head it reads, so 916 ms
   with 20 outputs and 4.08 s with 100. Past about three outputs a step keeps
   a tap waiting longer than the 250 ms of DESIGN-PRINCIPLES rule 6, so the
-  output heads are to be read a few a step (f0f3fa).
+  output heads are to be read a few a step (f0f3fa). Most of that was case
+  folding; with an ASCII query folded byte by byte (c5c7f8) the step costs
+  68 ms on the phone (10.4 ms on the machine) plus about 7.7 ms (1.46) an
+  output: 224 ms with 20, 842 ms with 100, under 250 ms up to about 23.
 - **Bounded.** At most 200 item hits (`search::SEARCH_HITS_MAX`), with `more`
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and

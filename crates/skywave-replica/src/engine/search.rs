@@ -69,6 +69,12 @@ impl Query {
                 .match_indices(self.text.as_str())
                 .map(|(at, found)| at..at + found.len())
                 .collect(),
+            // Case is ignored, so an ASCII query is its own lower case.
+            Some(_)
+                if self.text.is_ascii() && !FOLDS_TO_ASCII.iter().any(|&c| text.contains(c)) =>
+            {
+                ascii_folded_ranges(text, self.text.as_bytes())
+            }
             Some(needle) => folded_ranges(text, needle),
         }
     }
@@ -89,6 +95,36 @@ impl Query {
         }
         text.split('\n').position(|line| self.matches(line))
     }
+}
+
+/// The non-ASCII chars whose lower case holds an ASCII char. Every other
+/// non-ASCII char lower-cases to non-ASCII chars only, so in a text without
+/// these an ASCII needle matches the folded text exactly where it matches
+/// the bytes ignoring ASCII case. A test checks the list against every char.
+const FOLDS_TO_ASCII: [char; 2] = ['\u{130}', '\u{212A}'];
+
+/// Where `needle` (lower-case ASCII) occurs in `text`, ignoring ASCII case:
+/// [`folded_ranges`] without a char list, for a text without
+/// [`FOLDS_TO_ASCII`]. An ASCII byte is never part of a longer char, so every
+/// match lies on char boundaries.
+fn ascii_folded_ranges(text: &str, needle: &[u8]) -> Vec<Range<usize>> {
+    let Some((&first, rest)) = needle.split_first() else {
+        return Vec::new();
+    };
+    let hay = text.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= hay.len() {
+        if hay[at].to_ascii_lowercase() == first
+            && hay[at + 1..at + needle.len()].eq_ignore_ascii_case(rest)
+        {
+            out.push(at..at + needle.len());
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    out
 }
 
 /// Where `needle` (lower case) occurs in `text` lower-cased. A char may
@@ -694,6 +730,40 @@ mod tests {
         assert_eq!(Query::new("i").ranges(text).len(), 1);
         // Matches do not overlap.
         assert_eq!(Query::new("aa").ranges("aaaa"), [0..2, 2..4]);
+    }
+
+    #[test]
+    fn only_the_listed_non_ascii_chars_fold_to_ascii() {
+        let folding: Vec<char> = (0..=u32::from(char::MAX))
+            .filter_map(char::from_u32)
+            .filter(|c| !c.is_ascii() && c.to_lowercase().any(|lower| lower.is_ascii()))
+            .collect();
+        assert_eq!(folding, FOLDS_TO_ASCII);
+    }
+
+    #[test]
+    fn an_ascii_query_finds_what_folding_every_char_finds() {
+        let texts = [
+            "Error, ERROR, error",
+            "naïve error ✓ ÉRROR erRor…",
+            "aaaa",
+            "\u{212A}elvin and kelvin",
+            "\u{130}nfo, info",
+            "",
+            "e",
+        ];
+        for query in ["error", "aa", "kelvin", "i", "info", "e", "rr"] {
+            let needle: Vec<char> = query.chars().collect();
+            for text in texts {
+                assert_eq!(
+                    Query::new(query).ranges(text),
+                    folded_ranges(text, &needle),
+                    "{query:?} in {text:?}"
+                );
+            }
+        }
+        let kelvin = Query::new("kelvin").ranges("\u{212A}elvin");
+        assert_eq!((kelvin.len(), &kelvin[0]), (1, &(0..8)));
     }
 
     #[test]
