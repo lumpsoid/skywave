@@ -2282,6 +2282,12 @@ replaces most of D24; each says how.
   page holds, for a session that may not be on this device. No shared
   concept can load it. The page cleans the title and uses it only in its
   own sentences.
+- **The workdir page reads its text on the worker** (019e2a, 2026-12-25).
+  Its `follow` reads the shown diff or file once per blob, up to 1 MiB and
+  20,000 lines. Measured (08d062b4), that read takes about 31 ms on the
+  OnePlus 6 (41 at most) and 2 ms on the maintainer's machine, well inside
+  the 250 ms a tap may wait (DESIGN-PRINCIPLES rule 6). So it stays on the
+  worker, and is not moved off it the way crop's `ReadLines` is.
 - **Migration** goes page by page. The new worker runs beside the old
   `Head` over one replica, and each step deletes what it replaced, so the
   app works at every commit.
