@@ -3489,6 +3489,14 @@ impl Model {
         }
     }
 
+    /// Whether writing `status` for blob `id` moves nothing any view shows
+    /// but a running download's count of bytes.
+    pub(crate) fn only_progress(&self, id: BlobId, status: &BlobStatus) -> bool {
+        self.blobs
+            .get(&id)
+            .is_some_and(|blob| blob.status.only_progress_to(status))
+    }
+
     pub(crate) fn blob_status(&mut self, id: BlobId, status: BlobStatus) {
         // A request the queue has not seen yet may overtake a stop: it
         // still shows as requested.

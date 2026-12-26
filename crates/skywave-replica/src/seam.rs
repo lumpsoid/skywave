@@ -1095,8 +1095,12 @@ impl Seam {
     ) -> Result<(), CoreError> {
         self.update(|state, _| {
             check_lease(state, id, lease)?;
+            let only_progress = state.model.only_progress(id, &status);
             state.store.set_blob_status(id, &status)?;
             state.model.blob_status(id, status);
+            if only_progress {
+                state.progress += 1;
+            }
             Ok(())
         })
     }

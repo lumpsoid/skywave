@@ -74,6 +74,7 @@ the library by its package name and its Android, Linux and Apple builds link
 ```rust
 core.dispatch(Action)  // intents: SendMessage, Approve(id), OpenSession, ...
 core.changes()         // the count of changes: read the core again when it moved
+core.change_count()    // the same, with how many only moved a download's count of bytes
 core.screen()          // the replica's own navigation, for the TUI; the GUI's pages read narrower views
 ```
 
@@ -1104,8 +1105,14 @@ The head runs what goes beside the core, and stops it before
 - The `SyncInbox`, which writes what the engine reports: the GUI hub's worker
   runs it (see **The worker**), the TUI a thread of its own (`Client`), which
   tells the TUI's loop after each report it wrote (`ClientEvent::Synced`).
-  The GUI's worker compares `Core::changes` after each request; the TUI's loop
-  after each message and after its own idle saves, and reads the core into its
+  The GUI's worker compares `Core::change_count` after each request: a change
+  of more than a running download's count of bytes moves every page that
+  shows the replica, while counts alone (`ChangedSince::OnlyProgress`, a
+  blob written `Downloading` into the same file) move only the pages that
+  label a download with its count, at most once a second (the worker's
+  `ProgressFloor`, perf-19). The downloader still writes each count every
+  250 ms, for resume. The TUI's loop compares `Core::changes` after each
+  message and after its own idle saves, and reads the core into its
   `Snapshot` when it moved.
 
 A panic on those threads would stop sync for good with nothing to
@@ -2575,7 +2582,7 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   core must be let go of first. The hub task tells it when the app comes on screen or leaves it; leaving,
   and `Request::Stop`, save the session page's draft at once. It wakes itself for what is due without input:
   while nothing is queued its thread waits until `Worker::next_wake` (the session page's draft, once its
-  typing paused), then answers `Request::Wake` with that instant. Before it
+  typing paused, or a download's count the pages have not shown yet), then answers `Request::Wake` with that instant. Before it
   waits, it takes the work `Worker::due_step` names (a step of the search
   page's search), one step per turn, so anything queued goes first. Its panic is
   caught on its thread and fails the hub like the engine's. Each
@@ -2688,8 +2695,9 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
 - **Notifications** (D64, D72). The `alerts` concept
   (`skywave_pages::alerts`) owns the watchers, the switch check and the ids.
   The worker runs it after every request that changed the replica, sync's or
-  its own (it compares `Core::changes` with the count it last saw, and the
-  first request of a worker always looks), with or without a page open, and sends each answer as `AlertShown`, a
+  its own (it compares `Core::change_count` with the count it last saw, and the
+  first request of a worker always looks; a download's count alone asks
+  nothing of it), with or without a page open, and sends each answer as `AlertShown`, a
   signal of no page (`worker/alerts.rs`). `AlertShown::Post` carries a
   `NotifyKind` (`Approval`, `Shell`, `Idle`, `Stopped`), and Dart picks its
   channel in `gui/lib/effects/notifications.dart`: `Approval` and `Stopped` on

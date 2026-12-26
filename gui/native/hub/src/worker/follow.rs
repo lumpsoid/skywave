@@ -67,13 +67,28 @@ impl Followers {
         self.usage_limits = true;
         self.workdir = true;
     }
+
+    /// Only running downloads' counts of bytes moved, and the progress floor
+    /// says they show ([`ProgressFloor`](super::progress::ProgressFloor)):
+    /// the pages that label a download with its count look again. Those are
+    /// the session page (rows, shell runs, the app screen), the approvals
+    /// page (an input kept as a blob), the workdir page (a file) and the crop
+    /// page (its output). Nothing else shows a count, so no other page looks.
+    pub(crate) fn download_progress(&mut self) {
+        self.approvals = true;
+        self.crop = true;
+        self.session = true;
+        self.workdir = true;
+    }
 }
 
 /// The pages `request` changes besides its own. No `_` arm: a new request
 /// says here what it moves. A read mark the session page makes when one is
 /// due after any request moves the session list ([`Followers::read_marked`]),
 /// and any request that changed the replica moves every page that shows it
-/// ([`Followers::replica_changed`]), on top of what is listed here.
+/// ([`Followers::replica_changed`]), on top of what is listed here. One that
+/// moved only running downloads' counts moves the pages that show a count, at
+/// most once a second ([`Followers::download_progress`]).
 ///
 /// - The app coming back on screen may be days later: the link page's login
 ///   warning counts them, and the session list says how long ago each session
@@ -142,7 +157,10 @@ impl Followers {
 ///   transcription asked for, retried or given up. A save that fails shows on
 ///   the session page. A draft saved because the app left the screen shows once
 ///   it is back. Recalling, the history picker and the condition change only
-///   the field until the save.
+///   the field until the save. A wake's save writes the replica, which moves
+///   the list as any change does; a wake that saves nothing (a download's
+///   count due, a read mark) moves only the session page, so a download
+///   rebuilds no list.
 /// - Which rows of the session page are expanded or unfolded shows on it alone,
 ///   and so does the download an expand asks for, as the crop page's own. The
 ///   search through its timeline, and what its jumps expand, too.
@@ -188,7 +206,6 @@ pub(crate) fn followers(request: &Request) -> Followers {
         },
         Request::Wake(_) => Followers {
             session: true,
-            sessions: true,
             ..Followers::default()
         },
         Request::Session(SessionIntent::Send { .. } | SessionIntent::EditQueued { .. }) => {
