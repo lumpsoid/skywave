@@ -2069,6 +2069,7 @@ dependencies = [
  "chrono",
  "image",
  "libc",
+ "memchr",
  "rcgen",
  "rusqlite",
  "rustls-pki-types",

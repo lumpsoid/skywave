@@ -52,6 +52,10 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 # so no TIFF, BMP, AVIF, HEIC or other decoder enters the device build.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 libc = "0.2.191"
+# Search (skywave-replica `engine/search`): a case-ignoring query jumps to its
+# first letter in either case with SIMD, as `str::find` does for an exact one.
+# Already in the tree through other crates.
+memchr = "2.8.3"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 qrcode = { version = "0.14.1", default-features = false }
 ratatui = "0.29.0"
