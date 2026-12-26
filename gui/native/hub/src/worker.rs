@@ -16,6 +16,8 @@
 
 pub(crate) mod alerts;
 mod approvals;
+#[cfg(test)]
+mod blob_progress_cost;
 pub(crate) mod crop;
 mod follow;
 pub(crate) mod forward;
