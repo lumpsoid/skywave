@@ -29,8 +29,8 @@
 //! - [`server_addresses`]: the server addresses page's own channel
 //!   (`ServerAddressesIntent` in, `ServerAddressesShown` out).
 //! - [`session`]: the session page's own channel (`SessionIntent` in,
-//!   `SessionShown` out): the whole page, its timeline, shell runs and app
-//!   screen included.
+//!   `SessionShown` out): the whole page but its timeline's rows and search,
+//!   shell runs and app screen included.
 //! - [`session_info`]: a session's info page's own channel
 //!   (`SessionInfoIntent` in, `SessionInfoShown` out).
 //! - [`session_list`]: the session list's own channel (`SessionsIntent` in,
@@ -39,8 +39,9 @@
 //!   `SettingsShown` out).
 //! - [`storage`]: the storage page's own channel (`StorageIntent` in,
 //!   `StorageShown` out).
-//! - [`timeline`]: the pieces of the session page's timeline rows, and where
-//!   its search matches in a row's strings (`TimelineHit`).
+//! - [`timeline`]: the session page's second way out, `TimelineShown`: its
+//!   timeline's rows as diffs and its search (D72), with the pieces of a row
+//!   and where the search matches in a row's strings (`TimelineHit`).
 //! - [`usage`]: the usage page's own channel (`UsageIntent` in, `UsageShown`
 //!   out).
 //! - [`usage_limits`]: the usage limits page's own channel
@@ -112,7 +113,7 @@ pub use session::{
     ScreenDeviceView, ScreenPaneView, ScreenRequestView, SessionFrameView, SessionHit,
     SessionIntent, SessionQuestionView, SessionShown, SessionViewKind, ShellPromptView,
     ShellRunKind, ShellRunView, ShownView, SnippetView, StopHeadings, StopTarget,
-    SubagentHeaderView, TaskRow, TimelineSearchView, ViewTab,
+    SubagentHeaderView, TaskRow, ViewTab,
 };
 pub use session_info::{
     ConversationIdView, InfoFieldView, InfoSectionView, SessionInfoIntent, SessionInfoShown,
@@ -135,9 +136,9 @@ pub use storage::{
 pub use timeline::{
     BlobFacts, BlobStateKind, CopyOffer, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell,
     MarkdownKind, MarkdownRow, MarkdownSpan, OutgoingState, OutgoingView, RowFile, RowFold,
-    RowImage, RowKind, RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat,
-    SectionLine, SectionView, TakeBack, TimelineHit, TimelineLineHit, TimelineRow, ToolFacts,
-    ToolKindView, ToolState,
+    RowImage, RowKind, RowOffers, RowSplice, SafetyFeedbackFacts, SafetyJudgmentView, SearchChange,
+    SectionFormat, SectionLine, SectionView, TakeBack, TimelineHit, TimelineLineHit, TimelineRow,
+    TimelineSearchView, TimelineShown, ToolFacts, ToolKindView, ToolState,
 };
 pub use usage::{UsageGroupingView, UsageIntent, UsageRowView, UsageShown, UsageSpanView};
 pub use usage_limits::{LimitRowView, LimitsView, UsageLimitsIntent, UsageLimitsShown};

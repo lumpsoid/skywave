@@ -87,6 +87,7 @@ void main() {
         home: SessionPage(
           key: UniqueKey(),
           channel: session.channel,
+          timeline: session.timeline,
           onTop: true,
           link: silentLink(),
           sessionId: 's1',

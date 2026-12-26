@@ -9,6 +9,7 @@ import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/settings/notifications_page.dart';
 import 'package:skywave_gui/settings/server_addresses_page.dart';
 import 'package:skywave_gui/settings/settings_page.dart';
+import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/storage/storage_page.dart';
 import 'package:skywave_gui/usage/limits_page.dart';
 import 'package:skywave_gui/usage/usage_page.dart';
@@ -30,6 +31,7 @@ class PageChannels {
     required this.sessions,
     required this.settings,
     required this.storage,
+    required this.timeline,
     required this.usage,
     required this.usageLimits,
     required this.workdir,
@@ -48,6 +50,10 @@ class PageChannels {
   final SessionsChannel sessions;
   final SettingsChannel settings;
   final StorageChannel storage;
+
+  /// The session page's second way out: its timeline's rows and search, as
+  /// changes (D72). Its intents go on [session].
+  final Stream<TimelineShown> timeline;
   final UsageChannel usage;
   final UsageLimitsChannel usageLimits;
   final WorkdirChannel workdir;

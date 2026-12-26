@@ -454,7 +454,10 @@ void main() {
         MaterialApp(
           home: ScreenNavigator(
             routes: routes,
-            channels: silentChannels(session: session.channel),
+            channels: silentChannels(
+              session: session.channel,
+              timeline: session.timeline,
+            ),
           ),
         ),
       );

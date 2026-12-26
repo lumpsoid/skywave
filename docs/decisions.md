@@ -2237,6 +2237,28 @@ replaces most of D24; each says how.
   channel, since a jump's expand and unfold need both (1ee34533). The
   frame's own floor, about 27 ms at any length, is a separate problem
   (d65512).
+  Done 2026-12-26 (3d1bc6) as an output split, not a controller split
+  (the user): `SessionPage` stays one controller with every intent, since
+  a row's actions are tied to the composer, the Shell tab and the ask, and
+  every row guard reads the screen's rows. Its rows and search leave
+  `SessionShown` for a second signal, `TimelineShown`: one intent channel
+  and two shown channels, a stated deviation from C2's one pair. A `Reset`
+  with every row follows each `Open`, then a `Patch` of splices from the
+  rev Dart holds, or nothing; a Dart page that sees a patch on another rev
+  sends `Open` again. The hub sends it before the `SessionShown` of the
+  same answer: rinf posts every signal from Rust to one Dart port under one
+  lock (rinf 8.11, `send_rust_signal_real`), so signals out, unlike
+  intents, keep their order across types. Measured per event, p50: the hub
+  sends about 1.5 KB at any length (was 88 KiB at 500 events, 1,772 KiB at
+  10,000). On the OnePlus 6 in profile mode, three runs, decode is 0.12
+  to 0.18 ms and take 0.13 to 0.22 ms at 500, 2,000 and 10,000 events
+  alike (were 3.9 / 15.7 / 56.5 and 1.4 / 3.1 / 12.3); the frame stays at
+  25 to 28 ms. The
+  hub's side, release, machine / phone: building the screen (synced) 0.8 /
+  8.1 ms at 500 events and 16.8 / 102 ms at 10,000; mapping and
+  serializing, now with the row diff, 0.07 / 1.0 and 2.5 / 13.6 ms (was
+  0.12 and 2.6 on the machine). Building the screen is now the cost that
+  grows, on the worker.
 - **Ordering.** rinf orders signals only within a type, so:
   - `DraftEdited` names the `draft_rev` its composer was filled at; an edit
     on an older revision changes nothing. This stops a late keystroke from

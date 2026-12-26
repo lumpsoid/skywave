@@ -13,6 +13,7 @@
 mod model;
 mod row;
 mod search;
+mod sent;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,8 @@ pub use model::{
 };
 use row::{BlobHeads, RuleCandidates, creating_row, is_expanded, logged_at, row};
 use search::{Searching, Showing};
+pub(super) use sent::RowsSent;
+pub use sent::{RowsUpdate, SearchUpdate, Splice};
 
 /// What the page holds of one session's timeline besides the replica's: which
 /// items show whole and which runs show their steps, what the expanded items

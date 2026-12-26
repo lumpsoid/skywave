@@ -360,6 +360,7 @@ class ScreenNavigator extends StatelessWidget {
   }) {
     return SessionPage(
       channel: channels.session,
+      timeline: channels.timeline,
       onTop: top,
       link: link,
       sessionId: sessionId,

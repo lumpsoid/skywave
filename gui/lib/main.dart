@@ -99,6 +99,7 @@ Future<void> main() async {
           send: (intent) => intent.sendSignalToRust(),
           epoch: boot.epoch,
         ),
+        timeline: TimelineShown.rustSignalStream.map((pack) => pack.message),
         sessionInfo: SessionInfoChannel(
           shown: SessionInfoShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),

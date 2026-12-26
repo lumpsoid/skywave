@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skywave_gui/session/session_page.dart';
+import 'package:skywave_gui/session/timeline_rows.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
@@ -354,7 +355,9 @@ BackgroundWorkView workWith({
 /// [frame], [shown], [contexts], [now], [ask], [attachments], [composer],
 /// [work], [agent], [safetyCheck], [rows], [search], [shell], [appScreen],
 /// [rowEffect] and [recreate] once the frame that sent it is over, and records
-/// what the page [sent].
+/// what the page [sent]. The rows and search go on [timeline], as Rust's
+/// `RowsSent` gives them: whole after each `Open`, then as a patch of what
+/// changed, before the page that goes with them.
 class FakeSession {
   FakeSession({
     SessionFrameView? frame,
@@ -418,6 +421,22 @@ class FakeSession {
   final sent = <SessionIntent>[];
   final epoch = ValueNotifier(0);
   final _shown = StreamController<SessionShown>.broadcast(sync: true);
+  final _timeline = StreamController<TimelineShown>.broadcast(sync: true);
+
+  /// The rows and search, as the page's [timeline] channel sends them.
+  Stream<TimelineShown> get timeline => _timeline.stream;
+
+  /// What was last sent on [timeline] since the last `Open`: the view, its
+  /// rev, rows and search. Null after an `Open`, so the next is a `Reset`.
+  ({
+    String sessionId,
+    String? subagent,
+    int rev,
+    List<TimelineRow> rows,
+    TimelineSearchView? search,
+  })?
+  _rowsSent;
+  int _revs = 0;
 
   late final channel = SessionChannel(
     shown: _shown.stream,
@@ -448,6 +467,8 @@ class FakeSession {
 
   void _onSent(SessionIntent intent) {
     sent.add(intent);
+    // Rust forgets what the page held at every Open, answered or not.
+    if (intent is SessionIntentOpen) _rowsSent = null;
     if (!answers) return;
     if (intent case SessionIntentOpen(:final sessionId)) {
       scheduleMicrotask(() => _show(sessionId));
@@ -494,7 +515,106 @@ class FakeSession {
   /// Sends [shown] as it is, as Rust would after decoding it.
   void send(SessionShown shown) => _shown.add(shown);
 
-  void _show(String sessionId) => _shown.add(page(sessionId: sessionId));
+  void _show(String sessionId) {
+    if (rowsUpdate(sessionId: sessionId) case final update?) {
+      _timeline.add(update);
+    }
+    _shown.add(page(sessionId: sessionId));
+  }
+
+  /// Sends [update] as it is, as Rust would after decoding it.
+  void sendRows(TimelineShown update) => _timeline.add(update);
+
+  /// The rows and search of [sessionId]'s view as a page holds them once it
+  /// opened there: Rust's `Reset`, already taken.
+  TimelineRows rowsHeld({String sessionId = 's1'}) {
+    final held = TimelineRows(
+      shown: timeline,
+      sessionId: sessionId,
+      subagent: _subagent,
+      onLost: () {},
+    );
+    _rowsSent = null;
+    _timeline.add(rowsUpdate(sessionId: sessionId)!);
+    return held;
+  }
+
+  String? get _subagent => switch (shown) {
+    ShownViewSubagent(:final subagent) => subagent.call,
+    _ => null,
+  };
+
+  /// What Rust sends on [timeline] for [rows] and [search] now, recorded as
+  /// sent: every row after an `Open` or in another view, else the stretch
+  /// that changed between the rows that did not; null when nothing changed.
+  TimelineShown? rowsUpdate({String sessionId = 's1'}) {
+    final subagent = _subagent;
+    final before = _rowsSent;
+    if (before == null ||
+        before.sessionId != sessionId ||
+        before.subagent != subagent) {
+      final rev = ++_revs;
+      _rowsSent = (
+        sessionId: sessionId,
+        subagent: subagent,
+        rev: rev,
+        rows: rows,
+        search: search,
+      );
+      return TimelineShownReset(
+        sessionId: sessionId,
+        subagent: subagent,
+        rev: rev,
+        rows: rows,
+        search: search,
+      );
+    }
+    final old = before.rows;
+    final sameRows = identical(old, rows) || listEquals(old, rows);
+    if (sameRows && before.search == search) return null;
+    final splices = <RowSplice>[];
+    if (!sameRows) {
+      var prefix = 0;
+      while (prefix < old.length &&
+          prefix < rows.length &&
+          old[prefix] == rows[prefix]) {
+        prefix++;
+      }
+      var suffix = 0;
+      while (suffix < old.length - prefix &&
+          suffix < rows.length - prefix &&
+          old[old.length - 1 - suffix] == rows[rows.length - 1 - suffix]) {
+        suffix++;
+      }
+      splices.add(
+        RowSplice(
+          at: prefix,
+          removed: old.length - prefix - suffix,
+          inserted: rows.sublist(prefix, rows.length - suffix),
+        ),
+      );
+    }
+    final rev = ++_revs;
+    _rowsSent = (
+      sessionId: sessionId,
+      subagent: subagent,
+      rev: rev,
+      rows: rows,
+      search: search,
+    );
+    return TimelineShownPatch(
+      sessionId: sessionId,
+      subagent: subagent,
+      base: before.rev,
+      rev: rev,
+      splices: splices,
+      search: switch (search) {
+        _ when search == before.search => const SearchChangeSame(),
+        null => const SearchChangeClosed(),
+        final TimelineSearchView open => SearchChangeOpen(search: open),
+      },
+    );
+  }
 
   /// The page as [show] would send it now.
   SessionShownPage page({String sessionId = 's1'}) => SessionShownPage(
@@ -509,8 +629,6 @@ class FakeSession {
     work: work,
     agent: agent,
     safetyCheck: safetyCheck,
-    rows: rows,
-    search: search,
     shell: shell,
     appScreen: appScreen,
     rowEffect: rowEffect,
@@ -640,6 +758,7 @@ Future<FakeSession> pumpSession(
         // Another session's channel is another page.
         key: ObjectKey(from),
         channel: from.channel,
+        timeline: from.timeline,
         onTop: true,
         link: silentLink(),
         sessionId: sessionId,

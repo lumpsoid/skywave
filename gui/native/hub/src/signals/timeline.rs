@@ -1,8 +1,63 @@
-use rinf::SignalPiece;
+use rinf::{RustSignal, SignalPiece};
 use serde::Serialize;
 
 use super::Utf16Range;
 use super::crop::BlobTargetView;
+
+/// The session page's rows and their search, apart from its
+/// [`SessionShown`](super::SessionShown) so an event sends only the rows it
+/// changed (D72). Sent before the `SessionShown` of the same answer, on the
+/// one port Rust posts to, so it comes first.
+///
+/// Each names the view it is of, as the page's `shown` does: the session's
+/// own (`subagent` `None`), or a subagent's by its `Agent` call. A page takes
+/// only its own view's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
+pub enum TimelineShown {
+    /// Every row of the view, oldest first, in place of what the page
+    /// holds: the first after each `Open`. A row is named by its `key`,
+    /// never its place: rows reorder.
+    Reset {
+        session_id: String,
+        subagent: Option<String>,
+        rev: u32,
+        rows: Vec<TimelineRow>,
+        /// The search through the rows, while one is open.
+        search: Option<Box<TimelineSearchView>>,
+    },
+    /// The rows of `base`, changed by `splices` in order, are those of
+    /// `rev`. A page on top of its view that holds another `base` lost an
+    /// update: it sends `Open` again, which answers with a `Reset`.
+    Patch {
+        session_id: String,
+        subagent: Option<String>,
+        base: u32,
+        rev: u32,
+        splices: Vec<RowSplice>,
+        search: SearchChange,
+    },
+}
+
+/// The rows from `at` on, `removed` of them, replaced by `inserted`.
+/// Positions count in the list as the splices before it in the same patch
+/// left it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct RowSplice {
+    pub at: u32,
+    pub removed: u32,
+    pub inserted: Vec<TimelineRow>,
+}
+
+/// The search as a patch gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub enum SearchChange {
+    /// As the page holds it.
+    Same,
+    /// No search is open any more.
+    Closed,
+    /// In place of what the page holds.
+    Open { search: Box<TimelineSearchView> },
+}
 
 /// One timeline item as the GUI shows it; every label is final.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
@@ -490,4 +545,27 @@ pub struct TimelineLineHit {
     pub section: u32,
     pub line: u32,
     pub ranges: Vec<Utf16Range>,
+}
+
+/// The search through the timeline, while one is open: how it stands and where
+/// its query matches in the rows. The query is edited on the search page; here
+/// it only shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
+pub struct TimelineSearchView {
+    pub query: String,
+    /// `3 of 17`, `17 matches`, `no matches`.
+    pub count_label: String,
+    /// The last step went round an end of the timeline; said until the next
+    /// step.
+    pub wrapped: bool,
+    /// What the search could not look through: `3 outputs not downloaded`.
+    pub partial_label: Option<String>,
+    /// The row of the current match.
+    pub current_key: Option<String>,
+    /// For a current match inside a downloaded blob: the line of the blob's
+    /// content it is on, from 0.
+    pub current_line: Option<u32>,
+    /// Where the query matches, per matching row; a match in a folded step
+    /// has no row.
+    pub hits: Vec<TimelineHit>,
 }

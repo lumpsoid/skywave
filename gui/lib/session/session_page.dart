@@ -22,6 +22,7 @@ import 'package:skywave_gui/sessions/rename_dialog.dart';
 import 'package:skywave_gui/session/search_bar.dart';
 import 'package:skywave_gui/session/session_panel.dart';
 import 'package:skywave_gui/session/shell_view.dart';
+import 'package:skywave_gui/session/timeline_rows.dart';
 import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
@@ -45,8 +46,8 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 /// The session's name and place, what the panel says of it and does to it,
 /// its contexts and background work, the view shown with its tabs or the
 /// subagent's header, the Now strip with what the agent asks, how the agent
-/// is set, the composer, the timeline's rows and its search come and go by
-/// [channel], the shell runs and the app screen too. What a row action asks of Dart (copy, open a file, scroll to a
+/// is set, the composer, the shell runs and the app screen come and go by
+/// [channel]; the timeline's rows and its search by [timeline], as changes. What a row action asks of Dart (copy, open a file, scroll to a
 /// row) it does once, and says its note under the row. A session and its
 /// subagents' views, each a page of its own, share the channel: the one
 /// [onTop] opens it on its view, and covers it once covered, so Rust knows
@@ -61,6 +62,7 @@ typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
 class SessionPage extends StatefulWidget {
   const SessionPage({
     required this.channel,
+    required this.timeline,
     required this.onTop,
     required this.link,
     required this.sessionId,
@@ -80,6 +82,10 @@ class SessionPage extends StatefulWidget {
   });
 
   final SessionChannel channel;
+
+  /// The timeline's rows and search, of every session page (D72): the page
+  /// takes its own view's.
+  final Stream<TimelineShown> timeline;
 
   /// Nothing covers the page.
   final bool onTop;
@@ -160,6 +166,19 @@ class _SessionPageState extends State<SessionPage> {
   /// The session whose new name is asked for, as it was then.
   SessionShownPage? _renaming;
 
+  /// The rows and search of this page's view: the session's own, or the
+  /// subagent's. A lost change opens the page again, which answers with them
+  /// whole.
+  late final _timeline = TimelineRows(
+    shown: widget.timeline,
+    sessionId: widget.sessionId,
+    subagent: widget.subagent,
+    onLost: _open,
+  );
+
+  /// A search is open in [_timeline], as last taken.
+  bool _searching = false;
+
   final _timelineView = GlobalKey<TimelineViewState>();
   final _composerFocus = FocusNode(debugLabel: 'composer');
   final _searchFocus = FocusNode(debugLabel: 'search');
@@ -215,6 +234,7 @@ class _SessionPageState extends State<SessionPage> {
   void initState() {
     super.initState();
     _subscription = widget.channel.shown.listen(_onShown);
+    _timeline.addListener(_onRows);
     widget.channel.epoch.addListener(_open);
     _open();
   }
@@ -251,15 +271,18 @@ class _SessionPageState extends State<SessionPage> {
         if (page.sessionId != _sessionId) return;
         // Of the session's other page: this one is covered by it, or going.
         if (_subagentOf(page)?.call != widget.subagent) return;
-        final before = _page;
         setState(() => _shown.value = page);
-        // A search that opens hands the keyboard to the timeline, for n/N.
-        if (page.search != null && before?.search == null) {
-          _focusTimelineAfterFrame();
-        }
         _carryOut(page.rowEffect);
         _openNamed(page.openedId);
     }
+  }
+
+  /// Takes the rows' change: a search that opens hands the keyboard to the
+  /// timeline, for n/N. What shows them listens to [_timeline] itself.
+  void _onRows() {
+    final searching = _timeline.search != null;
+    if (searching && !_searching) _focusTimelineAfterFrame();
+    _searching = searching;
   }
 
   /// Sends the switch [intent] makes of what the user picked, if anything.
@@ -346,6 +369,7 @@ class _SessionPageState extends State<SessionPage> {
         widget.onTop && widget.hit != null && !identical(widget.hit, _hitSent);
     // Covered, the session is out of view: Rust hears it by the cover.
     if (!widget.onTop && oldWidget.onTop) _close(covered: true);
+    _timeline.follow(widget.sessionId, widget.subagent);
     if (moved || (widget.onTop && !oldWidget.onTop) || hit) _open();
     // After the frame: the sheet rebuilds from these, not during our build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -373,6 +397,9 @@ class _SessionPageState extends State<SessionPage> {
     widget.channel.epoch.removeListener(_open);
     _close(covered: false);
     unawaited(_subscription.cancel());
+    _timeline
+      ..removeListener(_onRows)
+      ..dispose();
     _shown.dispose();
     _failure.dispose();
     _composerFocus.dispose();
@@ -733,7 +760,7 @@ class _SessionPageState extends State<SessionPage> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
-      if (_page?.search != null) {
+      if (_timeline.search != null) {
         _send(SessionIntentCloseSearch(sessionId: _sessionId));
       } else if (_composerFocus.hasFocus) {
         timeline?.focusNode.requestFocus();
@@ -892,42 +919,53 @@ class _SessionPageState extends State<SessionPage> {
                       ),
                     ),
                   // The timeline's: kept, not shown, over another view.
-                  if (shown?.search case final search? when _chat)
-                    SessionSearchBar(
-                      search: search,
-                      onStep: (older) => _send(
-                        SessionIntentStepSearch(
-                          sessionId: _sessionId,
-                          older: older,
+                  if (_chat)
+                    ListenableBuilder(
+                      listenable: _timeline,
+                      builder: (_, _) => switch (_timeline.search) {
+                        final search? => SessionSearchBar(
+                          search: search,
+                          onStep: (older) => _send(
+                            SessionIntentStepSearch(
+                              sessionId: _sessionId,
+                              older: older,
+                            ),
+                          ),
+                          onClose: () => _send(
+                            SessionIntentCloseSearch(sessionId: _sessionId),
+                          ),
+                          focusNode: _searchFocus,
+                          onEdit: widget.onSearch,
                         ),
-                      ),
-                      onClose: () => _send(
-                        SessionIntentCloseSearch(sessionId: _sessionId),
-                      ),
-                      focusNode: _searchFocus,
-                      onEdit: widget.onSearch,
+                        null => const SizedBox.shrink(),
+                      },
                     ),
                   Expanded(
                     child: switch (_view) {
-                      SessionViewKind.chat => TimelineView(
-                        key: _timelineView,
-                        sessionId: _sessionId,
-                        rows: shown?.rows,
-                        search: shown?.search,
-                        subagent: widget.subagent,
-                        sendSession: _send,
-                        onRead: (key) => showReader(
-                          context,
-                          shown: _shown,
-                          rowKey: key,
+                      // Only the timeline follows each change of the rows.
+                      SessionViewKind.chat => ListenableBuilder(
+                        listenable: _timeline,
+                        builder: (_, _) => TimelineView(
+                          key: _timelineView,
+                          sessionId: _sessionId,
+                          rows: _timeline.rows,
+                          search: _timeline.search,
+                          subagent: widget.subagent,
                           sendSession: _send,
+                          onRead: (key) => showReader(
+                            context,
+                            shown: _shown,
+                            timeline: _timeline,
+                            rowKey: key,
+                            sendSession: _send,
+                            links: _links,
+                          ),
                           links: _links,
+                          note: _rowNote(shown),
+                          onSubagent: widget.onSubagent,
+                          onCrop: widget.onCrop,
+                          highlight: _highlight,
                         ),
-                        links: _links,
-                        note: _rowNote(shown),
-                        onSubagent: widget.onSubagent,
-                        onCrop: widget.onCrop,
-                        highlight: _highlight,
                       ),
                       SessionViewKind.shell => ShellView(
                         link: widget.link,

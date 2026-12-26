@@ -1,6 +1,7 @@
 //! The Chat tab's rows of the session page's screen, the search through them
-//! and the Shell tab's runs, mapped to their signal twins, and a row key Dart
-//! sends back read into what the page names.
+//! and the Shell tab's runs, mapped to their signal twins, the update of the
+//! rows to `TimelineShown`, and a row key Dart sends back read into what the
+//! page names.
 
 use skywave_pages::pages::session as page;
 use skywave_present::sections::ItemKey;
@@ -9,11 +10,59 @@ use skywave_replica::Seq;
 use crate::signals::{
     CopyOffer, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell, MarkdownKind, MarkdownRow,
     MarkdownSpan, RowEffectKind, RowEffectView, RowFile, RowFold, RowImage, RowKind, RowOffers,
-    SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView, ShellRunKind,
-    ShellRunView, TakeBack, TimelineHit, TimelineLineHit, TimelineRow, TimelineSearchView,
-    ToolFacts, ToolKindView, ToolState, Utf16Range, count,
+    RowSplice, SafetyFeedbackFacts, SafetyJudgmentView, SearchChange, SectionFormat, SectionLine,
+    SectionView, ShellRunKind, ShellRunView, TakeBack, TimelineHit, TimelineLineHit, TimelineRow,
+    TimelineSearchView, TimelineShown, ToolFacts, ToolKindView, ToolState, Utf16Range, count,
 };
 use crate::views::key_string;
+
+use super::TimelineOf;
+
+/// `update` of the rows of `view`, as Dart is sent it.
+pub(super) fn timeline_shown(view: TimelineOf, update: page::RowsUpdate) -> TimelineShown {
+    let TimelineOf {
+        session_id,
+        subagent,
+    } = view;
+    match update {
+        page::RowsUpdate::Reset { rev, rows, search } => TimelineShown::Reset {
+            session_id,
+            subagent,
+            rev,
+            rows: into_all(rows),
+            search: search.map(|search| Box::new(search.into())),
+        },
+        page::RowsUpdate::Patch {
+            base,
+            rev,
+            splices,
+            search,
+        } => TimelineShown::Patch {
+            session_id,
+            subagent,
+            base,
+            rev,
+            splices: into_all(splices),
+            search: match search {
+                page::SearchUpdate::Same => SearchChange::Same,
+                page::SearchUpdate::Shown(None) => SearchChange::Closed,
+                page::SearchUpdate::Shown(Some(search)) => SearchChange::Open {
+                    search: Box::new(search.into()),
+                },
+            },
+        },
+    }
+}
+
+impl From<page::Splice> for RowSplice {
+    fn from(splice: page::Splice) -> Self {
+        RowSplice {
+            at: count(splice.at),
+            removed: count(splice.removed),
+            inserted: into_all(splice.inserted),
+        }
+    }
+}
 
 /// The key a creating session's first row goes by.
 const CREATING: &str = "creating";
