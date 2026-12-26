@@ -271,7 +271,9 @@ class _SessionPageState extends State<SessionPage> {
         if (page.sessionId != _sessionId) return;
         // Of the session's other page: this one is covered by it, or going.
         if (_subagentOf(page)?.call != widget.subagent) return;
-        setState(() => _shown.value = page);
+        // The hub sends the page with every change of the rows, mostly as
+        // it was: rebuilding it all for an equal one costs a frame.
+        if (page != _shown.value) setState(() => _shown.value = page);
         _carryOut(page.rowEffect);
         _openNamed(page.openedId);
     }
@@ -1008,24 +1010,37 @@ class _SessionPageState extends State<SessionPage> {
           ColoredBox(
             color: theme.colorScheme.surfaceContainer,
             child: _Column(
-              child: Composer(
-                sessionId: _sessionId,
-                composer: shown?.composer,
-                attachments: shown?.attachments,
-                sendPage: _send,
-                focusNode: _composerFocus,
-                // What is typed now waits for the turn, which waits on
-                // the answer: it does not answer the ask.
-                hint: _asked(shown) == null
-                    ? null
-                    : 'Message for after this turn',
-                settings: switch (shown) {
-                  final settings? => AgentSettingsPill(
-                    settings: settings,
-                    onPressed: _openAgentSettings,
-                  ),
-                  null => null,
-                },
+              // The page changes with the agent's work far more often than
+              // the composer does, which costs most of a page's rebuild.
+              child: _Kept(
+                inputs: (
+                  _sessionId,
+                  shown?.composer,
+                  shown?.attachments,
+                  _asked(shown) == null,
+                  shown?.agent,
+                  shown?.safetyCheck,
+                ),
+                build: () => Composer(
+                  sessionId: _sessionId,
+                  composer: shown?.composer,
+                  attachments: shown?.attachments,
+                  sendPage: _send,
+                  focusNode: _composerFocus,
+                  // What is typed now waits for the turn, which waits on
+                  // the answer: it does not answer the ask.
+                  hint: _asked(shown) == null
+                      ? null
+                      : 'Message for after this turn',
+                  settings: switch (shown) {
+                    // It reads the agent's settings and the safety check.
+                    final settings? => AgentSettingsPill(
+                      settings: settings,
+                      onPressed: _openAgentSettings,
+                    ),
+                    null => null,
+                  },
+                ),
               ),
             ),
           ),
@@ -1097,6 +1112,34 @@ class _SessionPageState extends State<SessionPage> {
           ),
       ],
     );
+  }
+}
+
+/// The widget [build] makes, made again only when [inputs] are no longer
+/// equal to those it was made from; else the same widget, which Flutter
+/// skips. [build] reads nothing but [inputs] and callbacks that read the
+/// page when called: no inherited widget, which would not rebuild it.
+class _Kept extends StatefulWidget {
+  const _Kept({required this.inputs, required this.build});
+
+  final Object? inputs;
+  final Widget Function() build;
+
+  @override
+  State<_Kept> createState() => _KeptState();
+}
+
+class _KeptState extends State<_Kept> {
+  late Object? _inputs = widget.inputs;
+  late Widget _child = widget.build();
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.inputs != _inputs) {
+      _inputs = widget.inputs;
+      _child = widget.build();
+    }
+    return _child;
   }
 }
 

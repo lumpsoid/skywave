@@ -113,6 +113,12 @@ class TimelineViewState extends State<TimelineView> {
   /// Where the query matches, by row key, of the search as last sent.
   Map<String, TimelineHit> _hits = const {};
 
+  /// The widget each row in view was last built as, by key, with what it was
+  /// built from. A row built again from the same gets the same widget, which
+  /// Flutter skips: a change rebuilds only the rows it touched, not every row
+  /// in view.
+  final _built = <String, _Built>{};
+
   bool _following = true;
 
   /// A row (and maybe its current match line) to bring into view, kept
@@ -183,6 +189,7 @@ class TimelineViewState extends State<TimelineView> {
     super.didUpdateWidget(oldWidget);
     final rows = widget.rows ?? const <TimelineRow>[];
     final session = widget.sessionId != oldWidget.sessionId;
+    if (session || !identical(widget.links, oldWidget.links)) _built.clear();
     // Each change is a new list (TimelineRows): no row is compared.
     if (session || !identical(rows, _rows)) _rowsChanged(rows, session);
     if (!identical(widget.search, oldWidget.search)) {
@@ -215,6 +222,8 @@ class TimelineViewState extends State<TimelineView> {
       ];
       if (held.isNotEmpty) _held = held;
     }
+    // What scrolled out of view is built afresh if it comes back.
+    _built.removeWhere((key, _) => !_slots.containsKey(key));
     _takeRows(rows);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -525,12 +534,29 @@ class TimelineViewState extends State<TimelineView> {
                         itemBuilder: (context, i) {
                           final row = rows[rows.length - 1 - i];
                           final current = row.key == currentKey;
+                          final from = (
+                            row: row,
+                            note: note != null && note.key == row.key
+                                ? note.text
+                                : null,
+                            hit: _hits[row.key],
+                            current: current,
+                            currentLine: current ? search?.currentLine : null,
+                            highlight: row.key == widget.highlight,
+                          );
+                          if (_built[row.key] case final built?
+                              when built.isFrom(from)) {
+                            return built.slot;
+                          }
+                          // The callbacks read the widget when called, so a
+                          // row kept from an earlier build calls the current
+                          // ones.
                           final tile = RowTile(
                             sessionId: widget.sessionId,
                             row: row,
-                            sendSession: widget.sendSession,
-                            onSubagent: widget.onSubagent,
-                            onCrop: widget.onCrop,
+                            sendSession: (intent) => widget.sendSession(intent),
+                            onSubagent: (call) => widget.onSubagent(call),
+                            onCrop: (target) => widget.onCrop(target),
                             onRead: () => widget.onRead(row.key),
                             links: widget.links,
                             onRecreate: () => widget.sendSession(
@@ -538,23 +564,23 @@ class TimelineViewState extends State<TimelineView> {
                                 sessionId: widget.sessionId,
                               ),
                             ),
-                            note: note != null && note.key == row.key
-                                ? note.text
-                                : null,
-                            hit: _hits[row.key],
+                            note: from.note,
+                            hit: from.hit,
                             current: current,
-                            currentLine: current ? search?.currentLine : null,
+                            currentLine: from.currentLine,
                             currentLineKey: current ? _lineKey : null,
                           );
-                          return _Slot(
+                          final slot = _Slot(
                             key: ValueKey(row.key),
                             rowKey: row.key,
                             slots: _slots,
                             heights: _heights,
-                            child: row.key == widget.highlight
+                            child: from.highlight
                                 ? _Highlight(child: tile)
                                 : tile,
                           );
+                          _built[row.key] = _Built(from, slot);
+                          return slot;
                         },
                       ),
                     ),
@@ -711,6 +737,35 @@ class _Heights {
       _knownCount[i] += count;
     }
   }
+}
+
+/// What a row in view was built from.
+typedef _From = ({
+  TimelineRow row,
+  String? note,
+  TimelineHit? hit,
+  bool current,
+  int? currentLine,
+  bool highlight,
+});
+
+/// A row's widget and what it was built from.
+class _Built {
+  _Built(this.from, this.slot);
+
+  final _From from;
+  final Widget slot;
+
+  /// Whether [other] would build the same widget: the same row, as Rust
+  /// sent it (an unchanged row keeps its object, TimelineRows), and the same
+  /// marks on it.
+  bool isFrom(_From other) =>
+      identical(from.row, other.row) &&
+      from.note == other.note &&
+      from.hit == other.hit &&
+      from.current == other.current &&
+      from.currentLine == other.currentLine &&
+      from.highlight == other.highlight;
 }
 
 /// A row highlighted for an ask: a warning tint under it and an edge over

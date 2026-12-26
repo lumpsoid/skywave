@@ -2259,6 +2259,16 @@ replaces most of D24; each says how.
   serializing, now with the row diff, 0.07 / 1.0 and 2.5 / 13.6 ms (was
   0.12 and 2.6 on the machine). Building the screen is now the cost that
   grows, on the worker.
+  The frame's floor went 2026-12-26 (d65512). It was not the rows: the
+  page rebuilt whole for each `SessionShown`, which the hub sends with
+  every change of the rows, mostly equal, and each rebuild built every row
+  in view again. Dart now skips a page equal to the last, builds the
+  composer again only when its fields change, and keeps a row's widget
+  while the patch keeps its object. On the OnePlus 6 in profile mode,
+  semantics off, a frame per event is 6.8 to 8.0 ms at the p50 at 500 and
+  2,000 events and 7.2 to 15.3 at 10,000 over three runs (was 16.1, 16.8
+  and 29.7); the earlier 25 to 28 ms counted the semantics pass that
+  `testWidgets` turns on.
 - **Ordering.** rinf orders signals only within a type, so:
   - `DraftEdited` names the `draft_rev` its composer was filled at; an edit
     on an older revision changes nothing. This stops a late keystroke from

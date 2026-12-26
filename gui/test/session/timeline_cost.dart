@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -140,6 +142,94 @@ List<TimelineRow> probeRows(int events) => [
           ),
 ];
 
+/// What [ProbeScreens.next] sends.
+enum ProbeSends {
+  /// The rows' patch, then the page, as the hub does.
+  both,
+
+  /// The rows' patch alone.
+  rows,
+
+  /// The same page again, alone.
+  samePage,
+
+  /// The page with its header's title changed, alone.
+  changedPage,
+}
+
+/// The session page over the rows of the hub's session probe, sent a new
+/// screen per event as the hub sends it.
+class ProbeScreens {
+  ProbeScreens._(this._sent, this._rows);
+
+  /// Pumps the rows of [events] events of the hub's session probe.
+  static Future<ProbeScreens> pump(WidgetTester tester, int events) async {
+    final rows = probeRows(events);
+    return ProbeScreens._(await pumpRows(tester, rows), rows);
+  }
+
+  final RowsSent _sent;
+  final List<TimelineRow> _rows;
+
+  /// The changes of the newest row sent so far.
+  int step = 0;
+
+  /// The changes of the page's title sent so far.
+  int _titles = 0;
+
+  int get count => _rows.length;
+
+  /// Changes the newest row and sends what the hub sends for it: the rows'
+  /// patch, then the rest of the page (D72), and pumps the frame that draws
+  /// them. Times decoding the bytes, taking both (the listeners, up to their
+  /// `setState`), and the frame's own work. [sends] picks one of the two
+  /// signals alone, to tell their frames apart.
+  Future<({int patchBytes, int pageBytes, int decode, int take, int draw})>
+  next(WidgetTester tester, {ProbeSends sends = ProbeSends.both}) async {
+    final withRows = switch (sends) {
+      ProbeSends.both || ProbeSends.rows => true,
+      ProbeSends.samePage || ProbeSends.changedPage => false,
+    };
+    final withPage = sends != ProbeSends.rows;
+    if (withRows) {
+      final n = count - 1;
+      _sent.session.rows = [..._rows.take(n), row('s:$n', 'row $n · $step')];
+      step++;
+    }
+    if (sends == ProbeSends.changedPage) {
+      _sent.session.frame = frameWith(title: 'work · ${_titles++}');
+    }
+    final patch = withRows
+        ? _sent.session.rowsUpdate()!.bincodeSerialize()
+        : Uint8List(0);
+    final page = withPage
+        ? _sent.session.page().bincodeSerialize()
+        : Uint8List(0);
+    final decodeWatch = Stopwatch()..start();
+    final rowsShown = withRows ? TimelineShown.bincodeDeserialize(patch) : null;
+    final pageShown = withPage ? SessionShown.bincodeDeserialize(page) : null;
+    decodeWatch.stop();
+    final takeWatch = Stopwatch()..start();
+    if (rowsShown != null) _sent.session.sendRows(rowsShown);
+    if (pageShown != null) _sent.session.send(pageShown);
+    takeWatch.stop();
+    // The frame's own work: from its first callback to its last, both run on
+    // the UI thread, so waiting for the vsync is left out.
+    final drawWatch = Stopwatch();
+    SchedulerBinding.instance
+      ..scheduleFrameCallback((_) => drawWatch.start())
+      ..addPostFrameCallback((_) => drawWatch.stop());
+    await tester.pump();
+    return (
+      patchBytes: patch.length,
+      pageBytes: page.length,
+      decode: decodeWatch.elapsedMicroseconds,
+      take: takeWatch.elapsedMicroseconds,
+      draw: drawWatch.elapsedMicroseconds,
+    );
+  }
+}
+
 /// Pumps the rows of [events] events of the hub's session probe, then changes
 /// the newest row 20 times, as the hub does once per event, and sends what the
 /// hub sends for each: the rows' patch, then the rest of the page (D72). Times
@@ -149,45 +239,23 @@ List<TimelineRow> probeRows(int events) => [
 /// three times. Nothing is asserted about the times: they depend on the
 /// machine.
 Future<void> measureDecodeAndDraw(WidgetTester tester, int events) async {
-  final rows = probeRows(events);
-  final count = rows.length;
-  final sent = await pumpRows(tester, rows);
+  final screens = await ProbeScreens.pump(tester, events);
+  final count = screens.count;
   final decode = <int>[];
   final take = <int>[];
   final draw = <int>[];
   var patchBytes = 0;
   var pageBytes = 0;
   for (var step = 0; step < 20; step++) {
-    sent.session.rows = [
-      ...rows.take(count - 1),
-      row('s:${count - 1}', 'row ${count - 1} · $step'),
-    ];
-    final patch = sent.session.rowsUpdate()!.bincodeSerialize();
-    final page = sent.session.page().bincodeSerialize();
-    patchBytes = patch.length;
-    pageBytes = page.length;
-    final decodeWatch = Stopwatch()..start();
-    final rowsShown = TimelineShown.bincodeDeserialize(patch);
-    final pageShown = SessionShown.bincodeDeserialize(page);
-    decodeWatch.stop();
-    final takeWatch = Stopwatch()..start();
-    sent.session
-      ..sendRows(rowsShown)
-      ..send(pageShown);
-    takeWatch.stop();
-    // The frame's own work: from its first callback to its last, both run on
-    // the UI thread, so waiting for the vsync is left out.
-    final drawWatch = Stopwatch();
-    SchedulerBinding.instance
-      ..scheduleFrameCallback((_) => drawWatch.start())
-      ..addPostFrameCallback((_) => drawWatch.stop());
-    await tester.pump();
-    decode.add(decodeWatch.elapsedMicroseconds);
-    take.add(takeWatch.elapsedMicroseconds);
-    draw.add(drawWatch.elapsedMicroseconds);
+    final times = await screens.next(tester);
+    patchBytes = times.patchBytes;
+    pageBytes = times.pageBytes;
+    decode.add(times.decode);
+    take.add(times.take);
+    draw.add(times.draw);
   }
   expect(
-    find.text('row ${count - 1} · 19'),
+    find.text('row ${count - 1} · ${screens.step - 1}'),
     findsOneWidget,
     reason: 'the last screen was drawn',
   );
@@ -209,35 +277,55 @@ Future<void> measureDecodeAndDraw(WidgetTester tester, int events) async {
   );
 }
 
+/// [count] rows in the scrollbar test's mix: every third one tall, with 4 to
+/// 10 lines of detail, the rest one line.
+List<TimelineRow> scrollRows(int count) => [
+  for (var i = 0; i < count; i++)
+    i % 3 == 0 ? detailed(i, count: 4 + i % 7) : row('s:$i', 'row $i'),
+];
+
 /// Pumps [count] rows in the scrollbar test's mix, then scrolls them from the
-/// newest end toward the oldest: 150 steps of 400 px, one frame each. Prints a
-/// summary of the frame times, then times one call of the list's extent
-/// estimate. Nothing is asserted about the times: they depend on the machine.
-Future<void> measureScroll(WidgetTester tester, int count) async {
-  await pumpRows(tester, [
-    for (var i = 0; i < count; i++)
-      i % 3 == 0 ? detailed(i, count: 4 + i % 7) : row('s:$i', 'row $i'),
-  ]);
+/// newest end toward the oldest: 150 steps of [step] px, one frame each. Prints a
+/// summary of the frame times, each two ways: the pump's wall time, which on a
+/// device waits for the vsync, and the frame's own work on the UI thread. Then
+/// times one call of the list's extent estimate. Nothing is asserted about the
+/// times: they depend on the machine.
+Future<void> measureScroll(
+  WidgetTester tester,
+  int count, {
+  double step = 400,
+}) async {
+  await pumpRows(tester, scrollRows(count));
   final position = tester.state<ScrollableState>(listScrollable()).position;
   final start = scrolled(tester);
   final micros = <int>[];
-  for (var step = 0; step < 150; step++) {
+  final work = <int>[];
+  for (var frame = 0; frame < 150; frame++) {
     final watch = Stopwatch()..start();
-    position.jumpTo(position.pixels + 400);
+    final workWatch = Stopwatch();
+    SchedulerBinding.instance
+      ..scheduleFrameCallback((_) => workWatch.start())
+      ..addPostFrameCallback((_) => workWatch.stop());
+    position.jumpTo(position.pixels + step);
     await tester.pump();
     watch.stop();
     micros.add(watch.elapsedMicroseconds);
+    work.add(workWatch.elapsedMicroseconds);
   }
   expect(scrolled(tester), greaterThan(start), reason: 'the scroll moved');
 
   // The first 5 frames are warm-up, dropped before the percentiles.
-  final timed = micros.sublist(5)..sort();
-  int nearestRank(double p) => timed[(timed.length * p).ceil() - 1];
-  final mean = timed.reduce((a, b) => a + b) ~/ timed.length;
+  String summary(List<int> all) {
+    final timed = all.sublist(5)..sort();
+    int nearestRank(double p) => timed[(timed.length * p).ceil() - 1];
+    final mean = timed.reduce((a, b) => a + b) ~/ timed.length;
+    return 'mean=$meanµs p50=${nearestRank(0.5)}µs p90=${nearestRank(0.9)}µs '
+        'max=${timed.last}µs';
+  }
+
   debugPrint(
-    'estimate cost: rows=$count frames=${timed.length} (5 warm-up dropped) '
-    'mean=$meanµs p50=${nearestRank(0.5)}µs p90=${nearestRank(0.9)}µs '
-    'max=${timed.last}µs',
+    'estimate cost: rows=$count step=${step.round()}px frames=${micros.length - 5} '
+    '(5 warm-up dropped) pump ${summary(micros)}; work ${summary(work)}',
   );
 
   // The list's own delegate, whose estimate runs on every sliver layout, timed

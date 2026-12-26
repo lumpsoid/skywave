@@ -502,6 +502,44 @@ void main() {
     expect(tester.getTopLeft(find.text('mine')), where);
   });
 
+  testWidgets('a change rebuilds the rows it touched, and an equal page '
+      'nothing', (tester) async {
+    final timeline = [for (var i = 0; i < 5; i++) row('s:$i', 'row $i')];
+    final session = await pumpSession(
+      tester,
+      sessionId: 's1',
+      timeline: timeline,
+    );
+    RowTile tileOf(String text) => tester.widget<RowTile>(
+      find.ancestor(of: find.text(text), matching: find.byType(RowTile)),
+    );
+    final kept = tileOf('row 1');
+    final composer = tester.widget<Composer>(find.byType(Composer));
+
+    // Rust sends the page with every change of the rows, equal mostly.
+    session.show(rows: [...timeline.take(4), row('s:4', 'row 4 changed')]);
+    await tester.pump();
+
+    expect(find.text('row 4 changed'), findsOneWidget);
+    expect(identical(tileOf('row 1'), kept), isTrue);
+    expect(identical(tester.widget(find.byType(Composer)), composer), isTrue);
+
+    // A change of the page leaves the rows, and the composer unless it is
+    // the composer's.
+    session.show(now: nowWith(usageLabel: '12k tokens'));
+    await tester.pump();
+
+    expect(find.textContaining('12k tokens'), findsOneWidget);
+    expect(identical(tileOf('row 1'), kept), isTrue);
+    expect(identical(tester.widget(find.byType(Composer)), composer), isTrue);
+
+    session.show(composer: composerWith(text: 'next', rev: 2));
+    await tester.pump();
+
+    expect(identical(tileOf('row 1'), kept), isTrue);
+    expect(identical(tester.widget(find.byType(Composer)), composer), isFalse);
+  });
+
   testWidgets('rows in view leaving while scrolled back lay out cleanly', (
     tester,
   ) async {

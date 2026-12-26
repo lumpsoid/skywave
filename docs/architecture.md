@@ -2320,8 +2320,12 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   `Open` again and got its `Reset` (`gui/lib/session/timeline_rows.dart`).
   The hub sends it before the `SessionShown` of the same answer, and rinf
   posts every signal to one Dart port in order, so the row a `row_effect`
-  names is there first. Its intents stay on `SessionIntent`: `ExpandItem`,
-  `CollapseItem` and `UnfoldSteps`, and a row's core actions (`DownloadItem`,
+  names is there first. Dart redraws only what changed: a `SessionShown`
+  equal to the last is not taken again, the composer is built again only
+  when its own fields change, and a row the patch left in place keeps its
+  object and so its widget (`timeline_view.dart`), so an event redraws the
+  rows it changed and not every row in view. Its intents stay on
+  `SessionIntent`: `ExpandItem`, `CollapseItem` and `UnfoldSteps`, and a row's core actions (`DownloadItem`,
   `DownloadBlob`, `DeleteBlob`, `Discard`, `ResendReplacing`,
   `SafetyCheckFeedback`, `TrustCommand`), each refused unless the last
   screen's rows offer it, and the two that write what the composer owns:
