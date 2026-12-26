@@ -19,7 +19,9 @@ use crate::conversations::Conversations;
 use crate::engine::search::Query;
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
-use crate::model::{BlobLease, BlobPolicy, LinkFacts, ServerAddresses, WorktreeSession};
+use crate::model::{
+    BlobLease, BlobPolicy, ChangeCount, LinkFacts, ServerAddresses, WorktreeSession,
+};
 use crate::pairing::PairUri;
 use crate::seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
 use crate::session_search::{SearchStep, SessionSearch};
@@ -133,6 +135,9 @@ pub(crate) struct State {
     last_lease: u64,
     /// Bumped for every change: [`Core::changes`].
     pub(crate) version: u64,
+    /// Bumped with `version` by a change that only moved a running
+    /// download's count of bytes: [`Core::change_count`].
+    pub(crate) progress: u64,
 }
 
 impl Core {
@@ -542,6 +547,15 @@ impl Core {
         lock(&self.shared.state).version
     }
 
+    /// [`changes`](Core::changes), with how many of them only moved a
+    /// running download's count of bytes, read at once. A head that redraws
+    /// as the replica changes can show a download's progress less often
+    /// than anything else ([`ChangeCount::since`]).
+    pub fn change_count(&self) -> ChangeCount {
+        let state = lock(&self.shared.state);
+        ChangeCount::new(state.version, state.progress)
+    }
+
     /// The screen the replica's own navigation shows (`Route`, `Action::Back`),
     /// as of now. For a head that navigates with [`Action`]s and reads it
     /// again when [`changes`](Core::changes) moved.
@@ -670,6 +684,7 @@ impl Shared {
                 leases: HashMap::new(),
                 last_lease: 0,
                 version: 0,
+                progress: 0,
             }),
             requests: sinks.requests,
             owner: sinks.owner,

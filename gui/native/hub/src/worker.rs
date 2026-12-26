@@ -11,6 +11,7 @@
 //! - [`stay_connected`]: when Dart is asked for the background service.
 //! - [`alerts`]: the system notifications each change to the replica asks for.
 //! - [`follow`]: which other pages a request changes.
+//! - [`progress`]: how often a download's count shows.
 //! - [`forward`]: a page's Dart channel into the worker's queue.
 //! - [`thread`]: the thread and its queue.
 
@@ -26,6 +27,7 @@ mod notifications;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
+mod progress;
 mod search;
 mod server_addresses;
 mod session;
@@ -67,8 +69,12 @@ use skywave_pages::pages::usage_limits::UsageLimitsPage;
 use skywave_pages::pages::workdir::WorkdirPage;
 use skywave_pages::pages::worktrees::WorktreesPage;
 use skywave_pages::preferences::Preferences;
-use skywave_replica::{Action, Core, OwnerRequest, PageAnswer, SessionId, SyncInbox, SyncReport};
+use skywave_replica::{
+    Action, ChangeCount, ChangedSince, Core, OwnerRequest, PageAnswer, SessionId, SyncInbox,
+    SyncReport,
+};
 
+use self::progress::ProgressFloor;
 use crate::signals::{
     AlertShown, ApprovalsIntent, ApprovalsShown, BackgroundServiceShown, Booted, CropIntent,
     CropShown, LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent,
@@ -272,7 +278,10 @@ pub(crate) struct Worker {
     /// The core's count of changes when the alerts and the pages that follow
     /// a change last looked; `None` before the first request, so that the
     /// first looks at the replica as it opened.
-    seen_changes: Option<u64>,
+    seen_changes: Option<ChangeCount>,
+    /// When the pages that show a download's count look again for that
+    /// alone.
+    progress: ProgressFloor,
     clock: WallClock,
     /// Whether the app is on screen. Off it the system may kill the app at
     /// any time, so nothing may wait to be saved.
@@ -287,6 +296,7 @@ impl Worker {
             inbox: SyncInbox::new(&core),
             alerts: Alerts::default(),
             seen_changes: None,
+            progress: ProgressFloor::default(),
             shared: Shared { core, preferences },
             pages: Pages::new(),
             clock,
@@ -462,12 +472,20 @@ impl Worker {
         // Read before the follows: a page that follows the change by asking
         // for more, as the workdir's for a file's content or the session's
         // for a download, is found at the next request.
-        let changes = shared.core.changes();
-        let changed = self.seen_changes != Some(changes);
-        self.seen_changes = Some(changes);
+        let count = shared.core.change_count();
+        let since = self
+            .seen_changes
+            .map_or(ChangedSince::More, |seen| count.since(seen));
+        self.seen_changes = Some(count);
+        let changed = since == ChangedSince::More;
         if changed {
             followers.replica_changed();
             follow::changed(shared, pages, now);
+        }
+        // Only downloads' counts moved: the pages that show them look, at
+        // most once a second, and nothing else follows.
+        if self.progress.after(since, now) {
+            followers.download_progress();
         }
         outs.extend(follow::refresh(followers, shared, pages, clock));
         if changed {
@@ -477,10 +495,11 @@ impl Worker {
     }
 
     /// When something is due without input at or after `now`, for
-    /// [`Request::Wake`]: a draft whose typing paused, or a read mark. `None`
-    /// while nothing waits.
+    /// [`Request::Wake`]: a draft whose typing paused, a read mark, or a
+    /// download's count the pages have not shown. `None` while nothing waits.
     pub(crate) fn next_wake(&self, now: Instant) -> Option<Instant> {
-        session::next_wake(&self.shared, &self.pages.session, now)
+        let session = session::next_wake(&self.shared, &self.pages.session, now);
+        session.into_iter().chain(self.progress.next_wake()).min()
     }
 
     /// Work to do while nothing is queued: [`Request::SearchStep`] while the
@@ -1060,6 +1079,291 @@ pub(crate) mod tests {
         let written = synced.blob(write(&available));
         assert_eq!(written, BlobAnswer::Written(Ok(())));
         assert_eq!(status(), available);
+    }
+
+    thread_local! {
+        static AHEAD: Cell<i64> = const { Cell::new(0) };
+    }
+
+    /// The system's clock, `AHEAD` seconds ahead: the session list says how
+    /// long ago each session was active by it, so a list that looks again
+    /// after the clock moved shows something new.
+    const MOVABLE: WallClock = WallClock(|| {
+        let now = WallClock::WALL.read().run(Ok::<_, ClockError>);
+        now.map(|now| now + AHEAD.get()).map_err(|_| ClockError)
+    });
+
+    /// An online worker whose one session's tool result is a blob being
+    /// downloaded, its first count written, and the download's lease.
+    struct Downloading {
+        synced: Synced,
+        session: SessionId,
+        id: BlobId,
+        lease: skywave_replica::BlobLease,
+    }
+
+    impl Downloading {
+        fn new() -> Downloading {
+            AHEAD.set(0);
+            let mut synced = Synced::new();
+            synced.worker = synced.replica.worker(MOVABLE);
+            synced.report(LinkReport::Hello(hello()));
+            synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
+            let session = SessionId::new();
+            let id = BlobId::new();
+            let call = skywave_replica::CallId::new();
+            let event = |kind| Event {
+                session_id: session,
+                at: chrono::Utc::now(),
+                command_id: None,
+                context: ContextId::first_of(session),
+                kind,
+            };
+            let message = || EventKind::AgentMessage {
+                parent: None,
+                text: "I run the tests.".into(),
+                full: None,
+            };
+            synced.report(LinkReport::Batch(EventBatch {
+                from: Seq(1),
+                events: vec![
+                    event(EventKind::SessionCreated {
+                        workdir: "/srv/b".into(),
+                        context_name: "start".into(),
+                        from: None,
+                        worktree: None,
+                    }),
+                    event(message()),
+                    event(EventKind::ToolCall(skywave_proto::ToolCall {
+                        call: Some(call),
+                        parent: None,
+                        name: "Bash".into(),
+                        display: skywave_proto::ToolDisplay {
+                            kind: skywave_proto::ToolKind::Shell,
+                            title: "cargo test".into(),
+                            detail: None,
+                            body: None,
+                        },
+                        input: None,
+                    })),
+                    event(EventKind::ToolResult(ToolResult {
+                        call: Some(call),
+                        is_error: false,
+                        status: Some("exit 0".into()),
+                        preview: "test result: ok".into(),
+                        lines: 1,
+                        output: Some(Full::Blob(BlobRef {
+                            id,
+                            size: 10_000,
+                            sha256: ContentHash::of(b"log"),
+                        })),
+                    })),
+                    event(message()),
+                ],
+            }));
+            let lease = match synced.blob(BlobAsk::Open(id)) {
+                BlobAnswer::Opened(Ok(Some(opened))) => opened.lease,
+                other => panic!("expected the blob, got {other:?}"),
+            };
+            let mut downloading = Downloading {
+                synced,
+                session,
+                id,
+                lease,
+            };
+            downloading.write(BlobStatus::Downloading {
+                got: 1_000,
+                path: "/blobs/it.part".into(),
+            });
+            downloading
+        }
+
+        /// Opens the session page with the result's row expanded, so its
+        /// label shows the download's count.
+        fn open_session(&mut self) {
+            let session_id = self.session.0.to_string();
+            let worker = &mut self.synced.worker;
+            worker.answer(Request::Session(SessionIntent::Open {
+                epoch: 0,
+                visit: 1,
+                session_id: session_id.clone(),
+                subagent: None,
+                hit: None,
+            }));
+            // The call is event 3: it keys its turn's steps and its row.
+            worker.answer(Request::Session(SessionIntent::UnfoldSteps {
+                session_id: session_id.clone(),
+                key: "g:3".into(),
+                unfold: true,
+            }));
+            let outs = worker.answer(Request::Session(SessionIntent::ExpandItem {
+                session_id,
+                key: "s:3".into(),
+            }));
+            assert!(shows_session(&outs), "the row expands: {outs:?}");
+        }
+
+        fn open_list(&mut self) {
+            let open = SessionsIntent::Open { epoch: 0, visit: 1 };
+            self.synced.worker.answer(Request::Sessions(open));
+        }
+
+        /// The download writes `status`, through the worker: what it sends.
+        fn write(&mut self, status: BlobStatus) -> Vec<Out> {
+            self.synced.requests.try_iter().for_each(drop);
+            let report = SyncReport::Blob {
+                replica: 1,
+                number: 7,
+                ask: BlobAsk::Write {
+                    id: self.id,
+                    lease: self.lease,
+                    status,
+                },
+            };
+            let outs = self.synced.worker.answer(Request::Sync(report));
+            let written = self.synced.requests.try_iter().any(|request| {
+                matches!(
+                    request,
+                    CoreRequest::Blob {
+                        number: 7,
+                        answer: BlobAnswer::Written(Ok(())),
+                    }
+                )
+            });
+            assert!(written, "the write is answered");
+            without_alerts(outs)
+        }
+
+        /// The download's next count, `got` bytes.
+        fn progress(&mut self, got: u64) -> Vec<Out> {
+            self.write(BlobStatus::Downloading {
+                got,
+                path: "/blobs/it.part".into(),
+            })
+        }
+    }
+
+    fn shows_session(outs: &[Out]) -> bool {
+        outs.iter()
+            .any(|out| matches!(out, Out::Session(_) | Out::Timeline(_)))
+    }
+
+    fn shows_list(outs: &[Out]) -> bool {
+        outs.iter().any(|out| matches!(out, Out::Sessions(_)))
+    }
+
+    /// The rows' text Dart is sent, the download's label among it.
+    fn timeline_text(outs: &[Out]) -> String {
+        outs.iter()
+            .filter(|out| matches!(out, Out::Timeline(_)))
+            .map(|out| format!("{out:?}"))
+            .collect()
+    }
+
+    /// The pages that don't show a download's count don't look again when
+    /// only counts moved, though the session list would show something new.
+    #[test]
+    fn a_count_alone_moves_no_page_that_does_not_show_it() {
+        let mut downloading = Downloading::new();
+        downloading.open_list();
+        let worker = &mut downloading.synced.worker;
+        for open in [
+            Request::Approvals(ApprovalsIntent::Open { epoch: 0, visit: 1 }),
+            Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }),
+            Request::Settings(SettingsIntent::Open { epoch: 0, visit: 1 }),
+            Request::Storage(StorageIntent::Open { epoch: 0, visit: 1 }),
+            Request::Usage(UsageIntent::Open { epoch: 0, visit: 1 }),
+        ] {
+            worker.answer(open);
+        }
+        AHEAD.set(3 * 3_600);
+
+        for got in [2_000, 3_000] {
+            assert_eq!(downloading.progress(got), []);
+        }
+        let wake = downloading.synced.worker.next_wake(Instant::now());
+        assert_eq!(
+            downloading
+                .synced
+                .worker
+                .answer(Request::Wake(wake.unwrap())),
+            []
+        );
+
+        // A minute passing has the list look again: it shows the new age.
+        let outs = downloading.synced.worker.answer(Request::Tick);
+        assert!(shows_list(&outs), "{outs:?}");
+    }
+
+    /// The session page shows the count at most once a second: one that
+    /// comes sooner waits for the wake the worker asks for.
+    #[test]
+    fn a_count_shows_on_the_session_page_at_most_once_a_second() {
+        let mut downloading = Downloading::new();
+        downloading.open_session();
+        let early = downloading.progress(2_000);
+        assert!(
+            !shows_session(&early),
+            "within a second of the start: {early:?}"
+        );
+
+        let worker = &mut downloading.synced.worker;
+        let wake = worker.next_wake(Instant::now()).expect("the count waits");
+        let outs = worker.answer(Request::Wake(wake));
+        assert!(timeline_text(&outs).contains("(20%)"), "{outs:?}");
+        assert_eq!(worker.next_wake(wake), None, "nothing waits");
+
+        // The floor counts from the wake.
+        let soon = downloading.progress(3_000);
+        assert!(!shows_session(&soon), "{soon:?}");
+        let worker = &mut downloading.synced.worker;
+        let next = worker.next_wake(wake).expect("the count waits");
+        assert_eq!(next, wake + progress::SHOWN_EVERY);
+        let outs = worker.answer(Request::Wake(next));
+        assert!(timeline_text(&outs).contains("(30%)"), "{outs:?}");
+    }
+
+    /// A download that pauses, fails or ends changes more than its count:
+    /// every page looks at once, inside the second too.
+    #[test]
+    fn a_download_that_changes_kind_moves_every_page_at_once() {
+        type Change = fn(&mut Downloading) -> Vec<Out>;
+        let changes: [(&str, Change); 4] = [
+            ("disk full", |d| {
+                let full = SyncReport::BlobQueue(BlobQueueChange::DiskFull(true));
+                without_alerts(d.synced.worker.answer(Request::Sync(full)))
+            }),
+            ("stopped", |d| {
+                let stopped = SyncReport::BlobQueue(BlobQueueChange::Stopped(d.id));
+                without_alerts(d.synced.worker.answer(Request::Sync(stopped)))
+            }),
+            ("failed", |d| {
+                d.write(BlobStatus::Failed {
+                    reason: "gone".into(),
+                })
+            }),
+            ("done", |d| {
+                d.write(BlobStatus::Available {
+                    path: "/blobs/it".into(),
+                })
+            }),
+        ];
+        for (name, change) in changes {
+            let mut downloading = Downloading::new();
+            downloading.open_list();
+            downloading.open_session();
+            // Inside the second after a count showed.
+            downloading.progress(2_000);
+            let worker = &mut downloading.synced.worker;
+            let wake = worker.next_wake(Instant::now()).unwrap();
+            worker.answer(Request::Wake(wake));
+            // The list shows a new age only if it looks again.
+            AHEAD.set(3 * 3_600);
+
+            let outs = change(&mut downloading);
+            assert!(shows_session(&outs), "{name}: {outs:?}");
+            assert!(shows_list(&outs), "{name}: {outs:?}");
+        }
     }
 
     #[test]

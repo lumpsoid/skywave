@@ -6,12 +6,14 @@
 //! ```
 //!
 //! Every `PROGRESS_EVERY` (250 ms) a running download writes
-//! `Downloading { got }` through [`BlobAsk::Write`]. The worker writes it,
-//! finds the replica changed and refreshes every open page that shows it.
-//! This drives the real [`Worker::answer`](super::Worker::answer) with those
-//! reports over a replica like the real one's (300 other sessions, one long
-//! one open), and times each report until its signals are serialized as
-//! rinf does, which the worker thread also pays before Dart decodes them.
+//! `Downloading { got }` through [`BlobAsk::Write`]. The worker writes it;
+//! the pages that show the download's count look again at most once a second
+//! (perf-19), at the wake the worker asks for. This drives the real
+//! [`Worker::answer`](super::Worker::answer) with those reports and wakes,
+//! a second at a time, over a replica like the real one's (300 other
+//! sessions, one long one open), and times each until its signals are
+//! serialized as rinf does, which the worker thread also pays before Dart
+//! decodes them.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -145,40 +147,55 @@ fn measure(length: usize, open: Open) {
         .collect();
 
     for running in DOWNLOADS {
-        let (mut times, mut sizes) = (Vec::new(), Vec::new());
+        let (mut reports, mut wakes, mut seconds) = (Vec::new(), Vec::new(), Vec::new());
         let mut signals = String::new();
+        // A second at a time: each download's reports, back to back as the
+        // worker takes them from its queue, then the wake the worker asks
+        // for, at the instant it names (perf-19: a count alone shows at most
+        // once a second).
         for _ in 0..ROUNDS {
-            for download in &mut downloads[..running] {
-                let report = Request::Sync(SyncReport::Blob {
-                    replica: 1,
-                    number: download.number as u64,
-                    ask: download.next(),
-                });
-                let started = Instant::now();
-                let outs = synced.worker.answer(report);
-                let sent: Vec<(&str, usize)> = outs.iter().map(serialized).collect();
-                times.push(started.elapsed());
-                sizes.push(sent.iter().map(|(_, size)| size).sum::<usize>());
-                signals = sent
-                    .iter()
-                    .map(|(name, _)| *name)
-                    .collect::<Vec<_>>()
-                    .join("+");
-                answered(&synced, download.number);
+            let mut second = Duration::ZERO;
+            for _ in 0..REPORTS_A_SECOND {
+                for download in &mut downloads[..running] {
+                    let report = Request::Sync(SyncReport::Blob {
+                        replica: 1,
+                        number: download.number as u64,
+                        ask: download.next(),
+                    });
+                    let (took, sent) = timed(&mut synced, report);
+                    reports.push(took);
+                    second += took;
+                    if !sent.is_empty() {
+                        signals = sent;
+                    }
+                    answered(&synced, download.number);
+                }
             }
+            if let Some(due) = synced.worker.next_wake(Instant::now()) {
+                let (took, sent) = timed(&mut synced, Request::Wake(due));
+                wakes.push(took);
+                second += took;
+                if !sent.is_empty() {
+                    signals = sent;
+                }
+            }
+            seconds.push(second);
         }
         assert!(
             !open.session() || signals.contains("Timeline"),
             "the session page shows the download's label"
         );
-        let mean = times.iter().sum::<Duration>() / times.len() as u32;
-        let busy = mean.as_secs_f64() * (REPORTS_A_SECOND * running) as f64 * 100.0;
-        sizes.sort_unstable();
+        let mean = seconds.iter().sum::<Duration>() / seconds.len() as u32;
+        let busy = mean.as_secs_f64() * 100.0;
         println!(
             "{length:>6} events, {open:<7?} open, {running} downloads: per report {}, \
-             {} B sent (p50) as {}; worker busy {busy:.1}% of each second",
-            figures(&mut times),
-            sizes[sizes.len() / 2],
+             per wake {}; sends {}; worker busy {busy:.1}% of each second",
+            figures(&mut reports),
+            if wakes.is_empty() {
+                "none".to_owned()
+            } else {
+                figures(&mut wakes)
+            },
             if signals.is_empty() {
                 "nothing"
             } else {
@@ -186,6 +203,21 @@ fn measure(length: usize, open: Open) {
             },
         );
     }
+}
+
+/// Answers `request`, timed until its signals are serialized as rinf does:
+/// the time, and the signals it sent with their sizes.
+fn timed(synced: &mut Synced, request: Request) -> (Duration, String) {
+    let started = Instant::now();
+    let outs = synced.worker.answer(request);
+    let sent: Vec<(&str, usize)> = outs.iter().map(serialized).collect();
+    let took = started.elapsed();
+    let names = sent
+        .iter()
+        .map(|(name, size)| format!("{name} {size} B"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    (took, names)
 }
 
 /// One running download and the count it reports next.

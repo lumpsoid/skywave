@@ -440,7 +440,7 @@ mod tests {
     use crate::client::{Core, lock};
     use crate::identity::PairedCredentials;
     use crate::model::{AttachmentRefusal, OutboxEntry, OutboxStatus};
-    use crate::model::{BlobStatus, CropSource, PendingCrop};
+    use crate::model::{BlobStatus, ChangedSince, CropSource, PendingCrop};
     use crate::transport::TransportError;
     use crate::view::{Link, LinkRejection, Screen, Seq, SessionId, WorkdirPane};
     use crate::workdir::{WorkdirAnswer, WorkdirAsk};
@@ -1038,6 +1038,50 @@ mod tests {
             assert_eq!(f.asked(replica, write), BlobAnswer::Written(Ok(())));
             assert_eq!(f.blob_status(blob.id), status);
         }
+    }
+
+    /// A head redraws a download's count less often than anything else, so
+    /// only a write that moves nothing else is counted as progress.
+    #[test]
+    fn only_a_running_downloads_next_count_is_progress_alone() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let replica = f.replica();
+        let blob = blob_of(b"abc");
+        f.store(1, session_with(SessionId::new(), &blob));
+        let lease = f.opened(replica, BlobAsk::Open(blob.id)).lease;
+        let write = |f: &mut Fixture, status: BlobStatus| {
+            let before = f.seam.core.change_count();
+            let ask = BlobAsk::Write {
+                id: blob.id,
+                lease,
+                status,
+            };
+            assert_eq!(f.asked(replica, ask), BlobAnswer::Written(Ok(())));
+            f.seam.core.change_count().since(before)
+        };
+        let downloading = |got| BlobStatus::Downloading {
+            got,
+            path: "/x.part".into(),
+        };
+
+        assert_eq!(write(f, downloading(1)), ChangedSince::More, "it starts");
+        assert_eq!(write(f, downloading(2)), ChangedSince::OnlyProgress);
+        assert_eq!(write(f, downloading(3)), ChangedSince::OnlyProgress);
+        let failed = BlobStatus::Failed {
+            reason: "gone".into(),
+        };
+        assert_eq!(write(f, failed), ChangedSince::More);
+        assert_eq!(write(f, downloading(1)), ChangedSince::More, "again");
+        let available = BlobStatus::Available { path: "/x".into() };
+        assert_eq!(write(f, available), ChangedSince::More);
+
+        // A stop goes through the queue, not a write.
+        let before = f.seam.core.change_count();
+        f.seam.blob_status(blob.id, downloading(1)).unwrap();
+        f.inbox
+            .take(SyncReport::BlobQueue(BlobQueueChange::Stopped(blob.id)));
+        assert_eq!(f.seam.core.change_count().since(before), ChangedSince::More);
     }
 
     #[test]
