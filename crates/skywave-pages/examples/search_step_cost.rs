@@ -1,7 +1,8 @@
-//! How long one step of the search page's search holds the hub's worker
-//! (`Core::search_step`, D66, D72): it reads the largest session's events and
-//! builds its timeline under the core's lock, then reads the heads of its
-//! downloaded outputs, up to `SEARCH_HEAD_BYTES` each. A probe, not a test:
+//! How long a step of the search page's search holds the hub's worker
+//! (`Core::search_step`, D66, D72): the first reads the largest session's
+//! events and builds its timeline under the core's lock, then each step reads
+//! the heads of its downloaded outputs, up to `SEARCH_HEAD_BYTES` each, until
+//! it has read `SEARCH_STEP_HEAD_BYTES`. A probe, not a test:
 //!
 //! ```sh
 //! cargo run --release -p skywave-pages --example search_step_cost
@@ -12,7 +13,8 @@
 //! turn every eight events, two agent messages and three tool calls, each
 //! followed by its result with a full preview. It is searched with and without
 //! downloaded outputs, for a lower-case word that matches nothing, so case is
-//! folded and every item and output head is read. The data goes in the
+//! folded and every item and output head is read: an ASCII word, folded byte
+//! by byte, and a Cyrillic one, folded char by char (the slowest match). The data goes in the
 //! system's temp dir (`TMPDIR`; `/data/local/tmp` on Android).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -25,17 +27,17 @@ use skywave_proto::{
 };
 use skywave_replica::{
     BlobId, BlobStatus, CallId, Core, DeviceId, PairedCredentials, PairedLink, SEARCH_HEAD_BYTES,
-    SearchStep, Seq, SessionId,
+    SEARCH_STEP_HEAD_BYTES, SearchStep, Seq, SessionId,
 };
 
 /// The session's event JSON, as the largest real session held.
 const SESSION_JSON_BYTES: usize = 4_500_000;
 /// Downloaded outputs in the session, one run each.
 const OUTPUTS: [usize; 3] = [0, 20, 100];
-/// The steps timed on each, the first dropped as warm-up.
+/// The searches timed on each, the first dropped as warm-up.
 const TIMED: usize = 11;
-/// Matches nothing in the session.
-const QUERY: &str = "quokka";
+/// Match nothing in the session: one folded byte by byte, one char by char.
+const QUERIES: [&str; 2] = ["quokka", "квокка"];
 
 const MESSAGE: &str = "I read the module and the tests. The store keeps the \
     queries and the rules decide; the page only asks for a verdict and shows it.\n\n\
@@ -126,24 +128,42 @@ fn measure(outputs: usize) {
             .unwrap();
     }
 
-    let mut times = Vec::new();
-    for _ in 0..TIMED {
-        let mut search = core.search(skywave_replica::Query::new(QUERY), Some(session));
-        let started = Instant::now();
-        let step = core.search_step(&mut search);
-        times.push(started.elapsed());
-        let SearchStep::Done(found) = step else {
-            panic!("one session is one step");
-        };
-        assert!(found.hits.is_empty(), "the query matches nothing");
-    }
-    times.remove(0);
     println!(
-        "{count:>6} events, {:>4.1} MB JSON, {outputs:>3} outputs of {} KiB: one step {}",
+        "{count:>6} events, {:>4.1} MB JSON, {outputs:>3} outputs of {} KiB, {} KiB a step:",
         json as f64 / 1e6,
         SEARCH_HEAD_BYTES / 1024,
-        figures(&mut times),
+        SEARCH_STEP_HEAD_BYTES / 1024,
     );
+    for query in QUERIES {
+        let (mut worst, mut totals, mut steps) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..TIMED {
+            let mut search = core.search(skywave_replica::Query::new(query), Some(session));
+            let (mut slowest, mut total) = (Duration::ZERO, Duration::ZERO);
+            steps = 0;
+            let found = loop {
+                let started = Instant::now();
+                let step = core.search_step(&mut search);
+                let took = started.elapsed();
+                slowest = slowest.max(took);
+                total += took;
+                steps += 1;
+                if let SearchStep::Done(found) = step {
+                    break found;
+                }
+            };
+            assert!(found.hits.is_empty(), "the query matches nothing");
+            worst.push(slowest);
+            totals.push(total);
+        }
+        worst.remove(0);
+        totals.remove(0);
+        totals.sort();
+        println!(
+            "  {query:<8} {steps:>3} steps, slowest step {}; whole search median {:>9.2?}",
+            figures(&mut worst),
+            totals[totals.len() / 2],
+        );
+    }
 }
 
 /// A head of build output: short lines, none matching the query.

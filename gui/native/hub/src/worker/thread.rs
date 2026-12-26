@@ -236,7 +236,7 @@ mod tests {
         assert!(requests.blocking_recv().is_none());
     }
 
-    /// A search goes a session a step, and only while nothing is queued.
+    /// A search goes a step at a time, and only while nothing is queued.
     #[test]
     fn a_queued_request_is_answered_before_a_search_step() {
         let replica = Replica::new();

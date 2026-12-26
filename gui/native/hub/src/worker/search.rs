@@ -60,7 +60,7 @@ pub(crate) fn handle(
     }
 }
 
-/// Searches the next session of the page's search; after the last, the page
+/// Takes the next step of the page's search; after the last, the page
 /// with its hits. Nothing while closed or before the last step.
 pub(crate) fn step(shared: &Shared, page: &mut SearchPage, clock: Clock) -> Option<Out> {
     page.step(modules(shared));

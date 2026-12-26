@@ -27,7 +27,9 @@ use skywave_replica::{
     ShellView, Store, StoreError, TimelineItem,
 };
 use skywave_replica::{AttachedFile, AttachedImage};
-use skywave_replica::{HitKind, ItemHit, SEARCH_HITS_MAX, SessionsFound};
+use skywave_replica::{
+    HitKind, ItemHit, SEARCH_HEAD_BYTES, SEARCH_HITS_MAX, SEARCH_STEP_HEAD_BYTES, SessionsFound,
+};
 
 fn assert_owned_snapshot<T: Clone + Send + Sync + 'static>() {}
 
@@ -3230,6 +3232,73 @@ fn a_search_takes_a_step_per_session() {
         1,
         "an empty query searches nothing"
     );
+}
+
+#[test]
+fn a_session_with_more_outputs_than_a_step_reads_goes_on_in_the_next_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, seam, _requests, _device) = paired_core(dir.path());
+    let sid = SessionId::new();
+    // One output past what a step reads; the first and the last say "fox".
+    let heads = SEARCH_STEP_HEAD_BYTES / SEARCH_HEAD_BYTES as usize + 1;
+    let blobs: Vec<BlobRef> = (0..heads)
+        .map(|_| BlobRef {
+            id: BlobId::new(),
+            size: SEARCH_HEAD_BYTES,
+            sha256: ContentHash::of(b"output"),
+        })
+        .collect();
+    let mut events = vec![event(sid, 0, created("/srv/a"))];
+    for (n, blob) in (1..).zip(&blobs) {
+        events.push(event(
+            sid,
+            n,
+            EventKind::ToolResult(ToolResult {
+                call: None,
+                is_error: false,
+                status: None,
+                preview: "log".into(),
+                lines: 1,
+                output: Some(Full::Blob(blob.clone())),
+            }),
+        ));
+    }
+    seam.apply_events(&EventBatch {
+        from: Seq(1),
+        events,
+    })
+    .unwrap();
+    for (n, blob) in blobs.iter().enumerate() {
+        let last = if n == 0 || n == heads - 1 {
+            "a fox"
+        } else {
+            "hay"
+        };
+        let mut head = "hay\n".repeat(SEARCH_HEAD_BYTES as usize / 4);
+        head.truncate(SEARCH_HEAD_BYTES as usize - last.len());
+        head.push_str(last);
+        let file = skywave_replica::blob_dir(dir.path()).join(blob.id.0.to_string());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, head).unwrap();
+        seam.blob_status(blob.id, BlobStatus::Available { path: file })
+            .unwrap();
+    }
+
+    let (steps, found) = search_steps(&core, "fox", Some(sid));
+
+    assert_eq!(steps, 2);
+    let at: Vec<_> = found
+        .hits
+        .iter()
+        .map(|hit| hit.item.as_ref().map(|item| (item.at, item.output)))
+        .collect();
+    let minute = |n| Some((Utc.with_ymd_and_hms(2026, 10, 29, 11, n, 0).unwrap(), true));
+    assert_eq!(
+        at,
+        [minute(heads as u32), minute(1)],
+        "both, newest first, as in one pass"
+    );
+    assert_eq!(found.cut, 0);
 }
 
 #[test]
