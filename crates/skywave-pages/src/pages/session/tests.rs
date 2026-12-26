@@ -4357,3 +4357,39 @@ fn leaving_the_session_marks_it_read_at_once() {
     f.call(|page, modules| page.away(Instant::now(), modules));
     assert_eq!(f.unread(), 0, "the app went away");
 }
+
+impl Fixture {
+    /// The update the head is sent for `screen`'s rows and search.
+    fn rows_update(&mut self, screen: SessionScreen) -> Option<RowsUpdate> {
+        self.page.rows_update(screen.rows, screen.search)
+    }
+}
+
+#[test]
+fn rows_leave_the_page_as_a_reset_after_an_open_and_as_patches_after_it() {
+    let mut f = Fixture::new();
+    f.says("first");
+    let screen = f.open();
+    let Some(RowsUpdate::Reset { rows, .. }) = f.rows_update(screen) else {
+        panic!("not a reset");
+    };
+    assert_eq!(rows.last().map(|row| row.text.as_str()), Some("first"));
+
+    f.says("second");
+    let screen = f.synced().expect("a new row");
+    let Some(RowsUpdate::Patch { splices, .. }) = f.rows_update(screen.clone()) else {
+        panic!("not a patch");
+    };
+    assert_eq!(splices.len(), 1);
+    assert_eq!(
+        splices[0].inserted.last().map(|row| row.text.as_str()),
+        Some("second")
+    );
+    assert_eq!(f.rows_update(screen), None, "the head holds them");
+
+    let screen = f.open();
+    assert!(
+        matches!(f.rows_update(screen), Some(RowsUpdate::Reset { .. })),
+        "the page that opens holds no rows"
+    );
+}

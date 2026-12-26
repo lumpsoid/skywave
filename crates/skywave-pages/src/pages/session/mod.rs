@@ -68,11 +68,13 @@ pub use settings::{AgentSettings, EffortOption, ModeOption, ModelOption, SafetyC
 use settings::{agent_settings, safety_check, switches_effort, switches_mode, switches_model};
 use shell::run_stop;
 pub use shell::{ShellRunKind, ShellRunRow};
+use timeline::RowsSent;
 pub use timeline::{
     CopyOffer, Fold, LineMarks, LineStyle, MarkdownAlign, MarkdownBlock, MarkdownCell,
     MarkdownKind, MarkdownRow, MarkdownSpan, RowFile, RowImage, RowKey, RowKind, RowMarks,
-    RowOffers, SafetyFeedbackFacts, SafetyJudgmentView, SectionFormat, SectionLine, SectionView,
-    TakeBack, TimelineRow, TimelineSearchScreen, ToolFacts, ToolKindView, ToolState,
+    RowOffers, RowsUpdate, SafetyFeedbackFacts, SafetyJudgmentView, SearchUpdate, SectionFormat,
+    SectionLine, SectionView, Splice, TakeBack, TimelineRow, TimelineSearchScreen, ToolFacts,
+    ToolKindView, ToolState,
 };
 pub use views::{Shown, ShownSubagent, ViewKind, ViewTab};
 use views::{can_show, needs_devices, shown};
@@ -272,6 +274,9 @@ pub struct SessionPage {
     /// session it went to; kept over a close, dropped by an `Open` on another
     /// session.
     moving: Option<(SessionId, ContextId)>,
+    /// What the head holds of the rows and their search, which the rows
+    /// leave the page by ([`SessionPage::rows_update`]).
+    rows_sent: RowsSent,
 }
 
 #[derive(Debug)]
@@ -328,7 +333,20 @@ impl SessionPage {
             effects: Effects::default(),
             prompt_revs: 0,
             moving: None,
+            rows_sent: RowsSent::default(),
         }
+    }
+
+    /// The update that takes the head's rows and search to `rows` and
+    /// `search`, a screen's, which the head is sent in place of them: every
+    /// row after an `Open`, else only the rows that changed. `None` when the
+    /// head holds them already.
+    pub fn rows_update(
+        &mut self,
+        rows: Vec<TimelineRow>,
+        search: Option<TimelineSearchScreen>,
+    ) -> Option<RowsUpdate> {
+        self.rows_sent.update(rows, search)
     }
 
     /// Opens the page for `visit` on `session`, in place of the session it was
@@ -411,6 +429,8 @@ impl SessionPage {
             shown: Box::new(None),
         };
         self.effects = Effects::default();
+        // The page that opens holds no rows yet.
+        self.rows_sent.forget();
         self.moving = self.moving.filter(|(source, _)| *source == session);
         show_session(session, core);
         in_view(None, core);
