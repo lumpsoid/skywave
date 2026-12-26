@@ -1944,6 +1944,9 @@ search marks the matches there, so the results only lead into a session.
   folding; with an ASCII query folded byte by byte (c5c7f8) the step costs
   68 ms on the phone (10.4 ms on the machine) plus about 7.7 ms (1.46) an
   output: 224 ms with 20, 842 ms with 100, under 250 ms up to about 23.
+  Jumping to the query's first letter with `memchr` brings that to 63 ms
+  (12.2) plus about 6.1 ms (1.08) an output: 186 ms with 20, 675 ms with
+  100, under 250 ms up to about 30.
 - **Bounded.** At most 200 item hits (`search::SEARCH_HITS_MAX`), with `more`
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and

@@ -16,6 +16,8 @@ skywave-proto.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 image.workspace = true
+# A case-ignoring search's scan; the reason is in the workspace manifest.
+memchr.workspace = true
 rusqlite.workspace = true
 # Server names and the certificates in a PEM; no TLS.
 rustls-pki-types.workspace = true

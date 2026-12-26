@@ -113,15 +113,19 @@ fn ascii_folded_ranges(text: &str, needle: &[u8]) -> Vec<Range<usize>> {
     };
     let hay = text.as_bytes();
     let mut out = Vec::new();
-    let mut at = 0;
-    while at + needle.len() <= hay.len() {
-        if hay[at].to_ascii_lowercase() == first
-            && hay[at + 1..at + needle.len()].eq_ignore_ascii_case(rest)
-        {
-            out.push(at..at + needle.len());
-            at += needle.len();
+    let mut from = 0;
+    // Only where the first byte matches, in either case, is the rest compared.
+    while let Some(skip) = memchr::memchr2(first, first.to_ascii_uppercase(), &hay[from..]) {
+        let at = from + skip;
+        let end = at + needle.len();
+        if end > hay.len() {
+            break;
+        }
+        if hay[at + 1..end].eq_ignore_ascii_case(rest) {
+            out.push(at..end);
+            from = end;
         } else {
-            at += 1;
+            from = at + 1;
         }
     }
     out
