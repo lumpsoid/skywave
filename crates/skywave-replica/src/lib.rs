@@ -91,8 +91,9 @@ pub use engine::link::{
 };
 pub use engine::outbox::{MAX_SERVER_ERRORS, Resends, SendAfterFailure};
 pub use engine::search::{
-    BlobLine, BlobText, HitKind, ItemHit, Query, SEARCH_HEAD_BYTES, SEARCH_HITS_MAX, SessionHit,
-    SessionsFound, TimelineFound, TimelineHit, entry_blobs, find_in_timeline,
+    BlobLine, BlobText, HitKind, ItemHit, Query, SEARCH_HEAD_BYTES, SEARCH_HITS_MAX,
+    SEARCH_STEP_HEAD_BYTES, SessionHit, SessionsFound, TimelineFound, TimelineHit, entry_blobs,
+    find_in_timeline,
 };
 pub use engine::staging::{DraftStaging, DraftStep, MessagePosting, MessageStaged};
 pub use engine::transcription::{TranscribeStep, Transcription};

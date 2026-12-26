@@ -557,16 +557,18 @@ impl Core {
     }
 
     /// A search for `query` through every session, or only `scope`'s, to
-    /// take a session at a time with [`Core::search_step`]. An empty query
+    /// take a step at a time with [`Core::search_step`]. An empty query
     /// searches nothing.
     pub fn search(&self, query: Query, scope: Option<SessionId>) -> SessionSearch {
         let targets = lock(&self.shared.state).model.search_targets(scope);
         SessionSearch::new(query, targets)
     }
 
-    /// Searches the next session of `search`. It holds the state only while
-    /// that session's timeline is built: matching and reading its downloaded
-    /// outputs happen outside the lock. A session that can't be read is
+    /// Takes the next step of `search`: the next session, or more of the
+    /// session the last step left, up to a few MiB of downloaded outputs
+    /// ([`SessionSearch`]). It holds the state only while a session's
+    /// timeline is built: matching and reading its downloaded outputs happen
+    /// outside the lock. A session that can't be read is
     /// skipped with a warning, so a search can't fail.
     pub fn search_step(&self, search: &mut SessionSearch) -> SearchStep {
         search.step(|session| {

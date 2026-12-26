@@ -1077,7 +1077,7 @@ D9. The server owns a CA; every device holds a certificate it signed.
 `skywave-replica`. `Core::open(data_dir, requests, owner)`, `dispatch(Action)`,
 `changes()`, its reads (`screen()`, `link_facts()`, `attention()` and the
 narrower views the GUI's pages use) and `search()` with `search_step()` (a
-session a step, see **Search** below). The core runs nothing itself: no runtime, no thread, and it pushes
+session, or a few MiB of its outputs, a step, see **Search** below). The core runs nothing itself: no runtime, no thread, and it pushes
 nothing. The state machine (`Model`) does no I/O: the network tasks receive
 `Request`s and report results as `SyncReport`s to the replica's owner,
 `SyncInbox` (see **Sync engine**); every report is persisted, and the head
@@ -1951,11 +1951,15 @@ no longer decodes rather than failing.
   session (`None`) or in one. The core has no screen for it: the GUI's page is
   on the worker (**Search page** below), and the TUI has only its own `/`
   search of a timeline. It returns a `SessionSearch`, which its holder takes a
-  session at a time (`Core::search_step`, `More` until `Done(SessionsFound)`),
+  step at a time (`Core::search_step`, `More` until `Done(SessionsFound)`),
   as with the device report: copying the sessions out to search on another
-  thread would itself read them all on the owner (D72). Each step builds one
-  session's timeline under the state lock; matching and reading downloaded
-  outputs happen outside it. A session that can't be read is skipped with a
+  thread would itself read them all on the owner (D72). A step builds the
+  next session's timeline under the state lock; matching and reading
+  downloaded outputs happen outside it. Once a step has read
+  `SEARCH_STEP_HEAD_BYTES` (2 MiB) of output heads it stops before the next
+  item, keeping the timeline, and the next step goes on from there
+  (`engine::search::TimelineScan`), so the hits and their order are those of
+  one pass. A session that can't be read is skipped with a
   warning, so a search can't fail. What is kept is
   `engine::search::Gathering`'s, a pure rule. One hit per item, from the main
   timeline's `Logged` items only (no subagent items, no pending ones); a

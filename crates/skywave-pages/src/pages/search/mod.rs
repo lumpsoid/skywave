@@ -2,7 +2,8 @@
 //! opened from.
 //!
 //! The page keeps the query, the scope, the search under way and the last
-//! answer. A search reads whole histories, so it runs a session a step
+//! answer. A search reads whole histories, so it runs in steps of one
+//! session, or of part of a session's downloaded outputs
 //! ([`SearchPage::step`]), whenever the page's holder has nothing else to
 //! do. What matches is the replica's
 //! ([`SessionSearch`](skywave_replica::SessionSearch)).
@@ -187,7 +188,7 @@ where
         Some(open.answer(&self.query, modules.core, now, &self.zone))
     }
 
-    /// Searches the next session of the search under way
+    /// Takes the next step of the search under way
     /// ([`Core::search_step`]); after the last, its answer replaces the hits.
     /// Nothing while closed or with no search under way. Only the last step
     /// changes the screen, which [`SearchPage::synced`] then answers with.

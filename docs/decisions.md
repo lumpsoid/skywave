@@ -1925,15 +1925,21 @@ low-fps live mode for good links.
 
 A session's search and the search over every session are one page with a
 scope. Its controller (`skywave_pages::pages::search`, D72) holds the query
-and the newest results; the worker runs each search, a session a step. A hit opens its session at the item, and the in-place
+and the newest results; the worker runs each search in short steps. A hit opens its session at the item, and the in-place
 search marks the matches there, so the results only lead into a session.
 
 - **One system for both scopes.** What is searched, the cap, the order and
   the partial note are the same whichever scope is open, so they cannot
   drift apart.
-- **A session per step.** The worker searches one session per step, when
-  nothing else is queued, so sync and the pages wait at most one session's
-  search. A new query, scope, close or stop drops the search under way.
+- **Short steps.** The worker searches in steps, when nothing else is
+  queued, so sync and the pages wait at most one step. A step searches one
+  session, but stops before the next item once it has read 2 MiB of
+  downloaded output heads (`search::SEARCH_STEP_HEAD_BYTES`), and the next
+  step goes on in the timeline it kept, so the hits and their order are
+  those of one pass. A bound by bytes, not by outputs, holds for small
+  heads and for the slow char-by-char fold alike. A new query, scope, close
+  or stop drops the search under way, and the session it was partway
+  through with it.
   Measured 2026-12-25 (dba756, 391582c6) on a session as large as the
   largest real one (4.5 MB of event JSON): one step holds the worker 128 ms
   on the OnePlus 6 (43 ms on the maintainer's machine), plus about 39 ms
@@ -1946,7 +1952,11 @@ search marks the matches there, so the results only lead into a session.
   output: 224 ms with 20, 842 ms with 100, under 250 ms up to about 23.
   Jumping to the query's first letter with `memchr` brings that to 63 ms
   (12.2) plus about 6.1 ms (1.08) an output: 186 ms with 20, 675 ms with
-  100, under 250 ms up to about 30.
+  100, under 250 ms up to about 30. With the 2 MiB step bound (f0f3fa) the
+  slowest step at 0, 20 or 100 outputs is 62-66 ms on the phone (16 ms on
+  the machine) for an ASCII query and 125-135 ms (61) for one folded char by
+  char, whose first step builds the timeline; the whole search takes as long
+  as before (658 ms and 4.08 s at 100 outputs, in 51 steps).
 - **Bounded.** At most 200 item hits (`search::SEARCH_HITS_MAX`), with `more`
   when the search stopped there. Session hits come first, items newest first.
   Only the main timeline's logged items are searched: not subagent items and
@@ -2332,8 +2342,9 @@ page's failure shows as a snackbar over another.
   not one. Its copy would itself be read on the worker, and a read on another
   thread would still hold the one connection. Giving this device's free space
   back, reading its storage report, and the search page's search (D66) run on
-  the worker in short steps. The search takes one session a step, whenever
-  nothing else is queued. Measured on a real replica (174 MB, 135k events,
+  the worker in short steps. The search takes one session a step, or part
+  of one with many downloaded outputs (2 MiB of their heads a step, D66),
+  whenever nothing else is queued. Measured on a real replica (174 MB, 135k events,
   119 MB of event JSON, 332 sessions, largest 4.5 MB), a copy would decode all
   119 MB at once, while a step reads one session. (Amended 2026-12-24,
   coreaudit-04, the user.)

@@ -101,7 +101,7 @@ pub(crate) enum Request {
     /// The time [`Worker::next_wake`] asked for came, at the instant given:
     /// what waited on a pause is due, a draft or a read mark.
     Wake(Instant),
-    /// Search the next session of the search page's search. Queued by no
+    /// Take the next step of the search page's search. Queued by no
     /// one: the thread asks for it while nothing else waits
     /// ([`Worker::due_step`]).
     SearchStep,

@@ -209,34 +209,103 @@ pub fn find_in_timeline(
     query: &Query,
     blob_text: &mut dyn FnMut(&BlobView) -> Option<BlobText>,
 ) -> TimelineFound {
-    let mut found = TimelineFound::default();
-    if query.is_empty() {
-        return found;
+    let mut scan = TimelineScan::default();
+    // No head read reaches `usize::MAX` bytes, so the scan runs to the end.
+    let _: ScanStep = scan.advance(timeline, query, usize::MAX, blob_text);
+    scan.found
+}
+
+/// Most bytes of downloaded heads one step of a search over sessions reads
+/// before it leaves the rest of the session to the next step. Sized for the
+/// slowest match, a query folded char by char (about 39 ms a MiB on the
+/// OnePlus 6): a step past this reads one more item's heads at most.
+pub const SEARCH_STEP_HEAD_BYTES: usize = 2 * SEARCH_HEAD_BYTES as usize;
+
+/// [`find_in_timeline`] taken a few items at a time: each
+/// [`advance`](TimelineScan::advance) goes on from the item the last one
+/// stopped before, so the items it finds, and their order, are the same.
+#[derive(Debug, Default)]
+pub(crate) struct TimelineScan {
+    /// The index of the next item to look through.
+    next: usize,
+    found: TimelineFound,
+}
+
+/// What a [`TimelineScan::advance`] left to do.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScanStep {
+    /// Items are left: advance again.
+    More,
+    Done,
+}
+
+impl TimelineScan {
+    /// Looks through `timeline`'s items from where the last call stopped,
+    /// until none is left or the downloaded heads it read reach `head_bytes`.
+    /// An item is looked through whole, so a call reads at most one item's
+    /// heads past `head_bytes`. Call it with the same `timeline` and `query`
+    /// each time.
+    pub(crate) fn advance(
+        &mut self,
+        timeline: &[TimelineItem],
+        query: &Query,
+        head_bytes: usize,
+        blob_text: &mut dyn FnMut(&BlobView) -> Option<BlobText>,
+    ) -> ScanStep {
+        if query.is_empty() {
+            return ScanStep::Done;
+        }
+        let mut read = 0;
+        while let Some(item) = timeline.get(self.next) {
+            if read >= head_bytes {
+                return ScanStep::More;
+            }
+            read += find_in_item(self.next, item, query, blob_text, &mut self.found);
+            self.next += 1;
+        }
+        ScanStep::Done
     }
-    for (index, item) in timeline.iter().enumerate() {
-        let mut blob = None;
-        if let TimelineItem::Logged { entry, .. } = item {
-            for view in entry_blobs(entry) {
-                if !matches!(view.state, BlobState::Available { .. }) {
-                    found.not_downloaded += 1;
-                    continue;
-                }
-                let Some(text) = blob_text(view) else {
-                    continue;
-                };
-                found.cut += usize::from(text.cut);
-                if blob.is_none() {
-                    blob = query
-                        .first_line(&text.text)
-                        .map(|line| BlobLine { id: view.id, line });
-                }
+
+    /// What the scan found in the items it looked through.
+    pub(crate) fn found(&self) -> &TimelineFound {
+        &self.found
+    }
+}
+
+/// Looks `item`, at `index`, through for `query`, adding it to `found` if it
+/// matches. Returns the bytes of downloaded heads it read.
+fn find_in_item(
+    index: usize,
+    item: &TimelineItem,
+    query: &Query,
+    blob_text: &mut dyn FnMut(&BlobView) -> Option<BlobText>,
+    found: &mut TimelineFound,
+) -> usize {
+    let mut read = 0;
+    let mut blob = None;
+    if let TimelineItem::Logged { entry, .. } = item {
+        for view in entry_blobs(entry) {
+            if !matches!(view.state, BlobState::Available { .. }) {
+                found.not_downloaded += 1;
+                continue;
+            }
+            let Some(text) = blob_text(view) else {
+                continue;
+            };
+            read += text.text.len();
+            found.cut += usize::from(text.cut);
+            if blob.is_none() {
+                blob = query
+                    .first_line(&text.text)
+                    .map(|line| BlobLine { id: view.id, line });
             }
         }
-        if blob.is_some() || texts(item).into_iter().any(|text| query.matches(text)) {
-            found.hits.push(TimelineHit { index, blob });
-        }
     }
-    found
+    if blob.is_some() || texts(item).into_iter().any(|text| query.matches(text)) {
+        found.hits.push(TimelineHit { index, blob });
+    }
+    read
 }
 
 /// The blobs whose content an entry shows, in the order it shows them: a
@@ -1008,6 +1077,72 @@ mod tests {
                 }),
             }]
         );
+    }
+
+    #[test]
+    fn a_scan_stops_after_its_head_bytes_and_goes_on_to_the_same_hits() {
+        let here = || {
+            blob(BlobState::Available {
+                path: "/data/blobs/x".into(),
+            })
+        };
+        let said = |text: &str| {
+            logged(Entry::AgentMessage {
+                text: text.into(),
+                full: None,
+            })
+        };
+        let needles = [here(), here()];
+        let timeline = vec![
+            result(here()),
+            result(needles[0].clone()),
+            // Costs nothing: no head to read.
+            said("a needle said"),
+            result(blob(BlobState::NotDownloaded { size: 10 })),
+            result(here()),
+            result(needles[1].clone()),
+            result(here()),
+        ];
+        // Ten bytes each.
+        let mut read = |view: &BlobView| {
+            Some(BlobText {
+                text: if needles.iter().any(|needle| needle.id == view.id) {
+                    "a needle!\n"
+                } else {
+                    "only hay\n\n"
+                }
+                .into(),
+                cut: false,
+            })
+        };
+        let query = Query::new("needle");
+
+        let mut scan = TimelineScan::default();
+        let mut stops = Vec::new();
+        loop {
+            let step = scan.advance(&timeline, &query, 20, &mut read);
+            stops.push(scan.next);
+            if step == ScanStep::Done {
+                break;
+            }
+        }
+
+        // Two heads a call; the items with none to read go with the call
+        // that reaches them before its budget is spent.
+        assert_eq!(stops, [2, 6, 7]);
+        assert_eq!(
+            *scan.found(),
+            find_in_timeline(&timeline, &query, &mut read)
+        );
+        assert_eq!(
+            scan.found()
+                .hits
+                .iter()
+                .map(|hit| hit.index)
+                .collect::<Vec<_>>(),
+            [1, 2, 5]
+        );
+        assert_eq!(scan.found().not_downloaded, 1);
     }
 
     #[test]
