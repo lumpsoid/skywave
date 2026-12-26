@@ -72,9 +72,9 @@ use crate::signals::{
     CropShown, LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent,
     PairingShown, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
     SessionInfoIntent, SessionInfoShown, SessionIntent, SessionShown, SessionsIntent,
-    SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, UsageIntent,
-    UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown, WorktreesIntent,
-    WorktreesShown,
+    SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, TimelineShown,
+    UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown,
+    WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, owner_requests, sync_reports};
@@ -144,6 +144,8 @@ pub(crate) enum Out {
     Search(SearchShown),
     ServerAddresses(ServerAddressesShown),
     Session(SessionShown),
+    /// The session page's rows, apart from the rest of it (D72).
+    Timeline(TimelineShown),
     SessionInfo(SessionInfoShown),
     Sessions(SessionsShown),
     Settings(SettingsShown),
@@ -174,6 +176,7 @@ impl Out {
             Out::Search(shown) => shown.send_signal_to_dart(),
             Out::ServerAddresses(shown) => shown.send_signal_to_dart(),
             Out::Session(shown) => shown.send_signal_to_dart(),
+            Out::Timeline(shown) => shown.send_signal_to_dart(),
             Out::SessionInfo(shown) => shown.send_signal_to_dart(),
             Out::Sessions(shown) => shown.send_signal_to_dart(),
             Out::Settings(shown) => shown.send_signal_to_dart(),
@@ -377,9 +380,7 @@ impl Worker {
             Request::Sync(SyncReport::Answer {
                 req,
                 answer: PageAnswer::AttachmentPrepared(result),
-            }) => session::attachment_prepared(shared, &mut pages.session, req, result, now)
-                .into_iter()
-                .collect(),
+            }) => session::attachment_prepared(shared, &mut pages.session, req, result, now),
             // Kept in the replica, which the pages that show it follow.
             Request::Sync(
                 report @ (SyncReport::Link { .. }

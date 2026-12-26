@@ -7,7 +7,7 @@ use super::approvals::{ApprovalPromptView, DecisionView, GivenAnswerView};
 use super::crop::BlobTargetView;
 use super::session_info::InfoFieldView;
 use super::session_list::{CreatePrompt, CreatePromptIntent, NoteView};
-use super::timeline::{BlobFacts, TimelineHit, TimelineRow};
+use super::timeline::BlobFacts;
 use super::{AgentState, Utf16Range};
 
 /// A session-page intent from Dart, answered with a [`SessionShown`] while the
@@ -559,11 +559,6 @@ pub enum SessionShown {
         agent: Box<AgentSettingsView>,
         /// Skywave's safety check: its switch and what a tap on it asks for.
         safety_check: Box<SafetyCheckView>,
-        /// The Chat tab's rows, oldest first. A row is named by its `key`,
-        /// never its place: rows reorder.
-        rows: Vec<TimelineRow>,
-        /// The search through the rows, while one is open.
-        search: Option<Box<TimelineSearchView>>,
         /// The Shell tab's runs, oldest first, whichever view shows. A run is
         /// named by its `key`.
         shell: Vec<ShellRunView>,
@@ -751,29 +746,6 @@ pub enum RowEffectKind {
     Reveal,
     /// Nothing to do but say `note`: not downloaded yet, too large to copy.
     Note { note: String },
-}
-
-/// The search through the timeline, while one is open: how it stands and where
-/// its query matches in the rows. The query is edited on the search page; here
-/// it only shows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
-pub struct TimelineSearchView {
-    pub query: String,
-    /// `3 of 17`, `17 matches`, `no matches`.
-    pub count_label: String,
-    /// The last step went round an end of the timeline; said until the next
-    /// step.
-    pub wrapped: bool,
-    /// What the search could not look through: `3 outputs not downloaded`.
-    pub partial_label: Option<String>,
-    /// The row of the current match.
-    pub current_key: Option<String>,
-    /// For a current match inside a downloaded blob: the line of the blob's
-    /// content it is on, from 0.
-    pub current_line: Option<u32>,
-    /// Where the query matches, per matching row; a match in a folded step
-    /// has no row.
-    pub hits: Vec<TimelineHit>,
 }
 
 /// A saved prompt, as the composer's picker lists it.

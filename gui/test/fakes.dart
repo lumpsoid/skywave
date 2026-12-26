@@ -40,9 +40,10 @@ PageChannel<Shown, Intent> silentChannel<Shown, Intent>() => PageChannel(
   epoch: ValueNotifier(0),
 );
 
-/// Every page's channel, silent but for [session].
+/// Every page's channel, silent but for [session] and its [timeline].
 PageChannels silentChannels({
   PageChannel<SessionShown, SessionIntent>? session,
+  Stream<TimelineShown>? timeline,
 }) => PageChannels(
   approvals: silentChannel(),
   crop: silentChannel(),
@@ -56,6 +57,7 @@ PageChannels silentChannels({
   sessions: silentChannel(),
   settings: silentChannel(),
   storage: silentChannel(),
+  timeline: timeline ?? const Stream.empty(),
   usage: silentChannel(),
   usageLimits: silentChannel(),
   workdir: silentChannel(),

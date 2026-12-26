@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
+import 'package:skywave_gui/session/timeline_rows.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
 
@@ -10,6 +11,7 @@ import 'package:skywave_gui/ui/failure_note.dart';
 Future<void> showReader(
   BuildContext context, {
   required ValueListenable<SessionShownPage?> shown,
+  required TimelineRows timeline,
   required String rowKey,
   required ValueChanged<SessionIntent> sendSession,
   required LinkFailures links,
@@ -18,6 +20,7 @@ Future<void> showReader(
   builder: (_) => Dialog.fullscreen(
     child: ReaderView(
       shown: shown,
+      timeline: timeline,
       rowKey: rowKey,
       sendSession: sendSession,
       links: links,
@@ -31,6 +34,7 @@ Future<void> showReader(
 class ReaderView extends StatefulWidget {
   const ReaderView({
     required this.shown,
+    required this.timeline,
     required this.rowKey,
     required this.sendSession,
     required this.links,
@@ -39,6 +43,9 @@ class ReaderView extends StatefulWidget {
 
   /// The session page as Rust last sent it.
   final ValueListenable<SessionShownPage?> shown;
+
+  /// The rows of the page's view, the message's among them.
+  final TimelineRows timeline;
   final String rowKey;
   final ValueChanged<SessionIntent> sendSession;
 
@@ -63,12 +70,14 @@ class _ReaderViewState extends State<ReaderView> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.shown, widget.links.failure]),
+      listenable: Listenable.merge([
+        widget.shown,
+        widget.timeline,
+        widget.links.failure,
+      ]),
       builder: (context, _) {
         final page = widget.shown.value;
-        final row = page?.rows
-            .where((row) => row.key == widget.rowKey)
-            .firstOrNull;
+        final row = widget.timeline.row(widget.rowKey);
         final note = switch (page?.rowEffect) {
           RowEffectView(:final key, kind: RowEffectKindCopy(:final note)) ||
           RowEffectView(

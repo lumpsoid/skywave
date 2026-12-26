@@ -132,11 +132,10 @@ pub(crate) fn handle(
     now: Instant,
     away: bool,
 ) -> Vec<Out> {
-    let shown = match screen(shared, page, intent, now, away) {
-        Ok(screen) => screen.map(shown),
-        Err(message) => Some(SessionShown::Failed { message }),
-    };
-    shown.map(Out::Session).into_iter().collect()
+    match screen(shared, page, intent, now, away) {
+        Ok(screen) => screen.map(|show| outs(page, show)).unwrap_or_default(),
+        Err(message) => vec![Out::Session(SessionShown::Failed { message })],
+    }
 }
 
 fn screen(
@@ -609,10 +608,10 @@ pub(crate) fn attachment_prepared(
     req: u64,
     prepared: Result<Attached, String>,
     now: Instant,
-) -> Option<Out> {
+) -> Vec<Out> {
     page.attachment_prepared(req, prepared, now, modules(shared))
-        .map(shown)
-        .map(Out::Session)
+        .map(|show| outs(page, show))
+        .unwrap_or_default()
 }
 
 /// Saves the draft whose typing paused long enough by `now`: the wake-up
@@ -646,9 +645,11 @@ pub(crate) fn follow(shared: &mut Shared, page: &mut SessionPage, now: Instant) 
 }
 
 /// The page if the replica's change changed it, or that its session is gone,
-/// for a follow; `None` while closed. Asks for nothing.
-pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage) -> Option<Out> {
-    page.synced(&shared.core).map(shown).map(Out::Session)
+/// for a follow; nothing while closed. Asks for nothing.
+pub(crate) fn refresh(shared: &Shared, page: &mut SessionPage) -> Vec<Out> {
+    page.synced(&shared.core)
+        .map(|show| outs(page, show))
+        .unwrap_or_default()
 }
 
 fn modules(shared: &mut Shared) -> SessionModules<'_> {
@@ -657,13 +658,40 @@ fn modules(shared: &mut Shared) -> SessionModules<'_> {
     }
 }
 
-fn shown(show: SessionShow) -> SessionShown {
-    match show {
-        SessionShow::Screen(screen) => page_shown(*screen),
-        SessionShow::Gone(session) => SessionShown::Gone {
-            session_id: session.0.to_string(),
-        },
-    }
+/// What Dart is sent for `show`: what changed of the rows and their search
+/// on `TimelineShown`, then the rest of the page, so the rows a row effect
+/// names are there before it. Nothing is sent of rows the page holds already.
+fn outs(page: &mut SessionPage, show: SessionShow) -> Vec<Out> {
+    let mut screen = match show {
+        SessionShow::Screen(screen) => *screen,
+        SessionShow::Gone(session) => {
+            return vec![Out::Session(SessionShown::Gone {
+                session_id: session.0.to_string(),
+            })];
+        }
+    };
+    let rows = std::mem::take(&mut screen.rows);
+    let update = page.rows_update(rows, screen.search.take());
+    let timeline = update.map(|update| {
+        let view = TimelineOf {
+            session_id: screen.session.0.to_string(),
+            subagent: match &screen.shown {
+                Shown::Session { .. } => None,
+                Shown::Subagent(subagent) => Some(subagent.call.0.to_string()),
+            },
+        };
+        Out::Timeline(rows::timeline_shown(view, update))
+    });
+    timeline
+        .into_iter()
+        .chain([Out::Session(page_shown(screen))])
+        .collect()
+}
+
+/// The view a [`TimelineShown`](crate::signals::TimelineShown) is of.
+pub(super) struct TimelineOf {
+    pub(super) session_id: String,
+    pub(super) subagent: Option<String>,
 }
 
 /// An intent's answer, which shows the session as it is.
@@ -684,8 +712,6 @@ fn page_shown(screen: SessionScreen) -> SessionShown {
         work: Box::new(work_view(screen.work)),
         agent: Box::new(agent_view(screen.agent)),
         safety_check: Box::new(safety_check_view(screen.safety_check)),
-        rows: screen.rows.into_iter().map(Into::into).collect(),
-        search: screen.search.map(|search| Box::new(search.into())),
         shell: screen.shell.into_iter().map(Into::into).collect(),
         app_screen: screen.app_screen.map(|app| Box::new(app.into())),
         row_effect: screen.row_effect.map(|effect| Box::new(effect.into())),
@@ -710,11 +736,20 @@ fn recreate_prompt(prompt: Recreate) -> CreatePrompt {
     }
 }
 
-/// The bytes Dart gets for `show`: [`shown`], then rinf's serialization. For
-/// the `session_cost` probe only (`examples/session_cost.rs`).
+/// The bytes Dart gets for `show`, the screen `page` answered with, one
+/// signal's after another's: [`outs`], then rinf's serialization. For the
+/// `session_cost` probe only (`examples/session_cost.rs`).
 #[doc(hidden)]
-pub fn shown_bytes(show: SessionShow) -> Result<Vec<u8>, String> {
-    rinf::serialize(&shown(show)).map_err(|error| error.to_string())
+pub fn shown_bytes(page: &mut SessionPage, show: SessionShow) -> Result<Vec<Vec<u8>>, String> {
+    outs(page, show)
+        .iter()
+        .map(|out| match out {
+            Out::Timeline(shown) => rinf::serialize(shown),
+            Out::Session(shown) => rinf::serialize(shown),
+            other => unreachable!("not the session page's: {other:?}"),
+        })
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
 }
 
 fn attachments_view(attachments: Attachments) -> AttachmentsView {
@@ -1153,12 +1188,91 @@ mod tests {
     use crate::signals::{
         AppScreenKeyView, ApprovalPromptView, ApprovalsIntent, DecisionView, EffortView,
         LinkIntent, PermissionModeView, RowEffectKind, RowEffectView, RowKind, ScreenPaneView,
-        SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind, ShellRunView,
-        TimelineHit, TimelineLineHit, TimelineRow, TimelineSearchView,
+        SearchChange, SessionHit, SessionInfoIntent, SessionsIntent, SettingsIntent, ShellRunKind,
+        ShellRunView, TimelineHit, TimelineLineHit, TimelineRow, TimelineSearchView, TimelineShown,
     };
 
+    /// The answer to `intent` but what it sends of the rows, which
+    /// [`answer_rows`] keeps.
     fn answer(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
+        without_rows(answer_rows(synced, intent))
+    }
+
+    fn answer_rows(synced: &mut Synced, intent: SessionIntent) -> Vec<Out> {
         synced.worker.answer(Request::Session(intent))
+    }
+
+    fn without_rows(outs: Vec<Out>) -> Vec<Out> {
+        outs.into_iter()
+            .filter(|out| !matches!(out, Out::Timeline(_)))
+            .collect()
+    }
+
+    /// The first of `outs` that is not of the rows: the page, its failure or
+    /// its end.
+    fn page_out(outs: &[Out]) -> Option<&Out> {
+        outs.iter().find(|out| !matches!(out, Out::Timeline(_)))
+    }
+
+    /// The rows and search as Dart holds them, from each `TimelineShown` it
+    /// is sent: a patch applies only to the rows of its `base`.
+    #[derive(Debug, Default)]
+    struct Held {
+        rev: Option<u32>,
+        rows: Vec<TimelineRow>,
+        search: Option<TimelineSearchView>,
+    }
+
+    /// The rows `outs` send, whole or in a splice.
+    fn inserted(outs: &[Out]) -> impl Iterator<Item = &TimelineRow> {
+        outs.iter().flat_map(|out| match out {
+            Out::Timeline(TimelineShown::Reset { rows, .. }) => rows.iter().collect(),
+            Out::Timeline(TimelineShown::Patch { splices, .. }) => {
+                splices.iter().flat_map(|splice| &splice.inserted).collect()
+            }
+            _ => Vec::new(),
+        })
+    }
+
+    impl Held {
+        /// Takes the `TimelineShown`s of `outs`, in order.
+        fn take(&mut self, outs: &[Out]) -> &Self {
+            for out in outs {
+                let Out::Timeline(shown) = out else {
+                    continue;
+                };
+                match shown.clone() {
+                    TimelineShown::Reset {
+                        rev, rows, search, ..
+                    } => {
+                        self.rev = Some(rev);
+                        self.rows = rows;
+                        self.search = search.map(|search| *search);
+                    }
+                    TimelineShown::Patch {
+                        base,
+                        rev,
+                        splices,
+                        search,
+                        ..
+                    } => {
+                        assert_eq!(self.rev, Some(base), "a patch of rows not held");
+                        self.rev = Some(rev);
+                        for splice in splices {
+                            let at = position(splice.at);
+                            self.rows
+                                .splice(at..at + position(splice.removed), splice.inserted);
+                        }
+                        match search {
+                            SearchChange::Same => {}
+                            SearchChange::Closed => self.search = None,
+                            SearchChange::Open { search } => self.search = Some(*search),
+                        }
+                    }
+                }
+            }
+            self
+        }
     }
 
     fn open(session: SessionId) -> SessionIntent {
@@ -1203,7 +1317,7 @@ mod tests {
 
     /// The mode's label, of a page that is the first of `outs`.
     fn mode(outs: &[Out]) -> &str {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { agent, .. })) => &agent.mode_label,
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -1217,7 +1331,7 @@ mod tests {
     /// The prompt that recreates a refused session, of a page that is the
     /// first of `outs`.
     fn recreate(outs: &[Out]) -> Option<&CreatePrompt> {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { recreate, .. })) => recreate.as_deref(),
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -1286,7 +1400,7 @@ mod tests {
     fn it_shows_its_session_and_follows_what_sync_brings() {
         let (mut synced, session) = synced();
         let outs = answer(&mut synced, open(session));
-        let [Out::Session(SessionShown::Page { session_id, .. })] = &outs[..] else {
+        let Some(Out::Session(SessionShown::Page { session_id, .. })) = page_out(&outs) else {
             panic!("expected the page, got {outs:?}");
         };
         assert_eq!(*session_id, session.0.to_string());
@@ -1296,7 +1410,7 @@ mod tests {
             mode: PermissionMode::Plan,
             answers: None,
         };
-        let outs = synced.worker.answer(linked(logged(session, 2, plan)));
+        let outs = without_rows(synced.worker.answer(linked(logged(session, 2, plan))));
         assert_eq!(mode(&outs), "plan");
         assert_eq!(outs.len(), 1, "{outs:?}");
         assert_eq!(synced.worker.answer(next_request()), []);
@@ -1410,7 +1524,7 @@ mod tests {
             .unwrap();
         answer(&mut synced, open(session));
 
-        let page = |outs: &[Out]| match outs.first() {
+        let page = |outs: &[Out]| match page_out(outs) {
             Some(Out::Session(SessionShown::Page { frame, work, .. })) => {
                 (frame.clone(), work.clone())
             }
@@ -1468,7 +1582,7 @@ mod tests {
 
     /// The contexts, of a page that is the first of `outs`.
     fn contexts(outs: &[Out]) -> &ContextsView {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { contexts, .. })) => contexts,
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -1557,7 +1671,7 @@ mod tests {
 
     /// The view shown, of a page that is the first of `outs`.
     fn view(outs: &[Out]) -> &ShownView {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { shown, .. })) => shown,
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -1635,7 +1749,7 @@ mod tests {
 
     /// The Now strip, of a page that is the first of `outs`.
     fn now(outs: &[Out]) -> &NowStrip {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { now, .. })) => now,
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -1750,7 +1864,7 @@ mod tests {
 
     /// What the agent asks, of a page that is the first of `outs`.
     fn ask(outs: &[Out]) -> &AskView {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { ask: Some(ask), .. })) => ask,
             _ => panic!("expected an ask, got {outs:?}"),
         }
@@ -1939,7 +2053,7 @@ mod tests {
     }
 
     fn attachments(outs: &[Out]) -> &AttachmentsView {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { attachments, .. })) => attachments,
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -2092,17 +2206,9 @@ mod tests {
         assert_eq!(queued(&synced), []);
     }
 
-    /// The rows, of a page that is the first of `outs`.
-    fn rows(outs: &[Out]) -> &[TimelineRow] {
-        match outs.first() {
-            Some(Out::Session(SessionShown::Page { rows, .. })) => rows,
-            _ => panic!("expected the page, got {outs:?}"),
-        }
-    }
-
     /// The row of the call titled `title`, if it shows.
-    fn row_of<'a>(outs: &'a [Out], title: &str) -> Option<&'a TimelineRow> {
-        rows(outs)
+    fn row_of<'a>(held: &'a Held, title: &str) -> Option<&'a TimelineRow> {
+        held.rows
             .iter()
             .find(|row| row.tool.as_ref().is_some_and(|tool| tool.title == title))
     }
@@ -2157,22 +2263,25 @@ mod tests {
             .core
             .dispatch(Action::OpenSession(session))
             .unwrap();
-        let outs = answer(&mut synced, open(session));
-        let run = rows(&outs)
+        let mut held = Held::default();
+        let outs = answer_rows(&mut synced, open(session));
+        let run = held
+            .take(&outs)
+            .rows
             .iter()
             .find(|row| row.kind == RowKind::Steps)
             .map(|row| row.key.clone())
             .unwrap();
         assert_eq!(run, "g:2");
-        assert!(row_of(&outs, "cargo test").is_none(), "folded");
+        assert!(row_of(&held, "cargo test").is_none(), "folded");
 
         let unfold = |key: &str, unfold| SessionIntent::UnfoldSteps {
             session_id: session_id.clone(),
             key: key.into(),
             unfold,
         };
-        let outs = answer(&mut synced, unfold(&run, true));
-        let row = row_of(&outs, "cargo test").unwrap();
+        let outs = answer_rows(&mut synced, unfold(&run, true));
+        let row = row_of(held.take(&outs), "cargo test").unwrap();
         assert_eq!(row.key, "s:2");
         assert!(row.expandable && !row.expanded);
         synced.requests.try_iter().for_each(drop);
@@ -2181,8 +2290,8 @@ mod tests {
             session_id: session_id.clone(),
             key: "s:2".into(),
         };
-        let outs = answer(&mut synced, expand);
-        assert!(row_of(&outs, "cargo test").unwrap().expanded);
+        let outs = answer_rows(&mut synced, expand);
+        assert!(row_of(held.take(&outs), "cargo test").unwrap().expanded);
         let downloads: Vec<_> = synced
             .requests
             .try_iter()
@@ -2197,11 +2306,14 @@ mod tests {
             session_id: session_id.clone(),
             key: "s:2".into(),
         };
-        let outs = answer(&mut synced, collapse);
-        assert!(!row_of(&outs, "cargo test").unwrap().expanded);
+        let outs = answer_rows(&mut synced, collapse);
+        assert!(!row_of(held.take(&outs), "cargo test").unwrap().expanded);
 
-        let outs = answer(&mut synced, unfold(&run, false));
-        assert!(row_of(&outs, "cargo test").is_none(), "folded again");
+        let outs = answer_rows(&mut synced, unfold(&run, false));
+        assert!(
+            row_of(held.take(&outs), "cargo test").is_none(),
+            "folded again"
+        );
 
         let failed = Out::Session(SessionShown::Failed {
             message: "not a timeline key: \"g:2\"".into(),
@@ -2210,43 +2322,36 @@ mod tests {
             session_id: session_id.clone(),
             key: run.clone(),
         };
-        assert_eq!(answer(&mut synced, expand_run), [failed]);
+        assert_eq!(answer_rows(&mut synced, expand_run), [failed]);
         let failed = Out::Session(SessionShown::Failed {
             message: "not a steps key: \"s:2\"".into(),
         });
-        assert_eq!(answer(&mut synced, unfold("s:2", true)), [failed]);
-    }
-
-    /// The search, of a page that is the first of `outs`.
-    fn search(outs: &[Out]) -> Option<&TimelineSearchView> {
-        match outs.first() {
-            Some(Out::Session(SessionShown::Page { search, .. })) => search.as_deref(),
-            _ => panic!("expected the page, got {outs:?}"),
-        }
+        assert_eq!(answer_rows(&mut synced, unfold("s:2", true)), [failed]);
     }
 
     #[test]
     fn each_search_intent_reaches_its_operation_and_a_bad_id_goes_out_as_failed() {
         let (mut synced, session) = synced();
         let session_id = session.0.to_string();
-        let outs = answer(&mut synced, open(session));
-        assert_eq!(search(&outs), None);
+        let mut held = Held::default();
+        let outs = answer_rows(&mut synced, open(session));
+        assert_eq!(held.take(&outs).search, None);
 
         let step = |session_id: &str| SessionIntent::StepSearch {
             session_id: session_id.into(),
             older: true,
         };
-        let outs = answer(&mut synced, step(&session_id));
-        assert_eq!(search(&outs), None, "no search open to step");
+        let outs = answer_rows(&mut synced, step(&session_id));
+        assert_eq!(held.take(&outs).search, None, "no search open to step");
         let close = SessionIntent::CloseSearch {
             session_id: session_id.clone(),
         };
-        assert_eq!(search(&answer(&mut synced, close)), None);
+        assert_eq!(held.take(&answer_rows(&mut synced, close)).search, None);
 
         let failed = Out::Session(SessionShown::Failed {
             message: "not a session id: \"s1\"".into(),
         });
-        assert_eq!(answer(&mut synced, step("s1")), [failed]);
+        assert_eq!(answer_rows(&mut synced, step("s1")), [failed]);
     }
 
     #[test]
@@ -2275,14 +2380,19 @@ mod tests {
             }),
         };
 
-        let outs = answer(&mut synced, open_at("s:2"));
-        let search = search(&outs).expect("the search is open");
+        let outs = answer_rows(&mut synced, open_at("s:2"));
+        let mut held = Held::default();
+        let search = held
+            .take(&outs)
+            .search
+            .as_ref()
+            .expect("the search is open");
         assert_eq!(
             (search.count_label.as_str(), search.current_key.as_deref()),
             ("1 of 2", Some("s:2"))
         );
 
-        let outs = answer(&mut synced, open_at("not a key"));
+        let outs = answer_rows(&mut synced, open_at("not a key"));
         assert!(
             matches!(&outs[..], [Out::Session(SessionShown::Failed { .. })]),
             "{outs:?}"
@@ -2339,7 +2449,7 @@ mod tests {
     }
 
     fn composer(outs: &[Out]) -> &ComposerScreenView {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { composer, .. })) => composer,
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -2694,8 +2804,9 @@ mod tests {
                 epoch: 0,
                 visit: 1,
             }));
-        answer(&mut synced, open(session));
-        let outs = answer(
+        let mut held = Held::default();
+        held.take(&answer_rows(&mut synced, open(session)));
+        let outs = answer_rows(
             &mut synced,
             SessionIntent::UnfoldSteps {
                 session_id: session_id.clone(),
@@ -2703,7 +2814,7 @@ mod tests {
                 unfold: true,
             },
         );
-        let words = row_of(&outs, "cat a")
+        let words = row_of(held.take(&outs), "cat a")
             .unwrap()
             .tool
             .as_ref()
@@ -2785,20 +2896,25 @@ mod tests {
         synced
             .worker
             .answer(Request::Link(LinkIntent::Open { epoch: 0, visit: 1 }));
-        let rev = composer(&answer(&mut synced, open(session))).rev;
-        answer(&mut synced, edited(session, rev, "hi"));
+        let mut held = Held::default();
+        let opened = answer_rows(&mut synced, open(session));
+        held.take(&opened);
+        let rev = composer(&opened).rev;
+        held.take(&answer_rows(&mut synced, edited(session, rev, "hi")));
         let send = SessionIntent::Send {
             session_id: session_id.clone(),
             rev,
         };
-        let outs = answer(&mut synced, send);
-        let pending = rows(&outs)
+        let outs = answer_rows(&mut synced, send);
+        let pending = held
+            .take(&outs)
+            .rows
             .iter()
             .find(|row| row.kind == RowKind::PendingMessage)
             .unwrap()
             .clone();
         let rev = composer(&outs).rev;
-        answer(&mut synced, edited(session, rev, "more"));
+        answer_rows(&mut synced, edited(session, rev, "more"));
 
         let save = |key: &str| SessionIntent::SaveSnippet {
             session_id: session_id.clone(),
@@ -2806,10 +2922,10 @@ mod tests {
             name: "greeting".into(),
         };
         assert!(matches!(
-            &answer(&mut synced, save("x1"))[..],
+            &answer_rows(&mut synced, save("x1"))[..],
             [Out::Session(SessionShown::Failed { .. })]
         ));
-        let outs = answer(&mut synced, save(&pending.key));
+        let outs = answer_rows(&mut synced, save(&pending.key));
         assert_eq!(outs.len(), 1, "on the session page alone: {outs:?}");
         let snippets: Vec<_> = composer(&outs)
             .snippets
@@ -2825,9 +2941,9 @@ mod tests {
         let failed = Out::Session(SessionShown::Failed {
             message: "not a command id: \"c1\"".into(),
         });
-        assert_eq!(answer(&mut synced, edit("c1")), [failed]);
+        assert_eq!(answer_rows(&mut synced, edit("c1")), [failed]);
         let command_id = pending.command_id.unwrap();
-        let outs = answer(&mut synced, edit(&command_id));
+        let outs = answer_rows(&mut synced, edit(&command_id));
         assert_eq!(composer(&outs).text, "hi\n\nmore");
         assert!(composer(&outs).rev > rev, "the field is set");
         assert!(
@@ -2841,14 +2957,19 @@ mod tests {
     fn a_refused_take_back_goes_out_as_failed() {
         let (mut synced, session) = synced();
         let session_id = session.0.to_string();
-        let rev = composer(&answer(&mut synced, open(session))).rev;
-        answer(&mut synced, edited(session, rev, "hi"));
+        let mut held = Held::default();
+        let opened = answer_rows(&mut synced, open(session));
+        held.take(&opened);
+        let rev = composer(&opened).rev;
+        held.take(&answer_rows(&mut synced, edited(session, rev, "hi")));
         let send = SessionIntent::Send {
             session_id: session_id.clone(),
             rev,
         };
-        let outs = answer(&mut synced, send);
-        let command_id = rows(&outs)
+        let outs = answer_rows(&mut synced, send);
+        let command_id = held
+            .take(&outs)
+            .rows
             .iter()
             .find_map(|row| row.command_id.clone())
             .unwrap();
@@ -2859,7 +2980,7 @@ mod tests {
             command_id,
         };
         let message = SessionPageError::NotEdited.to_string();
-        let outs = answer(&mut synced, edit);
+        let outs = answer_rows(&mut synced, edit);
         assert_eq!(
             outs.first(),
             Some(&Out::Session(SessionShown::Failed { message }))
@@ -2876,7 +2997,7 @@ mod tests {
     }
 
     fn row_effect(outs: &[Out]) -> Option<&RowEffectView> {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { row_effect, .. })) => row_effect.as_deref(),
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -2973,7 +3094,7 @@ mod tests {
 
     /// The shell runs, of a page that is the first of `outs`.
     fn shell(outs: &[Out]) -> &[ShellRunView] {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { shell, .. })) => shell,
             _ => panic!("expected the page, got {outs:?}"),
         }
@@ -3032,7 +3153,7 @@ mod tests {
         assert!(run.can_stop && run.discardable, "{run:?}");
         let as_row = format!("p:{id}");
         assert!(
-            rows(&outs).iter().all(|row| row.key != as_row),
+            inserted(&outs).all(|row| row.key != as_row),
             "the Chat tab's rows stay apart: {outs:?}"
         );
     }
@@ -3147,7 +3268,7 @@ mod tests {
 
     /// The app screen, of a page that is the first of `outs`.
     fn app_screen(outs: &[Out]) -> Option<&ScreenPaneView> {
-        match outs.first() {
+        match page_out(outs) {
             Some(Out::Session(SessionShown::Page { app_screen, .. })) => app_screen.as_deref(),
             _ => panic!("expected the page, got {outs:?}"),
         }

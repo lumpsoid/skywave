@@ -140,13 +140,14 @@ List<TimelineRow> probeRows(int events) => [
           ),
 ];
 
-/// Pumps the rows of [events] events of the hub's session probe, then sends
-/// the session page anew 20 times, each with the newest row changed, as the
-/// hub does once per event, and times each: decoding the bytes Rust sent,
-/// taking the screen (the page's listener, up to its `setState`), and the frame
-/// that draws it (build, layout and paint on the UI thread). Prints the size of
-/// one screen and a summary of the three times. Nothing is asserted about the
-/// times: they depend on the machine.
+/// Pumps the rows of [events] events of the hub's session probe, then changes
+/// the newest row 20 times, as the hub does once per event, and sends what the
+/// hub sends for each: the rows' patch, then the rest of the page (D72). Times
+/// each: decoding the bytes Rust sent, taking both (the listeners, up to their
+/// `setState`), and the frame that draws them (build, layout and paint on the
+/// UI thread). Prints the size of one patch and one page and a summary of the
+/// three times. Nothing is asserted about the times: they depend on the
+/// machine.
 Future<void> measureDecodeAndDraw(WidgetTester tester, int events) async {
   final rows = probeRows(events);
   final count = rows.length;
@@ -154,19 +155,25 @@ Future<void> measureDecodeAndDraw(WidgetTester tester, int events) async {
   final decode = <int>[];
   final take = <int>[];
   final draw = <int>[];
-  var bytes = 0;
+  var patchBytes = 0;
+  var pageBytes = 0;
   for (var step = 0; step < 20; step++) {
     sent.session.rows = [
       ...rows.take(count - 1),
       row('s:${count - 1}', 'row ${count - 1} · $step'),
     ];
-    final encoded = sent.session.page().bincodeSerialize();
-    bytes = encoded.length;
+    final patch = sent.session.rowsUpdate()!.bincodeSerialize();
+    final page = sent.session.page().bincodeSerialize();
+    patchBytes = patch.length;
+    pageBytes = page.length;
     final decodeWatch = Stopwatch()..start();
-    final shown = SessionShown.bincodeDeserialize(encoded);
+    final rowsShown = TimelineShown.bincodeDeserialize(patch);
+    final pageShown = SessionShown.bincodeDeserialize(page);
     decodeWatch.stop();
     final takeWatch = Stopwatch()..start();
-    sent.session.send(shown);
+    sent.session
+      ..sendRows(rowsShown)
+      ..send(pageShown);
     takeWatch.stop();
     // The frame's own work: from its first callback to its last, both run on
     // the UI thread, so waiting for the vsync is left out.
@@ -195,7 +202,8 @@ Future<void> measureDecodeAndDraw(WidgetTester tester, int events) async {
   }
 
   debugPrint(
-    'decode and draw: events=$events rows=$count bytes=$bytes screens=18 '
+    'decode and draw: events=$events rows=$count patch=${patchBytes}B '
+    'page=${pageBytes}B screens=18 '
     '(2 warm-up dropped) decode ${summary(decode)}; take ${summary(take)}; '
     'draw ${summary(draw)}',
   );

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:skywave_gui/session/markdown_body.dart';
 import 'package:skywave_gui/session/reader_page.dart';
+import 'package:skywave_gui/session/timeline_rows.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
 import '../fakes.dart';
@@ -56,6 +57,7 @@ double timelineOffset(WidgetTester tester) =>
 Future<void> pumpOpenReader(
   WidgetTester tester, {
   required ValueNotifier<SessionShownPage?> shown,
+  required TimelineRows timeline,
   required List<SessionIntent> sent,
   LinkFailures? links,
 }) async {
@@ -67,6 +69,7 @@ Future<void> pumpOpenReader(
             onPressed: () => showReader(
               context,
               shown: shown,
+              timeline: timeline,
               rowKey: 's:1',
               sendSession: sent.add,
               links: links ?? silentLinks(),
@@ -234,6 +237,7 @@ void main() {
     await pumpOpenReader(
       tester,
       shown: ValueNotifier(FakeSession(rows: timeline).page()),
+      timeline: FakeSession(rows: timeline).rowsHeld(),
       sent: sent,
     );
 
@@ -271,6 +275,7 @@ void main() {
     await pumpOpenReader(
       tester,
       shown: ValueNotifier(FakeSession(rows: timeline).page()),
+      timeline: FakeSession(rows: timeline).rowsHeld(),
       sent: <SessionIntent>[],
       links: LinkFailures(report: (_) {}, failure: failure),
     );
@@ -305,7 +310,12 @@ void main() {
     final session = FakeSession(rows: timeline);
     final shown = ValueNotifier<SessionShownPage?>(session.page());
     final sent = <SessionIntent>[];
-    await pumpOpenReader(tester, shown: shown, sent: sent);
+    await pumpOpenReader(
+      tester,
+      shown: shown,
+      timeline: session.rowsHeld(),
+      sent: sent,
+    );
 
     expect(find.text('the start', findRichText: true), findsOneWidget);
     expect(find.byKey(const Key('reader-read-all')), findsOneWidget);
@@ -339,6 +349,8 @@ void main() {
         ],
       ),
     ];
+    // Rust sends the row's change, then the page.
+    session.show();
     shown.value = session.page();
     await tester.pumpAndSettle();
 

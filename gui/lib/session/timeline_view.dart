@@ -52,8 +52,8 @@ class TimelineView extends StatefulWidget {
   /// The session shown.
   final String sessionId;
 
-  /// The rows, oldest first, as the session page last sent them; null before
-  /// it has.
+  /// The rows, oldest first, as Rust last sent them; null before it has. A
+  /// change comes as a new list: the same list is taken as unchanged.
   final List<TimelineRow>? rows;
 
   /// The search through the rows, while one is open.
@@ -104,9 +104,9 @@ class TimelineViewState extends State<TimelineView> {
   final _heights = _Heights();
   double? _heightsWidth;
 
-  /// The rows as last sent with a change, and where each key is in them (the
-  /// first row with a repeated key wins); [_heights] is indexed to them. A
-  /// screen sent again with the same rows changes neither.
+  /// The rows as last taken, and where each key is in them (the first row
+  /// with a repeated key wins); [_heights] is indexed to them. Rows that
+  /// change in place, keys where they were, keep both indexes.
   List<TimelineRow> _rows = const [];
   Map<String, int> _indexByKey = const {};
 
@@ -138,13 +138,24 @@ class TimelineViewState extends State<TimelineView> {
   int _indexOf(String key) => _indexByKey[key] ?? -1;
 
   void _takeRows(List<TimelineRow> rows) {
+    final sameKeys = _sameKeys(rows, _rows);
     _rows = rows;
+    if (sameKeys) return;
     final index = <String, int>{};
     for (var i = 0; i < rows.length; i++) {
       index.putIfAbsent(rows[i].key, () => i);
     }
     _indexByKey = index;
     _heights.index(rows);
+  }
+
+  /// Whether [a] and [b] hold the same keys in the same places.
+  static bool _sameKeys(List<TimelineRow> a, List<TimelineRow> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].key != b[i].key) return false;
+    }
+    return true;
   }
 
   void _takeSearch(TimelineSearchView? search) {
@@ -172,7 +183,8 @@ class TimelineViewState extends State<TimelineView> {
     super.didUpdateWidget(oldWidget);
     final rows = widget.rows ?? const <TimelineRow>[];
     final session = widget.sessionId != oldWidget.sessionId;
-    if (session || !listEquals(rows, _rows)) _rowsChanged(rows, session);
+    // Each change is a new list (TimelineRows): no row is compared.
+    if (session || !identical(rows, _rows)) _rowsChanged(rows, session);
     if (!identical(widget.search, oldWidget.search)) {
       _searchChanged(widget.search);
     }

@@ -80,9 +80,10 @@ fn measure(length: usize) {
         panic!("the session is held");
     };
     let rows = screen.rows.len();
-    let bytes = hub::shown_bytes(opened).unwrap().len();
+    let opened = hub::shown_bytes(&mut page, opened).unwrap();
+    let bytes: usize = opened.iter().map(Vec::len).sum();
 
-    let (mut synced, mut sent) = (Vec::new(), Vec::new());
+    let (mut synced, mut sent, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
     for n in length..length + TIMED {
         log.apply(vec![turns.event(n)]);
         let started = Instant::now();
@@ -91,15 +92,19 @@ fn measure(length: usize) {
         let screen = page.synced(&core).unwrap();
         synced.push(started.elapsed());
         let started = Instant::now();
-        let shown = hub::shown_bytes(screen).unwrap();
+        let shown = hub::shown_bytes(&mut page, screen).unwrap();
         sent.push(started.elapsed());
-        assert!(!shown.is_empty());
+        // The rows' update first, if any, then the rest of the page.
+        sizes.push(shown.iter().map(Vec::len).sum::<usize>());
     }
+    sizes.sort_unstable();
     println!(
-        "{length:>6} events, {rows:>5} rows, {:>6} KiB: per event: synced {}, mapped and serialized {}",
+        "{length:>6} events, {rows:>5} rows, {:>6} KiB opened: per event: synced {}, mapped and \
+         serialized {}, {} B sent (p50)",
         bytes / 1024,
         figures(&mut synced),
         figures(&mut sent),
+        sizes[sizes.len() / 2],
     );
 }
 

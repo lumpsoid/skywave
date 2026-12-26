@@ -85,6 +85,7 @@ void main() {
             pairing: silentChannel(),
             workdir: silentChannel(),
             session: session.channel,
+            timeline: session.timeline,
             sessionInfo: silentChannel(),
             sessions: SessionsChannel(
               shown: sessions.stream,
@@ -166,6 +167,7 @@ void main() {
               pairing: silentChannel(),
               workdir: silentChannel(),
               session: silentChannel(),
+              timeline: const Stream.empty(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -256,6 +258,7 @@ void main() {
             pairing: silentChannel(),
             workdir: silentChannel(),
             session: silentChannel(),
+            timeline: const Stream.empty(),
             sessionInfo: silentChannel(),
             sessions: silentChannel(),
             search: silentChannel(),
@@ -292,7 +295,10 @@ void main() {
       MaterialApp(
         home: ScreenNavigator(
           routes: routes,
-          channels: silentChannels(session: session.channel),
+          channels: silentChannels(
+            session: session.channel,
+            timeline: session.timeline,
+          ),
         ),
       ),
     );
@@ -353,7 +359,10 @@ void main() {
       MaterialApp(
         home: ScreenNavigator(
           routes: routes,
-          channels: silentChannels(session: session.channel),
+          channels: silentChannels(
+            session: session.channel,
+            timeline: session.timeline,
+          ),
         ),
       ),
     );
@@ -390,7 +399,10 @@ void main() {
       MaterialApp(
         home: ScreenNavigator(
           routes: routes,
-          channels: silentChannels(session: session.channel),
+          channels: silentChannels(
+            session: session.channel,
+            timeline: session.timeline,
+          ),
         ),
       ),
     );
@@ -426,9 +438,7 @@ void main() {
     expect(find.text('ask · Opus · high'), findsOneWidget);
   });
 
-  testWidgets('Escape goes back one route where there is one', (
-    tester,
-  ) async {
+  testWidgets('Escape goes back one route where there is one', (tester) async {
     final routes = RouteStack();
     await tester.pumpWidget(
       MaterialApp(
@@ -519,6 +529,7 @@ void main() {
               pairing: silentChannel(),
               workdir: silentChannel(),
               session: silentChannel(),
+              timeline: const Stream.empty(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -646,6 +657,7 @@ void main() {
               ),
               workdir: silentChannel(),
               session: silentChannel(),
+              timeline: const Stream.empty(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -744,6 +756,7 @@ void main() {
               pairing: silentChannel(),
               workdir: silentChannel(),
               session: silentChannel(),
+              timeline: const Stream.empty(),
               sessionInfo: silentChannel(),
               sessions: SessionsChannel(
                 shown: shown.stream,
@@ -846,6 +859,7 @@ void main() {
               pairing: silentChannel(),
               workdir: silentChannel(),
               session: silentChannel(),
+              timeline: const Stream.empty(),
               sessionInfo: silentChannel(),
               sessions: silentChannel(),
               search: silentChannel(),
@@ -1111,6 +1125,7 @@ void main() {
           pairing: silentChannel(),
           workdir: silentChannel(),
           session: silentChannel(),
+          timeline: const Stream.empty(),
           sessionInfo: silentChannel(),
           sessions: silentChannel(),
           search: silentChannel(),
@@ -1292,6 +1307,7 @@ void main() {
               pairing: silentChannel(),
               workdir: silentChannel(),
               session: session.channel,
+              timeline: session.timeline,
               sessionInfo: SessionInfoChannel(
                 shown: const Stream.empty(),
                 send: asked.add,

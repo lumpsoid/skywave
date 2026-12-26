@@ -1366,11 +1366,7 @@ void main() {
           label: 'you answered: Spelt · queued 14:02:11',
           outgoing: OutgoingView(state: OutgoingState.queued, label: 'queued'),
         );
-        await showAsk(
-          tester,
-          session,
-          oneTap(answer: answer),
-        );
+        await showAsk(tester, session, oneTap(answer: answer));
         expect(find.text(answer.label), findsOneWidget);
         expect(find.text('Send'), findsNothing);
         expect(find.text('Decline'), findsNothing);
@@ -2688,9 +2684,7 @@ void main() {
     });
 
     testWidgets('no tabs from Rust (Chat alone) leave no tab row, but '
-        'Search stays', (
-      tester,
-    ) async {
+        'Search stays', (tester) async {
       await pumpSession(tester, sessionId: 's1', timeline: holding([]));
       expect(find.byKey(const Key('view-tabs')), findsNothing);
       expect(byTooltip('Search (Ctrl+F)'), findsOneWidget);
@@ -3398,6 +3392,7 @@ void main() {
         home: SessionPage(
           channel: silentChannel(),
           onTop: true,
+          timeline: const Stream.empty(),
           link: silentLink(),
           sessionId: 's1',
           subagent: null,
@@ -3960,6 +3955,7 @@ void main() {
           home: SessionPage(
             channel: silentChannel(),
             onTop: true,
+            timeline: const Stream.empty(),
             link: silentLink(),
             sessionId: 's1',
             subagent: null,
@@ -4146,6 +4142,12 @@ void main() {
         ..physicalSize = const Size(360, 760)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      final session = FakeSession(
+        frame: frameWith(
+          usage: const [InfoFieldView(label: 'Last turn', value: r'$0.04')],
+        ),
+        rows: [row('s:1', 'first row')],
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
@@ -4153,15 +4155,9 @@ void main() {
               data: MediaQuery.of(context)
                   .copyWith(textScaler: const TextScaler.linear(1.5)),
               child: SessionPage(
-                channel: FakeSession(
-                  frame: frameWith(
-                    usage: const [
-                      InfoFieldView(label: 'Last turn', value: r'$0.04'),
-                    ],
-                  ),
-                  rows: [row('s:1', 'first row')],
-                ).channel,
+                channel: session.channel,
                 onTop: true,
+                timeline: session.timeline,
                 link: silentLink(),
                 sessionId: 's1',
                 subagent: null,
@@ -4301,6 +4297,7 @@ void main() {
               channel: FakeSession(now: nowWith(state: AgentState.working))
                   .channel,
               onTop: true,
+              timeline: const Stream.empty(),
               link: silentLink(),
               sessionId: 's1',
               subagent: null,
@@ -4491,6 +4488,7 @@ void main() {
             channel: FakeSession(now: nowWith(state: AgentState.working))
                 .channel,
             onTop: true,
+            timeline: const Stream.empty(),
             link: silentLink(),
             sessionId: 's1',
             subagent: null,
