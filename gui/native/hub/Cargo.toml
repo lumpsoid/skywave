@@ -45,5 +45,6 @@ uuid.workspace = true
 # `Db::refuse_writes`.
 skywave-replica = { workspace = true, features = ["fakes"] }
 tempfile.workspace = true
-# `test-util`: a paused clock, for what comes each minute.
-tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+# `test-util`: a paused clock, for what comes each minute. `fs`, `io-util`:
+# the blob_fsync_cost probe's file writes.
+tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread", "test-util"] }
