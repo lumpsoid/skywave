@@ -329,7 +329,7 @@ fn answered(synced: &Synced, number: usize) -> BlobAnswer {
 }
 
 /// The signal's name and the bytes rinf serializes it to.
-fn serialized(out: &Out) -> (&'static str, usize) {
+pub(super) fn serialized(out: &Out) -> (&'static str, usize) {
     let (name, bytes) = match out {
         Out::Alert(shown) => ("Alert", rinf::serialize(shown)),
         Out::Booted(shown) => ("Booted", rinf::serialize(shown)),

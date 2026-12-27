@@ -20,6 +20,9 @@ mod approvals;
 #[cfg(test)]
 mod blob_progress_cost;
 #[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod boot_cost;
+#[cfg(test)]
 mod catch_up_cost;
 pub(crate) mod crop;
 mod follow;
@@ -629,6 +632,11 @@ pub(crate) mod tests {
             let preferences =
                 Preferences::open(self.core.db(), self._dir.path(), background_service);
             Worker::new(self.core.clone(), preferences, clock)
+        }
+
+        /// The core's data dir, gone with this.
+        pub(crate) fn dir(&self) -> &std::path::Path {
+            self._dir.path()
         }
 
         /// From here on the pairing's record can't be written.
