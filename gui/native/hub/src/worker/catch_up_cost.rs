@@ -27,8 +27,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use skywave_proto::{
-    CommandId, Event, EventBatch, EventKind, Full, SessionState, ToolCall, ToolDisplay, ToolKind,
-    ToolResult, TurnUsage,
+    CommandId, Event, EventBatch, EventKind, Full, RunWhen, SessionState, ToolCall, ToolDisplay,
+    ToolKind, ToolResult, TurnUsage,
 };
 use skywave_replica::{
     CallId, DB_FILE, DeviceId, LinkReport, PairedLink, Seq, SessionId, Store, synced_link,
@@ -47,6 +47,10 @@ const SESSIONS: usize = 332;
 const LONGEST: usize = 7_700;
 /// The other sessions that run at a time.
 const AT_ONCE: usize = 4;
+/// Shell commands run, spread evenly over the log, and how many differ: as
+/// many as on the maintainer's machine.
+const SHELL_RUNS: usize = 356;
+const SHELL_COMMANDS: usize = 198;
 /// Events a pull brings, the server's default.
 pub(super) const PULL: usize = 500;
 
@@ -370,7 +374,11 @@ impl Server {
     }
 
     fn next(&mut self) -> Event {
-        let event = if self.sent.is_multiple_of(EVENTS / LONGEST) {
+        let event = if self.sent % (EVENTS / SHELL_RUNS) == 1 {
+            let run = self.sent / (EVENTS / SHELL_RUNS);
+            let (agent, _) = self.running.front().expect("sessions run");
+            event(agent.session, shell(run % SHELL_COMMANDS))
+        } else if self.sent.is_multiple_of(EVENTS / LONGEST) {
             self.longest.event()
         } else {
             let (mut agent, left) = self.running.pop_front().expect("sessions run");
@@ -466,6 +474,15 @@ impl Agent {
             command_id: (step == 0).then(CommandId::new),
             ..event(self.session, kind)
         }
+    }
+}
+
+/// The `n`th command run in a session's shell.
+fn shell(n: usize) -> EventKind {
+    EventKind::ShellRequested {
+        command: format!("cargo test -p crate{n} -- --nocapture 2>&1 | tail -40"),
+        when: RunWhen::Always,
+        by: DeviceId::new(),
     }
 }
 
