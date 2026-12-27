@@ -2386,3 +2386,51 @@ page's failure shows as a snackbar over another.
 - `app` or `client` as a crate name (user decision): too broad. One looks for
   application logic in `app`, and both heads are clients.
 - One cut-over at the end: the app would not work in between.
+
+## D73. Screens stay whole; what a change touched and what a widget shows decide the work
+
+Every change to the replica had each open page build its whole screen again,
+and Dart build every widget in view for each screen it took. perf-03, 04, 07
+and 19 each fixed that for one page, so the design itself was put to the
+question (perf-22 `7121b3`, perf-23 `2b4f22`; user decision, 2026-12-27).
+Measured on the OnePlus 6 with prototypes, medians.
+
+**Decided:**
+- **C2 stays.** A page answers with its whole screen. The timeline's
+  `Reset`/`Patch` (D72) stays the one named diff.
+- **A list derives in one pass.** What a view reads of the outbox per
+  session is looked up in an index built once per call, never scanned per
+  row. The session list at 330 sessions and 10,000 answered commands: 265 ms
+  to 5.7 ms.
+- **The replica says which session a change touched**, as a version per
+  session and one for everything else, beside `Core::change_count`. The
+  worker leaves the session page alone while its session's has not moved.
+  Until then an event in any other session builds the open session's whole
+  timeline to send nothing: 101 ms at 10,000 events, 5.6 ms without. A write
+  counts as touching everything unless its path says otherwise. A batch
+  does when it brings what other sessions show (offered models, safety
+  rules, shell history, a dropped session, a purged blob), and it touches
+  the session of each accepted command whose seq the cursor passes.
+- **Dart keeps a part's widget while its data is equal**, with one shared
+  widget around each row and section, compared by the bindings' `==`.
+  Flutter skips a widget that is the same object, and only the rows in view
+  are compared. The session list at 330 sessions: 1,876 elements built per
+  change to 776, a frame 19.4 ms to 11.1 ms. The p90 is still 18.7 ms, with
+  the app bar and page frame not kept yet.
+- **A covered session list is sent nothing**, as the session page already is
+  not (`Cover`): it lies under the session page most of the time. Uncovered,
+  it opens again and gets a fresh list, so going back can show the older one
+  for a moment.
+
+**Rejected:**
+- Rebuilding only the touched rows of a screen, or keeping each session's
+  derived state in the model: a new invariant over every outbox write,
+  settle, cursor move and resync, to save the few ms the index leaves.
+- Rows with an id and a revision that Dart keeps by id: `==` gives the same
+  skip with nothing added to the signals.
+- `Reset`/`Patch` for every keyed list: beyond the kept widgets it saves the
+  decode alone, 3 to 4 ms at 330 rows, for revisions and re-sync rules on
+  each page.
+
+**Left as is:** an event in the open session itself costs about 120 ms at
+10,000 events, under the 250 ms bound (perf meta, follow-up 03).
