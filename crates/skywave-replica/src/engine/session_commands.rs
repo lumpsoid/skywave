@@ -1,7 +1,7 @@
 //! The outbox's commands of one session, and of every session in one pass
 //! (D73).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use skywave_proto::{CommandKind, SessionId};
 
@@ -55,9 +55,19 @@ pub(crate) struct CommandsBySession<'a>(HashMap<SessionId, Vec<&'a OutboxEntry>>
 
 impl<'a> CommandsBySession<'a> {
     pub(crate) fn new(outbox: &'a [OutboxEntry]) -> Self {
+        Self::keeping(outbox, |_| true)
+    }
+
+    /// The commands of `sessions` alone: any other has none here. For a few
+    /// sessions, as most batches name, it keeps next to nothing.
+    pub(crate) fn only(outbox: &'a [OutboxEntry], sessions: &HashSet<SessionId>) -> Self {
+        Self::keeping(outbox, |id| sessions.contains(&id))
+    }
+
+    fn keeping(outbox: &'a [OutboxEntry], keep: impl Fn(SessionId) -> bool) -> Self {
         let mut sessions: HashMap<SessionId, Vec<&OutboxEntry>> = HashMap::new();
         for entry in outbox {
-            if let Some(id) = command_session(&entry.command.kind) {
+            if let Some(id) = command_session(&entry.command.kind).filter(|id| keep(*id)) {
                 sessions.entry(id).or_default().push(entry);
             }
         }
@@ -123,5 +133,10 @@ mod tests {
         for id in [one, other, quiet] {
             assert_eq!(sessions.of(id), commands_of(&outbox, id));
         }
+
+        let only = CommandsBySession::only(&outbox, &HashSet::from([one, quiet]));
+        assert_eq!(only.of(one), sessions.of(one));
+        assert!(only.of(other).is_empty(), "not one of those asked for");
+        assert!(only.of(quiet).is_empty());
     }
 }
