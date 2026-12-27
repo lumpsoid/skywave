@@ -215,6 +215,31 @@ void main() {
     expect(second.visit, isNot(first.visit));
   });
 
+  testWidgets('a new list builds again only the rows it changed', (
+    tester,
+  ) async {
+    SessionRow built(String id) => tester.widget<SessionRow>(
+      find.descendant(
+        of: find.byKey(ValueKey(id)),
+        matching: find.byType(SessionRow),
+      ),
+    );
+    await pump(tester, list(rows: [sessionRow('a'), sessionRow('b')]));
+    final (a, b) = (built('a'), built('b'));
+    final frame = tester.widget(find.byType(Scaffold));
+
+    final rows = [sessionRow('a', title: 'renamed'), sessionRow('b')];
+    await show(tester, list(rows: rows));
+    expect(built('a'), isNot(same(a)));
+    expect(built('a').row.title, 'renamed');
+    expect(built('b'), same(b));
+    expect(tester.widget(find.byType(Scaffold)), same(frame));
+
+    // What a row reads of the list beside its own data.
+    await show(tester, list(kind: ListKindView.all, rows: rows));
+    expect(built('b').markArchived, isTrue);
+  });
+
   testWidgets('it shows the tab of the list Rust sent, and a tap on another '
       'asks for it', (tester) async {
     await pump(tester, list(kind: ListKindView.archived));

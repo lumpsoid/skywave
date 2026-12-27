@@ -145,6 +145,9 @@ counts come from frames of their own with `debugProfileBuildsEnabled` or
 `debugProfilePaintsEnabled` on, which add one timeline block per element
 built or render object painted.
 
+The tables are of the page as it was before perf-21 (`e405bb`), which took
+every list and kept none of its widgets; what that changed is under them.
+
 OnePlus 6, profile, semantics off, the list on top:
 
 | sessions | list sent      | decode | `==` | build | layout | paint | frame | elements built | painted |
@@ -192,6 +195,19 @@ What the numbers show:
   build does not (the rows in view). They would meet near 12,000 rows on
   the phone, where decoding alone would take ~90 ms.
 
+Since perf-21 the page drops an equal list and keeps its frame, scope bar
+and rows (`Kept`). OnePlus 6, a changed list, measured the same way, before
+(one run) and after (two runs):
+
+| sessions | elements built | build p50           | frame p50           | frame p90           |
+|---------:|---------------:|--------------------:|--------------------:|--------------------:|
+|       50 |   1,750 -> 314 |  16.6 -> 3.7 / 3.0  |  20.3 -> 8.7 / 7.0  | 32.5 -> 14.7 / 14.6 |
+|      330 |   1,866 -> 300 |  11.9 -> 3.2 / 3.1  |  14.7 -> 7.0 / 7.0  | 30.1 -> 17.1 / 13.1 |
+|    1,000 |   1,866 -> 300 |  10.6 -> 2.3 / 2.3  |  13.2 -> 5.2 / 5.3  | 26.4 -> 10.5 / 12.2 |
+
+What still builds is the changed row and the lazy list's own wrappers
+around each child it holds.
+
 ## What to do in this repo
 
 1. **Keep equal screens on the Rust side.** A page controller compares
@@ -208,8 +224,11 @@ What the numbers show:
 3. **To make an unchanged part free, hand back the same widget object.**
    `const` where the widget is constant; otherwise keep the built widget
    with the data it was built from and return it while the data is the
-   same (`timeline_view.dart` keeps each row's widget by its row object,
-   `_Kept` keeps the composer). `updateChild` then skips the subtree.
+   same. `Kept` (`gui/lib/ui/kept.dart`) does that for any part: give it
+   the values the part reads as `inputs`. The session list has one around
+   its frame, its scope bar and each row and header, the session page
+   around its composer; `timeline_view.dart` keeps each row's widget by
+   its row object. `updateChild` then skips the subtree.
 4. **Don't let a covered page rebuild for nothing.** It is not painted,
    but each `setState` builds it in full. Defer what it takes until it is
    on top, or keep its rows' widgets as in 3.
