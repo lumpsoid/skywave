@@ -26,6 +26,7 @@ use crate::completion::Completer;
 use crate::conversations::Conversations;
 use crate::engine::projection::{blob_refs, is_notable};
 use crate::engine::search::SearchTarget;
+use crate::engine::touched::shown_by_others;
 use crate::identity::{Identity, Pairing, cert_fingerprint};
 use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
@@ -33,7 +34,7 @@ use crate::model::{
     ApprovalsElsewhere, AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy,
     BlobRecord, BlobStatus, FIRST_PROMPT_MAX_CHARS, LinkFacts, OutboxEntry, OutboxFile,
     OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts,
-    SessionSummary, Settings, TurnRecord, WorktreeSession, first_line,
+    SessionSummary, Settings, Touched, TurnRecord, WorktreeSession, first_line,
 };
 use crate::pairing::{PairError, PairUri, parse_fingerprint};
 use crate::seam::{Ask, OwnerRequest, Request};
@@ -364,6 +365,19 @@ impl Paired {
             link: PairedLink::Connecting,
         }
     }
+}
+
+/// The model as it was before a batch ([`Model::before_batch`]).
+#[derive(Debug)]
+pub(crate) struct BeforeBatch {
+    cursor: Seq,
+    /// What each session the batch names was called; `None` for one the
+    /// replica did not hold.
+    titles: HashMap<SessionId, Option<String>>,
+    /// The session the screen shows the events of.
+    loaded: Option<SessionId>,
+    /// They were not loaded yet: the seam loads them with the batch.
+    unloaded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2818,6 +2832,60 @@ impl Model {
             .sort_by_key(|a| std::cmp::Reverse(a.last_message_seq));
         self.note_went_idle();
         self.note_new_approvals()
+    }
+
+    /// What [`Model::touched_since`] compares with, read before `batch` is
+    /// folded.
+    pub(crate) fn before_batch(&self, batch: &EventBatch) -> BeforeBatch {
+        let sessions: HashSet<SessionId> = batch.events.iter().map(|e| e.session_id).collect();
+        BeforeBatch {
+            cursor: self.cursor,
+            titles: sessions
+                .into_iter()
+                .map(|id| (id, self.session_title(id)))
+                .collect(),
+            loaded: self.loaded_session(),
+            unloaded: self.unloaded_session().is_some(),
+        }
+    }
+
+    /// Whose views the fold of `batch` moved, all the seam did with it
+    /// included (D73): the sessions of its new events, and of this device's
+    /// accepted commands whose seq the cursor passed, which show as on their
+    /// way until then. Everything, when
+    ///
+    /// - an event changes what other sessions show ([`shown_by_others`]);
+    /// - a session got another title, or its first: a moved context names
+    ///   the session it went to and the one it came from;
+    /// - a command passed that is of no one session;
+    /// - the screen went to another session, or waited for its events.
+    pub(crate) fn touched_since(&self, before: &BeforeBatch, batch: &EventBatch) -> Touched {
+        let new = || batch.iter().filter(|(seq, _)| *seq > before.cursor);
+        let retitled =
+            |(id, title): (&SessionId, &Option<String>)| self.session_title(*id) != *title;
+        if new().any(|(_, event)| shown_by_others(&event.kind))
+            || before.titles.iter().any(retitled)
+            || before.unloaded
+            || self.loaded_session() != before.loaded
+        {
+            return Touched::Everything;
+        }
+        let passed = self.outbox.iter().filter(|entry| {
+            matches!(
+                Outgoing::from(&entry.status),
+                Outgoing::Accepted(seq) if seq > before.cursor && seq <= self.cursor
+            )
+        });
+        let commands: Option<Vec<SessionId>> = passed
+            .map(|entry| command_session(&entry.command.kind))
+            .collect();
+        match commands {
+            None => Touched::Everything,
+            Some(commands) => {
+                let events = new().map(|(_, event)| event.session_id);
+                Touched::Sessions(events.chain(commands).collect())
+            }
+        }
     }
 
     /// Settles the sessions this device saw working, once the batch is

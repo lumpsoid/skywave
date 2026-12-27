@@ -475,18 +475,30 @@ impl Worker {
         // for more, as the workdir's for a file's content or the session's
         // for a download, is found at the next request.
         let count = shared.core.change_count();
-        let since = self
-            .seen_changes
-            .map_or(ChangedSince::More, |seen| count.since(seen));
-        self.seen_changes = Some(count);
+        let seen = self.seen_changes.replace(count);
+        let since = seen.map_or(ChangedSince::More, |seen| count.since(seen));
         let changed = since == ChangedSince::More;
+        // The session page builds its whole timeline to look, so it is left
+        // alone while only other sessions changed (D73). A closed one has
+        // no rows, and may still have a draft or a move to settle.
+        let session_moved = match (seen, pages.session.open_on()) {
+            (Some(seen), Some(open)) => shared.core.session_touched_since(open, seen),
+            (None, _) | (_, None) => true,
+        };
         if changed {
-            followers.replica_changed();
-            follow::changed(shared, pages, now);
+            followers.replica_changed(session_moved);
+            follow::changed(shared, pages, now, session_moved);
         }
         // Only downloads' counts moved: the pages that show them look, at
-        // most once a second, and nothing else follows.
-        if self.progress.after(since, now) {
+        // most once a second, and nothing else follows. A change that left
+        // the session page alone moved no count and showed none, so one
+        // that waits goes on waiting.
+        let counts = if session_moved {
+            since
+        } else {
+            ChangedSince::Nothing
+        };
+        if self.progress.after(counts, now) {
             followers.download_progress();
         }
         outs.extend(follow::refresh(followers, shared, pages, clock));
@@ -1323,6 +1335,85 @@ pub(crate) mod tests {
         assert_eq!(next, wake + progress::SHOWN_EVERY);
         let outs = worker.answer(Request::Wake(next));
         assert!(timeline_text(&outs).contains("(30%)"), "{outs:?}");
+    }
+
+    /// The next event of the log, after the five of [`Downloading::new`] and
+    /// `more`: what the worker sends for it.
+    fn next_event(
+        downloading: &mut Downloading,
+        more: u64,
+        session_id: SessionId,
+        kind: EventKind,
+    ) -> Vec<Out> {
+        let event = Event {
+            session_id,
+            at: chrono::Utc::now(),
+            command_id: None,
+            context: ContextId::first_of(session_id),
+            kind,
+        };
+        let batch = EventBatch {
+            from: Seq(6 + more),
+            events: vec![event],
+        };
+        without_alerts(
+            downloading
+                .synced
+                .worker
+                .answer(linked(LinkReport::Batch(batch))),
+        )
+    }
+
+    /// Another session's event leaves the session page alone (D73): a count
+    /// that waits, which any look would show, goes on waiting for its wake.
+    /// The page's own session's event, and one every session shows, move it.
+    #[test]
+    fn another_sessions_event_leaves_the_session_page_alone() {
+        let mut downloading = Downloading::new();
+        let other = SessionId::new();
+        let created = EventKind::SessionCreated {
+            workdir: "/srv/c".into(),
+            context_name: "start".into(),
+            from: None,
+            worktree: None,
+        };
+        next_event(&mut downloading, 0, other, created);
+        downloading.open_session();
+        downloading.progress(2_000);
+        let due = downloading.synced.worker.next_wake(Instant::now());
+        assert!(due.is_some(), "the count waits");
+        let message = || EventKind::AgentMessage {
+            parent: None,
+            text: "I read the module.".into(),
+            full: None,
+        };
+
+        let outs = next_event(&mut downloading, 1, other, message());
+        assert!(!shows_session(&outs), "{outs:?}");
+        let worker = &mut downloading.synced.worker;
+        assert_eq!(worker.next_wake(Instant::now()), due, "it waits still");
+        let outs = worker.answer(Request::Wake(due.unwrap()));
+        assert!(timeline_text(&outs).contains("(20%)"), "{outs:?}");
+
+        downloading.progress(3_000);
+        let session = downloading.session;
+        let outs = next_event(&mut downloading, 2, session, message());
+        assert!(timeline_text(&outs).contains("(30%)"), "{outs:?}");
+        assert!(
+            timeline_text(&outs).contains("I read the module."),
+            "{outs:?}"
+        );
+
+        let models = vec![skywave_proto::ModelChoice {
+            id: "large".into(),
+            label: "Large".into(),
+            detail: None,
+            resolved: None,
+            efforts: Vec::new(),
+        }];
+        let offered = EventKind::ModelsOffered { models };
+        let outs = next_event(&mut downloading, 3, other, offered);
+        assert!(shows_session(&outs), "{outs:?}");
     }
 
     /// A download that pauses, fails or ends changes more than its count:

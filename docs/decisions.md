@@ -2409,8 +2409,9 @@ Measured on the OnePlus 6 with prototypes, medians.
   timeline to send nothing: 101 ms at 10,000 events, 5.6 ms without. A write
   counts as touching everything unless its path says otherwise. A batch
   does when it brings what other sessions show (offered models, safety
-  rules, shell history, a dropped session, a purged blob), and it touches
-  the session of each accepted command whose seq the cursor passes.
+  rules, shell history, a dropped session, a deleted or cropped blob, a
+  session's new title, which a moved context's other end names), and it
+  touches the session of each accepted command whose seq the cursor passes.
 - **Dart keeps a part's widget while its data is equal**, with one shared
   widget around each row and section, compared by the bindings' `==`.
   Flutter skips a widget that is the same object, and only the rows in view

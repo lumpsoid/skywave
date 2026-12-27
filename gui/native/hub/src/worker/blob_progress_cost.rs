@@ -1,8 +1,10 @@
-//! What one blob download's progress report costs the worker (perf-07). A
-//! probe, not a check: it prints and asserts nothing about time.
+//! What one blob download's progress report costs the worker (perf-07), and
+//! what an event does with a session open, its own or another's (perf-24,
+//! [`other_session_cost`]). Probes, not checks: they print and assert nothing
+//! about time.
 //!
 //! ```sh
-//! cargo test --release -p hub --lib blob_progress_cost -- --ignored --nocapture
+//! cargo test --release -p hub --lib blob_progress_cost:: -- --ignored --nocapture
 //! ```
 //!
 //! Every `PROGRESS_EVERY` (250 ms) a running download writes
@@ -201,6 +203,61 @@ fn measure(length: usize, open: Open) {
             } else {
                 &signals
             },
+        );
+    }
+}
+
+/// Events of another session, then of the open session, each as its own
+/// batch, at three lengths of the open session.
+#[test]
+#[ignore = "timing, not a check: run by hand"]
+fn other_session_cost() {
+    for length in [500, 2_000, 10_000] {
+        let mut synced = Synced::new();
+        synced.worker.answer(linked(LinkReport::Hello(hello())));
+        let session = SessionId::new();
+        let mut log = Log { next: 0 };
+        let (events, _) = replica(session, length, &[]);
+        let other = events[0].session_id;
+        for batch in events.chunks(500) {
+            synced.worker.answer(log.batch(batch.to_vec()));
+        }
+        synced.worker.answer(Request::Session(SessionIntent::Open {
+            epoch: 0,
+            visit: 1,
+            session_id: session.0.to_string(),
+            subagent: None,
+            hit: None,
+        }));
+        let message = |id| {
+            let kind = EventKind::AgentMessage {
+                parent: None,
+                text: MESSAGE.into(),
+                full: None,
+            };
+            event(id, kind)
+        };
+        // Each kind in a run of its own: a phone clocks its cores up under
+        // load, so what comes between two events would change what they take.
+        let mut run = |id| {
+            let (mut times, mut signals) = (Vec::new(), String::new());
+            for n in 0..42 {
+                let (took, sent) = timed(&mut synced, log.batch(vec![message(id)]));
+                signals = sent;
+                // The first two warm up.
+                if n > 1 {
+                    times.push(took);
+                }
+            }
+            (times, signals)
+        };
+        let (mut others, sent_other) = run(other);
+        let (mut own, sent_own) = run(session);
+        println!(
+            "{length:>6} events open: another session's event {}, sends [{sent_other}]; \
+             its own {}, sends [{sent_own}]",
+            figures(&mut others),
+            figures(&mut own),
         );
     }
 }

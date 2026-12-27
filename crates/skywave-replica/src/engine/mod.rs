@@ -8,5 +8,6 @@ pub(crate) mod outbox;
 pub(crate) mod projection;
 pub(crate) mod search;
 pub(crate) mod staging;
+pub(crate) mod touched;
 pub(crate) mod transcription;
 pub(crate) mod upload;

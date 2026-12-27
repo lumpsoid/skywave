@@ -265,7 +265,7 @@ mod tests {
                         core.shared
                             .update::<(), Infallible>(|state, requests| {
                                 requests.push(crate::Request::ListDirs {
-                                    req: state.version,
+                                    req: state.changes.read().all(),
                                     dir: String::new(),
                                 });
                                 Ok(())
