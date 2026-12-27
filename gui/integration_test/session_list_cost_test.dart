@@ -13,16 +13,13 @@ void main() {
 
   // The session counts the hub's probe measures its side at.
   group('session list per change on device', () {
-    for (final covered in [false, true]) {
-      for (final sessions in [50, 330, 1000]) {
-        testWidgets(
-          'a session list of $sessions sessions '
-          '${covered ? 'under a page' : 'on top'} reports its decode and draw time',
-          semanticsEnabled: false,
-          (tester) =>
-              measureListDecodeAndDraw(tester, sessions, covered: covered),
-        );
-      }
+    for (final sessions in [50, 330, 1000]) {
+      testWidgets(
+        'a session list of $sessions sessions reports its decode and draw '
+        'time',
+        semanticsEnabled: false,
+        (tester) => measureListDecodeAndDraw(tester, sessions),
+      );
     }
   });
 }

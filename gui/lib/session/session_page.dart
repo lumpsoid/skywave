@@ -27,6 +27,7 @@ import 'package:skywave_gui/session/timeline_view.dart';
 import 'package:skywave_gui/session/trust_command.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
+import 'package:skywave_gui/ui/kept.dart';
 import 'package:skywave_gui/workdir/opening.dart';
 
 typedef SessionChannel = PageChannel<SessionShown, SessionIntent>;
@@ -1012,7 +1013,7 @@ class _SessionPageState extends State<SessionPage> {
             child: _Column(
               // The page changes with the agent's work far more often than
               // the composer does, which costs most of a page's rebuild.
-              child: _Kept(
+              child: Kept(
                 inputs: (
                   _sessionId,
                   shown?.composer,
@@ -1112,34 +1113,6 @@ class _SessionPageState extends State<SessionPage> {
           ),
       ],
     );
-  }
-}
-
-/// The widget [build] makes, made again only when [inputs] are no longer
-/// equal to those it was made from; else the same widget, which Flutter
-/// skips. [build] reads nothing but [inputs] and callbacks that read the
-/// page when called: no inherited widget, which would not rebuild it.
-class _Kept extends StatefulWidget {
-  const _Kept({required this.inputs, required this.build});
-
-  final Object? inputs;
-  final Widget Function() build;
-
-  @override
-  State<_Kept> createState() => _KeptState();
-}
-
-class _KeptState extends State<_Kept> {
-  late Object? _inputs = widget.inputs;
-  late Widget _child = widget.build();
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.inputs != _inputs) {
-      _inputs = widget.inputs;
-      _child = widget.build();
-    }
-    return _child;
   }
 }
 

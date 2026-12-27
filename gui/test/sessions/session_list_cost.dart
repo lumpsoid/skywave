@@ -70,12 +70,11 @@ enum ListSends {
   changed,
 
   /// An equal list, decoded afresh: a new object with the same content,
-  /// taken by the page as it takes any list (`setState`).
+  /// which the page compares with the one it shows and drops.
   same,
 
-  /// An equal list, compared with the last one (`==`, the bindings' deep
-  /// equality) and dropped as equal, as a page that skips equal screens
-  /// would.
+  /// An equal list, compared with the last one here, to time `==` (the
+  /// bindings' deep equality) by itself, and not sent.
   sameChecked,
 }
 
@@ -110,9 +109,8 @@ typedef _Step = ({
 });
 
 /// Pumps the session list over the hub probe's list at [sessions] sessions,
-/// then sends it 20 lists for each of [ListSends], one per frame. With
-/// [covered], a page is pushed over the list first, as the session page is
-/// while its agent works, and the list stays mounted under it.
+/// then sends it 20 lists for each of [ListSends], one per frame. Only on
+/// top: covered, the page is sent nothing.
 ///
 /// Times each step ([_Step]) and prints a summary per kind of list, with the
 /// elements the frame rebuilt and the render objects it painted, counted in
@@ -121,11 +119,7 @@ typedef _Step = ({
 /// not timed). Also times `==` on a list that differs only in its last row,
 /// the slowest a changed list compares. Nothing is asserted about the times:
 /// they depend on the machine.
-Future<void> measureListDecodeAndDraw(
-  WidgetTester tester,
-  int sessions, {
-  bool covered = false,
-}) async {
+Future<void> measureListDecodeAndDraw(WidgetTester tester, int sessions) async {
   tester.view
     ..physicalSize = const Size(400, 800)
     ..devicePixelRatio = 1;
@@ -136,10 +130,8 @@ Future<void> measureListDecodeAndDraw(
     unawaited(shown.close());
     epoch.dispose();
   });
-  final navigator = GlobalKey<NavigatorState>();
   await tester.pumpWidget(
     MaterialApp(
-      navigatorKey: navigator,
       home: SessionListPage(
         link: silentLink(),
         channel: SessionsChannel(
@@ -159,16 +151,6 @@ Future<void> measureListDecodeAndDraw(
   var last = _list(sessions, unread);
   shown.add(last);
   await tester.pumpAndSettle();
-  if (covered) {
-    unawaited(
-      navigator.currentState!.push(
-        MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Text('the session page')),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-  }
   FlutterTimeline.debugCollectionEnabled = true;
   addTearDown(() => FlutterTimeline.debugCollectionEnabled = false);
 
@@ -231,7 +213,6 @@ Future<void> measureListDecodeAndDraw(
     }
   }
 
-  final where = covered ? 'covered' : 'on top';
   var bytes = 0;
   for (final sends in ListSends.values) {
     final steps = <_Step>[];
@@ -255,7 +236,7 @@ Future<void> measureListDecodeAndDraw(
     }
 
     debugPrint(
-      'session list: sessions=$sessions $where ${sends.name} bytes=${bytes}B '
+      'session list: sessions=$sessions ${sends.name} bytes=${bytes}B '
       'steps=18 (2 warm-up dropped), µs: decode ${summary((s) => s.decode)}; '
       'equal ${summary((s) => s.equal)}; take ${summary((s) => s.take)}; '
       'build ${summary((s) => s.build)}; layout ${summary((s) => s.layout)}; '
@@ -288,7 +269,7 @@ Future<void> measureListDecodeAndDraw(
   int p50(List<int> micros) =>
       (micros.sublist(2)..sort())[(micros.length - 2) ~/ 2];
   debugPrint(
-    'session list: sessions=$sessions $where == on a list that differs: '
+    'session list: sessions=$sessions == on a list that differs: '
     'in its last row p50=${p50(atEnd)}µs, in its first row '
     'p50=${p50(atStart)}µs',
   );

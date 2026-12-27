@@ -2416,8 +2416,8 @@ Measured on the OnePlus 6 with prototypes, medians.
   widget around each row and section, compared by the bindings' `==`.
   Flutter skips a widget that is the same object, and only the rows in view
   are compared. The session list at 330 sessions: 1,876 elements built per
-  change to 776, a frame 19.4 ms to 11.1 ms. The p90 is still 18.7 ms, with
-  the app bar and page frame not kept yet.
+  change to 776, a frame 19.4 ms to 11.1 ms. With the page's frame and scope
+  bar kept too (perf-21 `e405bb`): 300 elements, 7.0 ms, p90 13 to 17 ms.
 - **A covered session list is sent nothing**, as the session page already is
   not (`Cover`): it lies under the session page most of the time. Uncovered,
   it opens again and gets a fresh list, so going back can show the older one

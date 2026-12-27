@@ -131,6 +131,7 @@ enum State {
     #[default]
     Closed,
     Open(Opened),
+    Covered(Covered),
 }
 
 #[derive(Debug)]
@@ -143,6 +144,16 @@ struct Opened {
     shown: Box<SessionsScreen>,
     /// The session the last create made, once the replica holds it.
     opened: Option<SessionId>,
+}
+
+/// What stays of an open page while another of the head's covers it.
+#[derive(Debug)]
+struct Covered {
+    /// The `Open` that showed the page: the next one of the same visit
+    /// uncovers it.
+    visit: u32,
+    /// The prompt that was open, with what was typed in it.
+    prompt: Option<Box<Prompt>>,
 }
 
 type Answer = Result<Option<SessionsScreen>, SessionsPageError>;
@@ -164,7 +175,7 @@ where
     }
 
     /// Opens the page for `visit` on the list it showed last, the active one
-    /// at first.
+    /// at first. A visit that was covered gets back the prompt it had open.
     pub fn open(
         &mut self,
         visit: u32,
@@ -172,11 +183,15 @@ where
         preferences: &Preferences,
         now: i64,
     ) -> SessionsScreen {
+        let prompt = match std::mem::take(&mut self.state) {
+            State::Covered(covered) if covered.visit == visit => covered.prompt,
+            State::Covered(_) | State::Open(_) | State::Closed => None,
+        };
         let screen = screen(
             core,
             preferences,
             self.list,
-            None,
+            prompt.as_deref(),
             None,
             self.next_session,
             now,
@@ -184,7 +199,7 @@ where
         );
         self.state = State::Open(Opened {
             visit,
-            prompt: None,
+            prompt,
             shown: Box::new(screen.clone()),
             opened: None,
         });
@@ -194,14 +209,33 @@ where
     /// Closes the page if `visit` is the one it was opened for; a `Close`
     /// that comes after the next `Open` changes nothing.
     pub fn close(&mut self, visit: u32) {
-        if matches!(&self.state, State::Open(opened) if opened.visit == visit) {
+        let ends = match &self.state {
+            State::Open(opened) => opened.visit == visit,
+            State::Covered(covered) => covered.visit == visit,
+            State::Closed => false,
+        };
+        if ends {
             self.state = State::Closed;
         }
     }
 
-    /// Whether the page is open. A closed page answers nothing, so a caller
-    /// that must read the time first asks this before it does: a clock that
-    /// can't be read then fails no closed page.
+    /// Covers the page if `visit` is the one it was opened for: until its next
+    /// [`SessionsPage::open`] it answers as a closed one, but its open prompt
+    /// stays and still takes what the server lists for it. A cover that comes
+    /// after the next `Open` changes nothing.
+    pub fn cover(&mut self, visit: u32) {
+        self.state = match std::mem::take(&mut self.state) {
+            State::Open(opened) if opened.visit == visit => State::Covered(Covered {
+                visit,
+                prompt: opened.prompt,
+            }),
+            state => state,
+        };
+    }
+
+    /// Whether the page is open and not covered. Else it answers nothing, so a
+    /// caller that must read the time first asks this before it does: a clock
+    /// that can't be read then fails no such page.
     pub fn is_open(&self) -> bool {
         matches!(self.state, State::Open(_))
     }
@@ -412,18 +446,16 @@ where
 
     /// Follows the replica's change: an open prompt, paired again, lists its
     /// directories anew and keeps its highlight on a row that can be taken.
-    /// Nothing while closed.
+    /// So does a covered page's. Nothing while closed.
     pub fn follow(&mut self, core: &Core) {
-        if let State::Open(opened) = &mut self.state
-            && let Some(prompt) = &mut opened.prompt
-        {
-            prompt.follow(core, &mut self.counters);
+        if let Some((prompt, counters)) = self.prompt() {
+            prompt.follow(core, counters);
         }
     }
 
     /// The screen after the replica changed or time passed, as
-    /// [`SessionsPage::follow`] left the page. `None` while closed, and when
-    /// it is the one already shown: a working agent changes the replica all
+    /// [`SessionsPage::follow`] left the page. `None` while closed or covered,
+    /// and when it is the one already shown: a working agent changes the replica all
     /// the time, and its row seldom. Asks for nothing.
     pub fn synced(
         &mut self,
@@ -451,7 +483,8 @@ where
         Some(screen)
     }
 
-    /// The screen as it stands, taken as shown; `None` while closed.
+    /// The screen as it stands, taken as shown; `None` while closed or
+    /// covered.
     fn answer(
         &mut self,
         core: &Core,
@@ -1020,6 +1053,27 @@ mod tests {
         let archived = f.does(|page, m, now| page.set_archived(id, true, m, now));
         assert_eq!(archived, Ok(None));
         assert_eq!(f.queued(), []);
+    }
+
+    #[test]
+    fn a_covered_page_answers_nothing_and_is_fresh_once_opened_again() {
+        let mut f = Fixture::new();
+        let old = f.session("/srv/app", None);
+        f.open(ListKind::Active);
+        f.page.cover(2);
+        assert!(f.page.is_open(), "another visit's cover");
+
+        f.page.cover(1);
+        assert!(!f.page.is_open());
+        let new = f.session("/srv/app", None);
+        assert_eq!(f.synced(), None);
+        let archived = f.does(|page, m, now| page.set_archived(old, true, m, now));
+        assert_eq!(archived, Ok(None));
+        assert_eq!(f.queued(), []);
+
+        let back = f.reads(|page, core, prefs, now| page.open(1, core, prefs, now));
+        assert_eq!(ids(&back), [new, old]);
+        assert_eq!(f.synced(), None);
     }
 
     #[test]

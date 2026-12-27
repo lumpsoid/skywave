@@ -401,12 +401,15 @@ where
         self.answer(core, preferences, now)
     }
 
-    /// The open prompt, with what numbers its asks and fills.
-    fn prompt(&mut self) -> Option<(&mut Prompt, &mut Counters)> {
-        match &mut self.state {
-            State::Open(opened) => Some((opened.prompt.as_deref_mut()?, &mut self.counters)),
-            State::Closed => None,
-        }
+    /// The open prompt, under a covering page too, with what numbers its asks
+    /// and fills.
+    pub(super) fn prompt(&mut self) -> Option<(&mut Prompt, &mut Counters)> {
+        let prompt = match &mut self.state {
+            State::Open(opened) => &mut opened.prompt,
+            State::Covered(covered) => &mut covered.prompt,
+            State::Closed => return None,
+        };
+        Some((prompt.as_deref_mut()?, &mut self.counters))
     }
 }
 
@@ -735,6 +738,44 @@ mod tests {
         let shown =
             f.prompt(|page, core, prefs, now| page.show(ListKind::Active, core, prefs, now));
         assert_eq!(shown, None);
+    }
+
+    #[test]
+    fn it_stays_under_a_covering_page_and_takes_its_listing_there() {
+        let mut f = Fixture::new();
+        f.prompted();
+        f.types("/srv/");
+        let (req, dir) = f.asked_dir().unwrap();
+        f.reads(|page, _, _, _| page.cover(1));
+        let result = Ok(DirsResult::Listed {
+            dir,
+            names: vec!["web".into()],
+            truncated: false,
+        });
+        let answer = f
+            .reads(|page, core, prefs, now| page.directories_listed(req, result, core, prefs, now));
+        assert_eq!(answer, None, "nothing is sent to a covered page");
+
+        let back = f.open(ListKind::Active).new_session.unwrap();
+        assert_eq!(back.workdir, "/srv/");
+        assert_eq!(paths(&back), ["/srv/web"]);
+    }
+
+    #[test]
+    fn it_goes_with_the_covered_page_it_was_open_on() {
+        let mut f = Fixture::new();
+        f.prompted();
+        f.reads(|page, _, _, _| page.cover(1));
+        let another = f.reads(|page, core, prefs, now| page.open(2, core, prefs, now));
+        assert_eq!(another.new_session, None, "another page's visit");
+
+        f.prompt(SessionsPage::start_new).unwrap();
+        f.reads(|page, _, _, _| {
+            page.cover(2);
+            page.close(2);
+        });
+        let closed = f.reads(|page, core, prefs, now| page.open(2, core, prefs, now));
+        assert_eq!(closed.new_session, None);
     }
 
     #[test]

@@ -14,6 +14,7 @@ import 'package:skywave_gui/sessions/rename_dialog.dart';
 import 'package:skywave_gui/sessions/session_row.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
+import 'package:skywave_gui/ui/kept.dart';
 
 typedef SessionsChannel = PageChannel<SessionsShown, SessionsIntent>;
 
@@ -24,7 +25,8 @@ typedef SessionsChannel = PageChannel<SessionsShown, SessionsIntent>;
 ///
 /// It shows the latest list Rust sent and sends what the user did. A tap that
 /// no longer matches the list is answered by Rust with the list as it is, so
-/// the buttons stay enabled.
+/// the buttons stay enabled. Covered by another page ([onTop]), it is sent
+/// nothing, and asks for the list again once it is back on top.
 class SessionListPage extends StatefulWidget {
   const SessionListPage({
     required this.link,
@@ -70,14 +72,15 @@ class _SessionListPageState extends State<SessionListPage> {
   /// The openings of the page in this run of the app.
   static int _visits = 0;
 
-  /// Names this opening in `Open` and `Close`: a new page's `Open` can come
-  /// before this one's `Close`.
+  /// Names this page in `Open`, `Cover` and `Close`: a new page's `Open` can
+  /// come before this one's `Close`.
   final int _visit = ++_visits;
 
   late final StreamSubscription<SessionsShown> _subscription;
 
-  /// The last list Rust sent; null before the answer to `Open`.
-  SessionsShownList? _shown;
+  /// The last list Rust sent; null before the answer to `Open`. What shows
+  /// the list listens to it: the page's frame is kept.
+  final ValueNotifier<SessionsShownList?> _shown = ValueNotifier(null);
 
   /// Why the last intent failed, shown until the user's next one. Lists Rust
   /// sends by itself meanwhile leave it.
@@ -103,6 +106,10 @@ class _SessionListPageState extends State<SessionListPage> {
     super.didUpdateWidget(old);
     // The rename goes with what it was asked over.
     if (!widget.onTop) _renaming = null;
+    if (!widget.onTop && old.onTop) {
+      widget.channel.send(SessionsIntentCover(visit: _visit));
+    }
+    if (widget.onTop && !old.onTop) _open();
   }
 
   @override
@@ -111,24 +118,32 @@ class _SessionListPageState extends State<SessionListPage> {
     widget.channel.epoch.removeListener(_open);
     widget.channel.send(SessionsIntentClose(visit: _visit));
     unawaited(_subscription.cancel());
+    _shown.dispose();
     super.dispose();
   }
 
-  void _open() => widget.channel.send(
-    SessionsIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
-  );
+  /// Asks for the list, if the page is on top. A covered page does it once it
+  /// is back there.
+  void _open() {
+    if (!widget.onTop) return;
+    widget.channel.send(
+      SessionsIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
+    );
+  }
 
   void _onShown(SessionsShown shown) {
-    setState(() {
-      switch (shown) {
-        case SessionsShownFailed(:final message):
-          _failure = message;
-        case final SessionsShownList list:
+    switch (shown) {
+      case SessionsShownFailed(:final message):
+        setState(() => _failure = message);
+      // The list as it was, as when the page is back on top: rebuilding for it
+      // costs a frame.
+      case final SessionsShownList list when list != _shown.value:
+        setState(() {
           // The rename goes with the list it was asked over.
-          if (list.list != _shown?.list) _renaming = null;
-          _shown = list;
-      }
-    });
+          if (list.list != _shown.value?.list) _renaming = null;
+          _shown.value = list;
+        });
+    }
     if (shown case final SessionsShownList list) {
       widget.onBackInside(_goBackInside, active: list.canGoBack);
     }
@@ -152,80 +167,31 @@ class _SessionListPageState extends State<SessionListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final newSession = widget.onTop ? _shown?.newSession : null;
+    final shown = _shown.value;
+    final newSession = widget.onTop ? shown?.newSession : null;
     final picker = newSession?.conversations;
+    final canGoBack = shown?.canGoBack ?? false;
+    final canCreate = shown?.canCreate ?? false;
+    final failure = newSession == null ? _failure : null;
     return Stack(
       children: [
         _SearchKey(
           onSearch: widget.onTop ? widget.onSearch : null,
-          child: Scaffold(
-            appBar: AppBar(
-              leading: backButton(
-                canGoBack: _shown?.canGoBack ?? false,
-                onBack: _goBackInside,
-              ),
-              toolbarHeight: LinkTitle.toolbarHeight(context),
-              flexibleSpace: LinkProgress(link: widget.link),
-              title: LinkTitle(
-                title: const Text('Sessions'),
-                link: widget.link,
-              ),
-              actions: [
-                IconButton(
-                  tooltip: 'Search (Ctrl+F)',
-                  icon: const Icon(Icons.search),
-                  onPressed: widget.onSearch,
-                ),
-                ApprovalsButton(link: widget.link),
-                IconButton(
-                  tooltip: 'Worktrees',
-                  icon: const Icon(Icons.account_tree_outlined),
-                  onPressed: widget.onWorktrees,
-                ),
-                IconButton(
-                  tooltip: 'Settings',
-                  icon: const Icon(Icons.settings),
-                  onPressed: widget.onSettings,
-                ),
-              ],
-            ),
-            floatingActionButton: _shown?.canCreate ?? false
-                ? FloatingActionButton.extended(
-                    onPressed: () => _send(const SessionsIntentCreateOpen()),
-                    icon: const Icon(Icons.add),
-                    label: const Text('New session'),
-                  )
-                : null,
-            body: ReadableWidth(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Above the list, not in it: the row that failed may be far
-                  // down.
-                  if (_failure case final failure? when newSession == null)
-                    FailureNote(message: failure),
-                  Expanded(
-                    child: CustomScrollView(
-                      slivers: [
-                        if (_shown case final shown?) ...[
-                          SliverToBoxAdapter(
-                            child: _ScopeBar(
-                              list: shown.list,
-                              onList: (list) =>
-                                  _send(SessionsIntentShow(list: list)),
-                              plain: shown.plain,
-                              onPlain: (on) =>
-                                  _send(SessionsIntentSetPlain(on: on)),
-                            ),
-                          ),
-                          ..._listSlivers(context, shown),
-                        ],
-                        // Room for the floating button over the last row.
-                        const SliverToBoxAdapter(child: SizedBox(height: 88)),
-                      ],
-                    ),
-                  ),
-                ],
+          child: Kept(
+            inputs: (widget.link, canGoBack, canCreate, failure),
+            build: () => _Frame(
+              link: widget.link,
+              onBack: canGoBack ? _goBackInside : null,
+              onSearch: () => widget.onSearch(),
+              onWorktrees: () => widget.onWorktrees(),
+              onSettings: () => widget.onSettings(),
+              onCreate: canCreate
+                  ? () => _send(const SessionsIntentCreateOpen())
+                  : null,
+              failure: failure,
+              list: ValueListenableBuilder(
+                valueListenable: _shown,
+                builder: (context, shown, _) => _list(context, shown),
               ),
             ),
           ),
@@ -262,6 +228,28 @@ class _SessionListPageState extends State<SessionListPage> {
     );
   }
 
+  Widget _list(BuildContext context, SessionsShownList? shown) =>
+      CustomScrollView(
+        slivers: [
+          if (shown != null) ...[
+            SliverToBoxAdapter(
+              child: Kept(
+                inputs: (shown.list, shown.plain),
+                build: () => _ScopeBar(
+                  list: shown.list,
+                  onList: (list) => _send(SessionsIntentShow(list: list)),
+                  plain: shown.plain,
+                  onPlain: (on) => _send(SessionsIntentSetPlain(on: on)),
+                ),
+              ),
+            ),
+            ..._listSlivers(context, shown),
+          ],
+          // Room for the floating button over the last row.
+          const SliverToBoxAdapter(child: SizedBox(height: 88)),
+        ],
+      );
+
   List<Widget> _listSlivers(BuildContext context, SessionsShownList shown) {
     final entries = shown.plain
         ? [for (final row in shown.rows) _RowEntry(row)]
@@ -277,12 +265,16 @@ class _SessionListPageState extends State<SessionListPage> {
         SliverList.list(
           children: [
             for (final creating in shown.creating)
-              _CreatingRow(
+              Kept(
                 key: ValueKey(creating.commandId),
-                creating: creating,
-                onOpen: () => _openSession(creating.sessionId),
-                onDismiss: () =>
-                    _send(SessionsIntentDismiss(commandId: creating.commandId)),
+                inputs: creating,
+                build: () => _CreatingRow(
+                  creating: creating,
+                  onOpen: () => _openSession(creating.sessionId),
+                  onDismiss: () => _send(
+                    SessionsIntentDismiss(commandId: creating.commandId),
+                  ),
+                ),
               ),
           ],
         ),
@@ -309,22 +301,105 @@ class _SessionListPageState extends State<SessionListPage> {
             ? const Divider(height: 1)
             : const SizedBox.shrink(),
         itemBuilder: (context, i) => switch (entries[i]) {
-          _GroupEntry(:final group) => _Header(
-            group.name,
+          _GroupEntry(:final group) => Kept(
             key: ValueKey('group:${group.key}'),
+            inputs: group.name,
+            build: () => _Header(group.name),
           ),
-          _RowEntry(:final row) => SessionRow(
+          _RowEntry(:final row) => Kept(
             key: ValueKey(row.sessionId),
-            row: row,
-            nextSessionId: shown.nextSessionId,
-            onOpen: () => _openSession(row.sessionId),
-            onRename: () => setState(() => _renaming = row),
-            send: _send,
-            markArchived: shown.marksArchived,
+            inputs: (row, shown.nextSessionId, shown.marksArchived),
+            build: () => SessionRow(
+              row: row,
+              nextSessionId: shown.nextSessionId,
+              onOpen: () => _openSession(row.sessionId),
+              onRename: () => setState(() => _renaming = row),
+              send: _send,
+              markArchived: shown.marksArchived,
+            ),
           ),
         },
       ),
     ];
+  }
+}
+
+/// The page around the [list]: its app bar, the floating New session button,
+/// and why the last intent failed.
+class _Frame extends StatelessWidget {
+  const _Frame({
+    required this.link,
+    required this.onBack,
+    required this.onSearch,
+    required this.onWorktrees,
+    required this.onSettings,
+    required this.onCreate,
+    required this.failure,
+    required this.list,
+  });
+
+  final AppBarLink link;
+
+  /// Null where back leaves the page: no arrow then.
+  final VoidCallback? onBack;
+  final VoidCallback onSearch;
+  final VoidCallback onWorktrees;
+  final VoidCallback onSettings;
+
+  /// Null while no session can be started from here: no button then.
+  final VoidCallback? onCreate;
+  final String? failure;
+  final Widget list;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: switch (onBack) {
+          final onBack? => BackButton(onPressed: onBack),
+          null => null,
+        },
+        toolbarHeight: LinkTitle.toolbarHeight(context),
+        flexibleSpace: LinkProgress(link: link),
+        title: LinkTitle(title: const Text('Sessions'), link: link),
+        actions: [
+          IconButton(
+            tooltip: 'Search (Ctrl+F)',
+            icon: const Icon(Icons.search),
+            onPressed: onSearch,
+          ),
+          ApprovalsButton(link: link),
+          IconButton(
+            tooltip: 'Worktrees',
+            icon: const Icon(Icons.account_tree_outlined),
+            onPressed: onWorktrees,
+          ),
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings),
+            onPressed: onSettings,
+          ),
+        ],
+      ),
+      floatingActionButton: switch (onCreate) {
+        final onCreate? => FloatingActionButton.extended(
+          onPressed: onCreate,
+          icon: const Icon(Icons.add),
+          label: const Text('New session'),
+        ),
+        null => null,
+      },
+      body: ReadableWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Above the list, not in it: the row that failed may be far down.
+            if (failure case final failure?) FailureNote(message: failure),
+            Expanded(child: list),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -442,7 +517,7 @@ final class _RowEntry extends _Entry {
 }
 
 class _Header extends StatelessWidget {
-  const _Header(this.text, {super.key});
+  const _Header(this.text);
 
   final String text;
 
@@ -468,7 +543,6 @@ class _CreatingRow extends StatelessWidget {
     required this.creating,
     required this.onOpen,
     required this.onDismiss,
-    super.key,
   });
 
   final CreatingView creating;
