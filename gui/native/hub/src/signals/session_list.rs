@@ -4,13 +4,19 @@ use serde::{Deserialize, Serialize};
 use super::AgentState;
 
 /// A session-list intent from Dart, answered with a [`SessionsShown`] while
-/// the page is open. The list is open for as long as the app shows.
+/// the page is open. The page stays for as long as the app shows, covered
+/// while another is over it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, DartSignal)]
 pub enum SessionsIntent {
     /// The page is on screen, on the list it showed last. `epoch` is the
     /// last `HubFailed::epoch` Dart saw (0 before any). `visit` tells this
-    /// opening from every other of this run of the app.
+    /// page from every other of this run of the app: one that was covered
+    /// opens with the same one, and has its new-session prompt back.
     Open { epoch: u32, visit: u32 },
+    /// Another page covers the page of `visit`: it is sent nothing until its
+    /// next `Open`, and its new-session prompt stays. One that comes after
+    /// another page's `Open` changes nothing.
+    Cover { visit: u32 },
     /// The page of `visit` is gone. One that comes after the next `Open`
     /// changes nothing.
     Close { visit: u32 },

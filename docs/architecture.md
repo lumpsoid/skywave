@@ -2641,7 +2641,9 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   lies over another one: opening one drops another session's pages (its info,
   workdir, crop and subagent pages). Asked for a session whose page is in the
   stack, the pages over it close; otherwise it opens on top. The list goes
-  under a session opened before the boot (a notification tapped at start). The session list so stays open for the app's life.
+  under a session opened before the boot (a notification tapped at start). The session list so stays built for the app's life, but is
+  sent nothing while a page covers it: it sends `Cover`, and `Open` once back on top, which
+  answers with the list as it is then and the new-session prompt that was open (`SessionsPage::cover`).
   Which list it shows (active, archived, all) is a tab, the session list
   controller's state, kept while the page is closed (`SessionsPage::show`);
   the GUI never sends the core to `Route::ArchivedSessions` or `AllSessions`, as

@@ -25,6 +25,7 @@ impl PageIntent for SessionsIntent {
         match self {
             SessionsIntent::Open { epoch, .. } => Some(*epoch),
             SessionsIntent::Close { .. }
+            | SessionsIntent::Cover { .. }
             | SessionsIntent::Show { .. }
             | SessionsIntent::Back
             | SessionsIntent::SetPlain { .. }
@@ -45,7 +46,7 @@ impl PageIntent for SessionsIntent {
 }
 
 /// Answers one intent of the session list with its screen, or its failure.
-/// Nothing while the page is closed.
+/// Nothing while the page is closed or covered.
 pub(crate) fn handle(
     shared: &mut Shared,
     page: &mut SessionsPage,
@@ -54,6 +55,10 @@ pub(crate) fn handle(
 ) -> Vec<Out> {
     if let SessionsIntent::Close { visit } = intent {
         page.close(visit);
+        return Vec::new();
+    }
+    if let SessionsIntent::Cover { visit } = intent {
+        page.cover(visit);
         return Vec::new();
     }
     let screen = clock.run(|now| operate(page, intent, shared, now));
@@ -73,7 +78,7 @@ fn operate(
             Ok(Some(page.open(visit, core, preferences, now)))
         }
         // `handle` took it.
-        SessionsIntent::Close { .. } => Ok(None),
+        SessionsIntent::Close { .. } | SessionsIntent::Cover { .. } => Ok(None),
         SessionsIntent::Show { list } => Ok(page.show(list.into(), core, preferences, now)),
         SessionsIntent::Back => Ok(page.back(core, preferences, now)),
         SessionsIntent::SetPlain { on } => page.set_plain(on, modules(shared), now),
@@ -187,7 +192,7 @@ pub(crate) fn follow(shared: &Shared, page: &mut SessionsPage) {
 }
 
 /// The list if the replica's change, or the time passed, changed it. `None`
-/// while closed. Asks for nothing.
+/// while closed or covered. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut SessionsPage, clock: Clock) -> Option<Out> {
     if !page.is_open() {
         return None;
@@ -715,6 +720,25 @@ mod tests {
         };
         assert_eq!(sessions(&mut synced, rename), []);
         assert_eq!(synced.worker.answer(Request::Tick), []);
+    }
+
+    #[test]
+    fn a_covered_list_is_sent_nothing_until_it_opens_again() {
+        let (mut synced, session) = synced();
+        sessions(&mut synced, OPEN);
+        let cover = SessionsIntent::Cover { visit: 1 };
+        assert_eq!(sessions(&mut synced, cover), []);
+        let archived = EventKind::SessionArchived {
+            archived: true,
+            by: DeviceId::new(),
+        };
+        assert_eq!(synced.worker.answer(logged(session, archived, 2)), []);
+
+        let outs = sessions(&mut synced, OPEN);
+        let [Out::Sessions(SessionsShown::List { rows, .. })] = &outs[..] else {
+            panic!("expected the list, got {outs:?}");
+        };
+        assert_eq!(rows[..], []);
     }
 
     /// The new-session prompt that went out, and the picker over it.

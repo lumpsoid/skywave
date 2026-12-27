@@ -26,8 +26,9 @@ releases; the function names don't.
   same place is not built at all, nor anything under it. `const` widgets
   and widgets kept per data object get this.
 - **A page under another still builds.** A covered route is neither laid
-  out nor painted, but its elements build on every `setState`: the
-  covered session list pays the whole 11 to 24 ms.
+  out nor painted, but its elements build on every `setState`: a
+  covered session list paid the whole 11 to 24 ms, until it was sent
+  nothing while covered (`Cover`, D73).
 - **A deep `==` costs time in proportion to the content it reads before
   the first difference**: ~0.9 µs a row on the phone for an equal list,
   ~1 µs in all when the first row differs. That is 12 to 90 times cheaper
@@ -230,8 +231,9 @@ around each child it holds.
    around its composer; `timeline_view.dart` keeps each row's widget by
    its row object. `updateChild` then skips the subtree.
 4. **Don't let a covered page rebuild for nothing.** It is not painted,
-   but each `setState` builds it in full. Defer what it takes until it is
-   on top, or keep its rows' widgets as in 3.
+   but each `setState` builds it in full. Have it tell Rust it is covered,
+   so nothing is sent until it opens again (`SessionsIntent::Cover`,
+   `SessionIntent::Cover`).
 5. **Measure before and after**, with the phases and counts above: a
    change that cuts the elements built is real; one that only moves
    layout or paint moves the small part.

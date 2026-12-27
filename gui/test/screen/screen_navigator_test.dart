@@ -782,9 +782,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('stays under a session, and back returns to it as it was', (
-      tester,
-    ) async {
+    testWidgets('stays under a session, covered, and back returns to it as it '
+        'was and asks for the list again', (tester) async {
       await open(tester);
       final page = tester.state(find.byType(SessionListPage));
       await tester.tap(find.text('fix the login'));
@@ -795,13 +794,15 @@ void main() {
         tester.state(find.byType(SessionListPage, skipOffstage: false)),
         same(page),
       );
+      final visit = (asked.single as SessionsIntentCover).visit;
+      asked.clear();
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(SessionPage), findsNothing);
       expect(tester.state(find.byType(SessionListPage)), same(page));
       expect(find.text('fix the login'), findsOneWidget);
-      expect(asked, isEmpty, reason: 'neither closed nor opened again');
+      expect((asked.single as SessionsIntentOpen).visit, visit);
     });
 
     testWidgets('back on another tab asks Rust for the active one first', (

@@ -445,6 +445,7 @@ pub(crate) fn followers(request: &Request) -> Followers {
         Request::Sessions(
             SessionsIntent::Open { .. }
             | SessionsIntent::Close { .. }
+            | SessionsIntent::Cover { .. }
             | SessionsIntent::Show { .. }
             | SessionsIntent::Back
             | SessionsIntent::SetPlain { .. }

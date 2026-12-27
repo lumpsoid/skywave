@@ -25,7 +25,8 @@ typedef SessionsChannel = PageChannel<SessionsShown, SessionsIntent>;
 ///
 /// It shows the latest list Rust sent and sends what the user did. A tap that
 /// no longer matches the list is answered by Rust with the list as it is, so
-/// the buttons stay enabled.
+/// the buttons stay enabled. Covered by another page ([onTop]), it is sent
+/// nothing, and asks for the list again once it is back on top.
 class SessionListPage extends StatefulWidget {
   const SessionListPage({
     required this.link,
@@ -71,8 +72,8 @@ class _SessionListPageState extends State<SessionListPage> {
   /// The openings of the page in this run of the app.
   static int _visits = 0;
 
-  /// Names this opening in `Open` and `Close`: a new page's `Open` can come
-  /// before this one's `Close`.
+  /// Names this page in `Open`, `Cover` and `Close`: a new page's `Open` can
+  /// come before this one's `Close`.
   final int _visit = ++_visits;
 
   late final StreamSubscription<SessionsShown> _subscription;
@@ -105,6 +106,10 @@ class _SessionListPageState extends State<SessionListPage> {
     super.didUpdateWidget(old);
     // The rename goes with what it was asked over.
     if (!widget.onTop) _renaming = null;
+    if (!widget.onTop && old.onTop) {
+      widget.channel.send(SessionsIntentCover(visit: _visit));
+    }
+    if (widget.onTop && !old.onTop) _open();
   }
 
   @override
@@ -117,16 +122,21 @@ class _SessionListPageState extends State<SessionListPage> {
     super.dispose();
   }
 
-  void _open() => widget.channel.send(
-    SessionsIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
-  );
+  /// Asks for the list, if the page is on top. A covered page does it once it
+  /// is back there.
+  void _open() {
+    if (!widget.onTop) return;
+    widget.channel.send(
+      SessionsIntentOpen(epoch: widget.channel.epoch.value, visit: _visit),
+    );
+  }
 
   void _onShown(SessionsShown shown) {
     switch (shown) {
       case SessionsShownFailed(:final message):
         setState(() => _failure = message);
-      // The list as it was, in answer to an intent that changed nothing:
-      // rebuilding for it costs a frame.
+      // The list as it was, as when the page is back on top: rebuilding for it
+      // costs a frame.
       case final SessionsShownList list when list != _shown.value:
         setState(() {
           // The rename goes with the list it was asked over.

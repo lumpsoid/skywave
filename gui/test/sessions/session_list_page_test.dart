@@ -215,6 +215,42 @@ void main() {
     expect(second.visit, isNot(first.visit));
   });
 
+  testWidgets('covered, it asks for nothing until it is back on top', (
+    tester,
+  ) async {
+    await place(tester);
+    final open = asked.single as SessionsIntentOpen;
+    asked.clear();
+    await place(tester, onTop: false);
+    await place(tester, onTop: false);
+    epoch.value = 4;
+    expect(asked, [SessionsIntentCover(visit: open.visit)]);
+
+    asked.clear();
+    await place(tester);
+    expect(asked, [SessionsIntentOpen(epoch: 4, visit: open.visit)]);
+  });
+
+  testWidgets('a page that starts covered opens once it is on top', (
+    tester,
+  ) async {
+    await place(tester, onTop: false);
+    expect(asked, isEmpty);
+    await place(tester);
+    expect(asked.single, isA<SessionsIntentOpen>());
+  });
+
+  testWidgets('a failure from before it was covered still shows once back', (
+    tester,
+  ) async {
+    await pump(tester, list(rows: [sessionRow('a')]));
+    await show(tester, const SessionsShownFailed(message: 'It broke.'));
+    await place(tester, onTop: false);
+    await place(tester);
+    await show(tester, list(rows: [sessionRow('a')]));
+    expect(find.text('It broke.'), findsOneWidget);
+  });
+
   testWidgets('a new list builds again only the rows it changed', (
     tester,
   ) async {
@@ -920,7 +956,7 @@ void main() {
     expect(renameField, findsNothing);
     await place(tester);
     expect(renameField, findsNothing, reason: 'it does not come back');
-    expect(asked, isEmpty);
+    expect(asked.whereType<SessionsIntentRename>(), isEmpty);
   });
 
   testWidgets('a phone-width list lays out without overflow', (tester) async {
