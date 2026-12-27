@@ -265,6 +265,12 @@ fn other_session_cost() {
 /// Answers `request`, timed until its signals are serialized as rinf does:
 /// the time, and the signals it sent with their sizes.
 pub(super) fn timed(synced: &mut Synced, request: Request) -> (Duration, String) {
+    let (took, _, sent) = timed_outs(synced, request);
+    (took, sent)
+}
+
+/// As [`timed`], with the signals themselves.
+pub(super) fn timed_outs(synced: &mut Synced, request: Request) -> (Duration, Vec<Out>, String) {
     let started = Instant::now();
     let outs = synced.worker.answer(request);
     let sent: Vec<(&str, usize)> = outs.iter().map(serialized).collect();
@@ -274,7 +280,7 @@ pub(super) fn timed(synced: &mut Synced, request: Request) -> (Duration, String)
         .map(|(name, size)| format!("{name} {size} B"))
         .collect::<Vec<_>>()
         .join(" + ");
-    (took, names)
+    (took, outs, names)
 }
 
 /// One running download and the count it reports next.
