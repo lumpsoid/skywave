@@ -46,6 +46,7 @@ pub(crate) const WORKDIR_SNAPSHOTS_WITH_DOWNLOAD: &str = "workdir_snapshots_with
 pub(crate) const DRAFT_FILES: &str = "draft_files";
 pub(crate) const OUTBOX_FILES: &str = "outbox_files";
 pub(crate) const SAFETY_RULES: &str = "safety_rules";
+pub(crate) const SHELL_COMMANDS: &str = "shell_commands";
 
 // ---- columns, under the first table to have one of the name ----
 

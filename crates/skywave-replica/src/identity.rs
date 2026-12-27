@@ -565,7 +565,8 @@ mod tests {
         older_build(dir.path(), &[("server_address", " MyHost ")]);
         let conn = rusqlite::Connection::open(dir.path().join(DB_FILE)).unwrap();
         conn.execute_batch(&format!(
-            "DROP TABLE {SAFETY_RULES};
+            "DROP TABLE {SHELL_COMMANDS};
+             DROP TABLE {SAFETY_RULES};
              ALTER TABLE {SERVER_FACTS} DROP COLUMN {TRANSCRIBE_OFFERED};
              ALTER TABLE {SERVER_FACTS} DROP COLUMN {SCREEN_ENABLED};
              ALTER TABLE {SESSIONS} DROP COLUMN {SAFETY_CHECK};
@@ -573,7 +574,7 @@ mod tests {
              ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE};"
         ))
         .unwrap();
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION - 11)
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION - 12)
             .unwrap();
         drop(conn);
         legacy::write(dir.path(), legacy::DIR, &creds);

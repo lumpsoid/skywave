@@ -1177,8 +1177,9 @@ no longer decodes rather than failing.
 
 - **Replica** (SQLite, `core.db`, through the one connection of
   `store::Db`, locked for one query or transaction at a time): the replicated `events`, projections
-  folded in the transaction that stores them (`sessions`, and `turns`, each
-  `TurnUsage` by seq for the usage screen), the `outbox`, the `cursor`,
+  folded in the transaction that stores them (`sessions`, `turns`, each
+  `TurnUsage` by seq for the usage screen, and `shell_commands`, each
+  `ShellRequested` by seq for the shell history), the `outbox`, the `cursor`,
   `blobs`, `settings` (among them this device's defaults for new sessions,
   D67), and what is this device's alone (D5: drafts per
   session and composer mode, composer modes, snippets, read marks, local
@@ -1623,11 +1624,12 @@ no longer decodes rather than failing.
   starts with `Entry::Created`. `opening` now serves `MoveContext` only.
 - **Shell history** (D53): the model's shell history holds this device's
   shell commands from every session, newest first, each once, at most
-  `SHELL_HISTORY_MAX` (1000). `Store::load` rebuilds it from the log
-  (`Store::shell_history`, in `Snapshot`). `apply_batch` keeps it current:
+  `SHELL_HISTORY_MAX` (1000). `Store::load` reads it from
+  `shell_commands` (`Store::shell_history`, in `Snapshot`), so a boot never
+  scans the log for it. `apply_batch` keeps both current:
   each `ShellRequested` moves its command to the front, and events of a
   session deleted here are skipped. Only logged commands are in it, never
-  the outbox's. Nothing is stored for it.
+  the outbox's.
 - **App screen** (D65): `Action::Screen` queues a `CommandKind::Screen`
   through the outbox, discardable while it is refused or unsent. A capture is
   not queued while a capture of the same device (a full one, for a full

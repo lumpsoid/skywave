@@ -124,9 +124,7 @@ fn sent(outs: &[Out]) -> usize {
 
 /// The parts of [`Core::open`], each read apart. A part that opens the
 /// database again finds it warm, so that reopening is timed too, to be taken
-/// off. The shell history comes last here, not before the turns as in
-/// [`Store::load`]: it reads every event, and with them most pages the turns
-/// are on.
+/// off.
 fn core_opens(outbox: usize, killed: &Killed) {
     for cache in CACHES {
         let mut steps = Steps::default();
@@ -140,11 +138,11 @@ fn core_opens(outbox: usize, killed: &Killed) {
             steps.time("load: sessions", || store.sessions().unwrap());
             steps.time("load: outbox", || store.outbox().unwrap());
             steps.time("load: blobs", || store.blobs().unwrap());
-            steps.time("load: turns", || store.turns().unwrap());
-            steps.time("load: workdirs", || store.workdirs().unwrap());
             steps.time("load: shell history", || {
                 store.shell_history(1_000).unwrap()
             });
+            steps.time("load: turns", || store.turns().unwrap());
+            steps.time("load: workdirs", || store.workdirs().unwrap());
             steps.time("load: all, now warm", || store.load().unwrap());
             drop(store);
             let core = steps.time("Core::open, now warm", || Core::open_detached(dir).unwrap());

@@ -1439,9 +1439,9 @@ committed on.
 ## D53. Shell history: every session's commands, picked like fzf
 A device keeps one shell history across all its sessions: every command
 logged in any session (`ShellRequested`), newest first, each command once
-at its newest run, at most 1000. Core derives it from the event log, so
-nothing is stored of its own: no table, no migration, no wire change, and
-every device with the same log has the same list. Only logged commands
+at its newest run, at most 1000. Core derives it from the event log, with
+no wire change, so every device with the same log has the same list (how it
+is stored: the update below). Only logged commands
 count; a command still in the outbox is not in it.
 
 In the GUI's shell mode, Ctrl-R opens a picker, and closes it again (the
@@ -1466,6 +1466,15 @@ explain. Deriving the history from the replicated log keeps it device-local,
 like prompt history, and needs no protocol change. Ctrl-R is the bash, zsh
 and fzf history key, and retry stays a press away (focus outside the field,
 or the banner). **Rejected:** a modal dialog, and scored matching.
+
+**Update (D53, 2026-12-27):** the replica keeps the commands in a table of
+their own, `shell_commands`, filled as events are stored and backfilled from
+the log by its migration. Reading them out of the log at each boot ran
+`json_extract` over every event: ~415 ms of a ~610 ms warm boot on a OnePlus 6
+with 135,000 events, and more with each event logged. The list is the same
+and still comes from the log alone. **Rejected:** a partial index over the
+events' JSON: SQLite evaluates it for every event stored, which made a batch
+~10% slower on the phone, where the table costs a row per shell command.
 
 ## D54. Repository files download as workdir blobs
 A head saves any workdir file through `GET /v1/workdir/download` (v36). It

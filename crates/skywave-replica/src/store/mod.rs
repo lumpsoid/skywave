@@ -867,6 +867,12 @@ impl Store {
                     ],
                 )?;
             }
+            if let EventKind::ShellRequested { command, .. } = &event.kind {
+                tx.execute(
+                    &format!("INSERT INTO {SHELL_COMMANDS} ({SEQ}, {SESSION_ID}, {COMMAND}) VALUES (?1, ?2, ?3)"),
+                    params![seq_sql(seq)?, event.session_id.0.to_string(), command],
+                )?;
+            }
             new_events += 1;
         }
         for summary in touched.values() {
@@ -2005,9 +2011,8 @@ impl Store {
     pub fn shell_history(&self, limit: usize) -> Result<Vec<String>, StoreError> {
         let conn = self.db.lock();
         let mut stmt = conn.prepare(&format!(
-            "SELECT json_extract({EVENT}, '$.kind.command') AS command, MAX({SEQ}) AS last
-             FROM {EVENTS} WHERE json_extract({EVENT}, '$.kind.type') = 'shell_requested'
-             GROUP BY command ORDER BY last DESC LIMIT ?1"
+            "SELECT {COMMAND}, MAX({SEQ}) AS last FROM {SHELL_COMMANDS}
+             GROUP BY {COMMAND} ORDER BY last DESC LIMIT ?1"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = stmt.query_map([limit], |row| row.get(0))?;
@@ -2332,6 +2337,7 @@ fn clear_replica(tx: &Transaction<'_>) -> Result<(), StoreError> {
     tx.execute_batch(&format!(
         "DELETE FROM {EVENTS};
          DELETE FROM {TURNS};
+         DELETE FROM {SHELL_COMMANDS};
          DELETE FROM {SESSIONS};
          UPDATE {CURSOR} SET {SEQ} = 0 WHERE {ID} = 0;
          DELETE FROM {OUTBOX};
@@ -2881,6 +2887,10 @@ fn drop_session_in(
     )?;
     tx.execute(
         &format!("DELETE FROM {TURNS} WHERE {SESSION_ID} = ?1"),
+        [&session],
+    )?;
+    tx.execute(
+        &format!("DELETE FROM {SHELL_COMMANDS} WHERE {SESSION_ID} = ?1"),
         [&session],
     )?;
     tx.execute(
