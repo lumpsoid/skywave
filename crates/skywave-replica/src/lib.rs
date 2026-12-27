@@ -112,9 +112,10 @@ pub use login::LoginCode;
 pub use model::{
     AddressError, ApprovalsElsewhere, AttachedFile, AttachedImage, AttachmentRefusal, BlobFate,
     BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, ChangeCount, ChangedSince,
-    ComposerMode, ContextFill, CropSource, DEFAULT_PORT, Draft, LinkFacts, OutboxEntry, OutboxFile,
-    OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts,
-    SessionSummary, SessionUsage, Settings, Snippet, SnippetId, TurnRecord, WorktreeSession,
+    ComposerMode, ContextFill, CropSource, DEFAULT_PORT, Draft, LinkFacts, LocalBlob, OutboxEntry,
+    OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule, ServerAddress, ServerAddresses,
+    ServerFacts, SessionSummary, SessionUsage, Settings, Snippet, SnippetId, TurnRecord,
+    WorktreeSession,
 };
 pub use pairing::{PairCode, PairError, PairUri, Paired, parse_fingerprint, parse_pair_uri};
 #[cfg(feature = "fakes")]

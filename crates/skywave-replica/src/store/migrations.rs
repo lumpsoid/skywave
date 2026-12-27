@@ -727,6 +727,16 @@ WHERE json_extract({EVENT}, '$.kind.type') = 'shell_requested';
 "#
         )
     }),
+    // For `Store::local_blobs`: the few rows a download touched, with every
+    // column it reads, apart from the rows of all the blobs of the log.
+    Sql(|| {
+        format!(
+            r#"
+CREATE INDEX {LOCAL_BLOBS} ON {BLOBS} ({ID}, {SIZE}, {STATE}, {GOT}, {PATH})
+    WHERE {STATE} <> 'not_downloaded' OR {GOT} IS NOT NULL;
+"#
+        )
+    }),
 ];
 
 /// Rewrites the stored server addresses to their canonical form

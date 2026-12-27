@@ -176,7 +176,8 @@ use skywave_replica::{
     BlobAnswer, BlobAsk, LinkServer, OpenedBlob, SyncReport, blob_dir, part_path, remove_blob_files,
 };
 use skywave_replica::{
-    BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, PendingCrop, ServerAddress,
+    BlobLease, BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, LocalBlob, PendingCrop,
+    ServerAddress,
 };
 use skywave_replica::{Connector, ExpectedRun, Transport, TransportError};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -236,7 +237,7 @@ impl SharedQueue {
     }
 
     /// See [`BlobQueue::set_policy`].
-    pub(crate) fn set_policy(&self, policy: BlobPolicy, blobs: &[BlobRecord]) {
+    pub(crate) fn set_policy(&self, policy: BlobPolicy, blobs: &[LocalBlob]) {
         self.change(|queue| queue.set_policy(policy, blobs));
     }
 
@@ -2822,7 +2823,7 @@ mod tests {
             drop(claim);
             assert_eq!(waiting(&f.queue), [(f.blob.id, false)]);
 
-            let snapshot: &[BlobRecord] = if empty { &[] } else { &before };
+            let snapshot: &[LocalBlob] = if empty { &[] } else { &before };
             assert_eq!(
                 snapshot.first().map(|b| &b.status),
                 (!empty).then_some(&BlobStatus::NotDownloaded),

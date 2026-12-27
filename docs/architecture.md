@@ -1538,14 +1538,27 @@ no longer decodes rather than failing.
   delete) commits the rows first and removes the files after, so a crash
   in between leaves files without a row. As the server does (Blob GC),
   the device sweeps them on startup, before the downloader runs
-  (`blobs::Downloads::restore`, from the one read of every blob row, event and
-  workdir alike): a row owns `blobs/<id>` when `Available` and
+  (`Seam::engine_start`, from the local blobs below, event and workdir
+  alike; every blob row under `Eager`): a row owns `blobs/<id>` when `Available` and
   `blobs/<id>.part` when `Downloading` or `Stopped`; every other `<id>`
   or `<id>.part` goes, a `.part` beside a `NotDownloaded` or `Failed`
   row included (no recorded progress points into it, so a try would
   truncate it anyway), and so does a `<id>.own` (the device's own image,
   which only a crash before its batch applied leaves). Any other name in
   `blobs/` is left alone and logged.
+
+  **What the model holds.** The log names tens of thousands of blobs and a
+  device downloads few, so a boot reads only the local ones
+  (`Store::local_blobs`, in `Snapshot`): those available, downloading,
+  stopped or failed. The partial index `local_blobs` serves them, the failed
+  ones apart from `blob_failures`. The model also has a record of each blob a
+  batch or a workdir answer registered since, and of what a pending crop
+  makes. A blob without a record is as its event registered it, not
+  downloaded, so a view needs only the event's `BlobRef`. Where an id comes
+  alone (`DownloadBlob`, `OpenCrop`, `Core::blob_state`, a download's report,
+  the crop page after a resync), the core first looks its row up
+  (`State::load_blob`); an id the replica does not know changes nothing. The
+  record has no hash (`LocalBlob`): only a download reads it (`BlobRecord`).
 
   **Local crop.** A crop of a blob this device *holds* (its row
   `available`, or itself the `into` of a pending crop: a crop of a crop)

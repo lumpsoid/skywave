@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::engine::search::{BlobText, SEARCH_HEAD_BYTES};
-use crate::model::{BlobRecord, BlobStatus};
+use crate::model::{BlobStatus, LocalBlob};
 use crate::view::{BlobId, BlobState, BlobView};
 
 /// Where a data directory keeps blob files.
@@ -131,7 +131,8 @@ impl BlobFile {
 }
 
 /// Removes every file in `data_dir`'s blob directory that no row in
-/// `blobs` (the whole replica's, event and workdir blobs alike) owns
+/// `blobs` (at least the replica's [`local`](crate::Store::local_blobs) ones,
+/// event and workdir blobs alike) owns
 /// ([`BlobFile::owned_by`]): what a crash between a purge's commit and its
 /// file removal leaves, as the server's `BlobStore::sweep` does on its
 /// side. Returns how many went. Startup only, before the downloader runs:
@@ -139,7 +140,7 @@ impl BlobFile {
 /// meanwhile only removes files, and a row registered meanwhile has none.
 /// A name that is not a blob file's, or a directory, is left alone and
 /// logged.
-pub(crate) fn sweep_blob_files(data_dir: &Path, blobs: &[BlobRecord]) -> usize {
+pub(crate) fn sweep_blob_files(data_dir: &Path, blobs: &[LocalBlob]) -> usize {
     let dir = blob_dir(data_dir);
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -586,10 +587,9 @@ mod tests {
         let complete = blobs.join(id.0.to_string());
         std::fs::write(&own, b"own").unwrap();
         std::fs::write(&complete, b"done").unwrap();
-        let record = BlobRecord {
+        let record = LocalBlob {
             id,
             size: 4,
-            sha256: ContentHash::of(b"done"),
             status: BlobStatus::Available {
                 path: complete.clone(),
             },

@@ -8,8 +8,9 @@
 //! One test, so that the replica is built once.
 //!
 //! The replica is the size of the real one ([`caught_up`]: 135k events, 332
-//! sessions), with [`BLOBS`] large outputs, [`HELD`] of them downloaded, and
-//! an outbox of [`OUTBOX`] answered commands. Each boot gets a fresh copy of
+//! sessions, 2,300 turns, 31,000 blobs), with [`HELD`] blobs downloaded,
+//! [`LISTINGS`] and [`LOGS`] read of workdirs, and an outbox of [`OUTBOX`]
+//! answered commands. Each boot gets a fresh copy of
 //! it as a killed app leaves it: the write-ahead log not yet folded into the
 //! database. A `cold` boot finds none of it in the page cache, as after a
 //! restart of the phone or once other apps took the memory; a `warm` one
@@ -24,15 +25,18 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use rustix::fs::{Advice, fadvise};
 use skywave_pages::preferences::Preferences;
-use skywave_proto::{BlobId, BlobRef, ContentHash, EventKind, Full, ToolResult};
-use skywave_replica::{BlobStatus, Core, DB_FILE, Db, Store, blob_dir};
+use skywave_proto::{Commit, CommitLog, DirEntry, EntryKind, ListResult, LogResult};
+use skywave_replica::{
+    BlobStatus, Core, DB_FILE, Db, SessionId, Store, WorkdirAnswer, WorkdirAsk, blob_dir,
+};
 use skywave_replica_https::HttpsConnector;
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
 
-use super::blob_progress_cost::{event, figures, serialized};
-use super::catch_up_cost::{PULL, caught_up};
+use super::blob_progress_cost::{figures, serialized};
+use super::catch_up_cost::caught_up;
 use super::session_list_cost::fill;
 use super::{Out, Request, WallClock, Worker};
 use crate::boot::SHUTDOWN_TIMEOUT;
@@ -41,10 +45,11 @@ use crate::signals::SessionsIntent;
 /// Answered commands in the outbox: none, and a month's at most on the
 /// maintainer's replicas.
 const OUTBOX: [usize; 2] = [0, 5_000];
-/// Outputs over 4 KiB, which the log names as blobs, and how many of them
-/// this device downloaded. Guesses: no real replica was counted.
-const BLOBS: usize = 3_000;
-const HELD: usize = 300;
+/// Blobs this device downloaded, and the directories and commit logs it read
+/// of workdirs: as many as on the maintainer's machine, and as large.
+const HELD: usize = 119;
+const LISTINGS: usize = 65;
+const LOGS: usize = 18;
 /// Boots timed per case.
 const ROUNDS: usize = 5;
 
@@ -137,7 +142,7 @@ fn core_opens(outbox: usize, killed: &Killed) {
             let store = steps.time("Store::open (+ files swept)", || Store::open(dir).unwrap());
             steps.time("load: sessions", || store.sessions().unwrap());
             steps.time("load: outbox", || store.outbox().unwrap());
-            steps.time("load: blobs", || store.blobs().unwrap());
+            steps.time("load: blobs", || store.local_blobs().unwrap());
             steps.time("load: shell history", || {
                 store.shell_history(1_000).unwrap()
             });
@@ -188,56 +193,76 @@ struct Killed {
 
 /// The replica at each size of the outbox.
 fn replicas() -> Vec<(usize, Killed)> {
-    let (mut synced, mut link, ids) = caught_up();
-    let blobs: Vec<BlobId> = (0..BLOBS).map(|_| BlobId::new()).collect();
-    for (at, batch) in blobs.chunks(PULL).enumerate() {
-        let results = batch.iter().enumerate().map(|(n, &id)| {
-            let session = ids[(at * PULL + n) % ids.len()];
-            event(session, output(id))
-        });
-        link.pull(&mut synced, results.collect());
-    }
+    let (mut synced, _, ids) = caught_up();
     let seam = synced.replica.core.seam();
     let mut filled = 0;
     let mut replicas = Vec::new();
     for outbox in OUTBOX {
         fill(&mut synced, &seam, &ids, outbox - filled);
         filled = outbox;
-        replicas.push((outbox, Killed::of(synced.replica.dir(), &blobs[..HELD])));
+        replicas.push((outbox, Killed::of(synced.replica.dir(), &ids)));
     }
     replicas
 }
 
-/// A tool's output too large for the log.
-fn output(id: BlobId) -> EventKind {
-    EventKind::ToolResult(ToolResult {
-        call: None,
-        is_error: false,
-        status: Some("exit 0".into()),
-        preview: "running 240 tests".into(),
-        lines: 240,
-        output: Some(Full::Blob(BlobRef {
-            id,
-            size: 20_000,
-            sha256: ContentHash::of(id.0.as_bytes()),
-        })),
+/// A directory's listing, 2 KB as stored.
+fn listing() -> WorkdirAnswer {
+    let entries = (0..40).map(|n| DirEntry {
+        name: format!("module_{n}.rs"),
+        kind: EntryKind::File,
+        size: Some(4_000),
+    });
+    WorkdirAnswer::List(ListResult::Listed {
+        at: Utc::now(),
+        path: String::new(),
+        entries: entries.collect(),
+        truncated: false,
     })
 }
 
+/// A repository's newest commits, 9 KB as stored.
+fn commits() -> WorkdirAnswer {
+    let commits = (0..50).map(|n| Commit {
+        sha: format!("{n:040x}"),
+        short: format!("{n:08x}"),
+        author: "maintainer".into(),
+        time: Some(Utc::now()),
+        subject: format!("fix(module_{n}): keep the last page"),
+    });
+    WorkdirAnswer::Log(LogResult::Log(CommitLog {
+        at: Utc::now(),
+        branch: Some("main".into()),
+        commits: commits.collect(),
+        more: true,
+    }))
+}
+
 impl Killed {
-    /// A copy of the data dir `from`, with `held` downloaded.
-    fn of(from: &Path, held: &[BlobId]) -> Killed {
+    /// A copy of the data dir `from`, with what this device read of `sessions`.
+    fn of(from: &Path, sessions: &[SessionId]) -> Killed {
         let dir = tempfile::tempdir().unwrap();
         copy_files(from, dir.path());
-        let store = Store::open(dir.path()).unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
         let blobs = blob_dir(dir.path());
         fs::create_dir_all(&blobs).unwrap();
-        for &id in held {
+        // Spread over the log, so that no two share a page.
+        let known = store.blobs().unwrap();
+        for blob in known.iter().step_by(known.len() / HELD).take(HELD) {
+            let id = blob.id;
             let path = blobs.join(id.0.to_string());
             fs::write(&path, [b'x'; 20_000]).unwrap();
             store
                 .set_blob_status(id, &BlobStatus::Available { path })
                 .unwrap();
+        }
+        for &session in &sessions[..LISTINGS] {
+            let path = String::new();
+            let ask = WorkdirAsk::List { session, path };
+            store.put_workdir(&ask, &listing()).unwrap();
+        }
+        for &session in &sessions[..LOGS] {
+            let ask = WorkdirAsk::Log { session };
+            store.put_workdir(&ask, &commits()).unwrap();
         }
         let killed = Killed { dir, _store: store };
         println!(

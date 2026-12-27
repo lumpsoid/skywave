@@ -36,7 +36,7 @@ use crate::identity::{PairedCredentials, Pairing};
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
-    OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings, Touched,
+    LocalBlob, OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings, Touched,
 };
 use crate::pairing::PairUri;
 use crate::store::{Applied, DeviceScanStep, LogCheck, StoreError};
@@ -72,7 +72,7 @@ pub enum Request {
     /// knows, for `Eager` to queue, and empty for `OnDemand`.
     BlobPolicyChanged {
         policy: BlobPolicy,
-        blobs: Vec<BlobRecord>,
+        blobs: Vec<LocalBlob>,
     },
     /// These blobs left the replica (with a locally deleted session, or no
     /// longer named by a refreshed workdir answer), their files already
@@ -269,9 +269,15 @@ impl Seam {
     /// files no row owns: the rows just read say which are owned, and no
     /// downloader writes one yet, so call it only before the engine starts.
     pub fn engine_start(&self) -> EngineStart {
-        let read = self
-            .settings()
-            .and_then(|s| Ok((s, self.blobs()?, self.pending_crops()?)));
+        let read = self.settings().and_then(|settings| {
+            // Only the local ones own files or were under way; `Eager`
+            // downloads the others too.
+            let blobs = match settings.blob_policy {
+                BlobPolicy::OnDemand => self.with_state(|state| state.store.local_blobs())?,
+                BlobPolicy::Eager => self.blobs()?,
+            };
+            Ok((settings, blobs, self.pending_crops()?))
+        });
         let downloads = match read {
             Ok((settings, blobs, crops)) => {
                 sweep_blob_files(&self.data_dir(), &blobs);
@@ -374,7 +380,8 @@ impl Seam {
             .collect())
     }
 
-    pub fn blobs(&self) -> Result<Vec<BlobRecord>, CoreError> {
+    /// Every blob the replica knows of.
+    pub fn blobs(&self) -> Result<Vec<LocalBlob>, CoreError> {
         Ok(self.with_state(|state| state.store.blobs())?)
     }
 
@@ -487,11 +494,13 @@ impl Seam {
         let data_dir = self.data_dir();
         // Before the state lock: copying and syncing a local image takes
         // long enough to hold off every dispatch and read.
-        let mut candidates = own_image_candidates(&data_dir, batch);
-        if !candidates.is_empty() {
+        let mut candidates = Vec::new();
+        for (id, sha256) in own_image_candidates(&data_dir, batch) {
             // Only a blob this batch registers can use its file: skip the ones
             // the replica already knows instead of linking them for nothing.
-            self.with_state(|state| candidates.retain(|(id, _)| !state.model.knows_blob(*id)));
+            if !self.with_state(|state| state.store.knows_blob(id))? {
+                candidates.push((id, sha256));
+            }
         }
         let prepared = prepare_own_images(&data_dir, &candidates);
         let result = self.update_touching(|state, requests| {
@@ -1102,6 +1111,8 @@ impl Seam {
     ) -> Result<(), CoreError> {
         self.update(|state, _| {
             check_lease(state, id, lease)?;
+            // The eager policy downloads blobs of sessions never opened.
+            state.load_blob(id)?;
             let only_progress = state.model.only_progress(id, &status);
             state.store.set_blob_status(id, &status)?;
             state.model.blob_status(id, status);
@@ -1752,7 +1763,8 @@ mod tests {
         )
         .unwrap();
         db.execute_batch(&format!(
-            "DROP TABLE {SHELL_COMMANDS};
+            "DROP INDEX {LOCAL_BLOBS};
+             DROP TABLE {SHELL_COMMANDS};
              DROP TABLE {SAFETY_RULES};
              ALTER TABLE {SERVER_FACTS} DROP COLUMN {TRANSCRIBE_OFFERED};
              ALTER TABLE {SERVER_FACTS} DROP COLUMN {SCREEN_ENABLED};
@@ -1761,7 +1773,7 @@ mod tests {
              ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE};"
         ))
         .unwrap();
-        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 12)
+        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 13)
             .unwrap();
         drop(db);
         crate::identity::write_legacy_identity(

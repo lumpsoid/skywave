@@ -10,7 +10,7 @@ use std::time::Duration;
 use skywave_proto::ContentHash;
 
 use crate::engine::backoff::Backoff;
-use crate::model::{BlobPolicy, BlobRecord, BlobRefusal, BlobStatus, PendingCrop};
+use crate::model::{BlobPolicy, BlobRefusal, BlobStatus, LocalBlob, PendingCrop};
 use crate::store::io_disk_full;
 use crate::transport::TransportError;
 use crate::view::BlobId;
@@ -239,9 +239,11 @@ pub struct BlobQueue {
 }
 
 impl BlobQueue {
-    /// The queue as the replica leaves it: pending local crops first, in
-    /// log order, then blobs left `Downloading`, then, with `Eager`, every
-    /// event blob not downloaded yet.
+    /// The queue as the replica leaves it, `blobs` being at least its
+    /// [`local`](crate::Store::local_blobs) ones, and all for `Eager`:
+    /// pending local crops first, in log order, then blobs left
+    /// `Downloading`, then, with `Eager`, every event blob not downloaded
+    /// yet.
     ///
     /// The store does not say who started a download. Under `OnDemand` only a
     /// request could have (bar a kill between a switch and its stop), so it
@@ -249,7 +251,7 @@ impl BlobQueue {
     /// background's, so it resumes as one and a later switch to `OnDemand`
     /// stops it: a user who asked before the restart asks again. A workdir
     /// blob is never fetched in the background: asked for.
-    pub fn restored(policy: BlobPolicy, blobs: &[BlobRecord], crops: &[PendingCrop]) -> BlobQueue {
+    pub fn restored(policy: BlobPolicy, blobs: &[LocalBlob], crops: &[PendingCrop]) -> BlobQueue {
         let mut queue = BlobQueue {
             policy,
             ..BlobQueue::default()
@@ -310,7 +312,7 @@ impl BlobQueue {
     /// Every dropped one that may have started is stopped, whatever `blobs`
     /// says: a worker may have recorded progress and let it go since they
     /// were read.
-    pub fn set_policy(&mut self, policy: BlobPolicy, blobs: &[BlobRecord]) -> Vec<BlobQueueChange> {
+    pub fn set_policy(&mut self, policy: BlobPolicy, blobs: &[LocalBlob]) -> Vec<BlobQueueChange> {
         self.policy = policy;
         match policy {
             BlobPolicy::OnDemand => {
@@ -336,7 +338,7 @@ impl BlobQueue {
     /// Queues what `Eager` downloads of `blobs`, newest first: ids are
     /// time-ordered. Workdir blobs only download when asked for, as does a
     /// blob that failed.
-    fn queue_eager(&mut self, blobs: &[BlobRecord]) {
+    fn queue_eager(&mut self, blobs: &[LocalBlob]) {
         for blob in blobs.iter().rev().filter(|blob| !blob.workdir) {
             match blob.status {
                 BlobStatus::Downloading { .. } => {
@@ -816,11 +818,10 @@ mod tests {
         queue
     }
 
-    fn record(status: BlobStatus) -> BlobRecord {
-        BlobRecord {
+    fn record(status: BlobStatus) -> LocalBlob {
+        LocalBlob {
             id: BlobId::new(),
             size: 1,
-            sha256: ContentHash::of(b""),
             status,
             workdir: false,
         }
@@ -930,7 +931,7 @@ mod tests {
     #[test]
     fn a_large_queue_registers_switches_and_purges_without_scanning() {
         const COUNT: usize = 50_000;
-        let records: Vec<BlobRecord> = (0..COUNT)
+        let records: Vec<LocalBlob> = (0..COUNT)
             .map(|_| record(BlobStatus::NotDownloaded))
             .collect();
         let ids: Vec<BlobId> = records.iter().map(|b| b.id).collect();
@@ -963,7 +964,7 @@ mod tests {
     #[test]
     fn switching_to_eager_queues_no_workdir_blob() {
         let event = record(BlobStatus::NotDownloaded);
-        let workdir = BlobRecord {
+        let workdir = LocalBlob {
             workdir: true,
             ..record(BlobStatus::NotDownloaded)
         };
@@ -981,7 +982,7 @@ mod tests {
     #[test]
     fn a_restored_queue_resumes_what_the_store_says_was_under_way() {
         let under_way = record(downloading());
-        let workdir = BlobRecord {
+        let workdir = LocalBlob {
             workdir: true,
             ..record(downloading())
         };
