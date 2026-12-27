@@ -1095,12 +1095,14 @@ impl Store {
 
     fn query_outbox(&self, filter: &str) -> Result<Vec<OutboxEntry>, StoreError> {
         let conn = self.db.lock();
+        let mut files = outbox_files(&conn)?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {COMMAND}, {SENDING}, {RESULT}, {TRIES}, {FIRST_SENT_AT}, {ANSWERED_AT}
              FROM {OUTBOX} {filter} ORDER BY {POSITION}"
         ))?;
         let rows = stmt.query_map([], |row| {
-            let command = json_col(row, 0)?;
+            let command: Command = json_col(row, 0)?;
+            let files = files.remove(&command.id).unwrap_or_default();
             let sending: bool = row.get(1)?;
             let result: Option<Settled> = opt_json_col(row, 2)?;
             let status = match (result, sending) {
@@ -1120,14 +1122,10 @@ impl Store {
                 tries: row.get(3)?,
                 first_sent_at: opt_time_col(row, 4)?,
                 answered_at: opt_time_col(row, 5)?,
-                files: Vec::new(),
+                files,
             })
         })?;
-        let mut entries: Vec<OutboxEntry> = rows.collect::<Result<_, _>>()?;
-        for entry in &mut entries {
-            entry.files = outbox_files(&conn, entry.command.id)?;
-        }
-        Ok(entries)
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Claims a pending command for sending at `now`: marks it `Sending`,
@@ -2628,19 +2626,25 @@ fn opt_hash_col(row: &Row<'_>, idx: usize) -> rusqlite::Result<Option<ContentHas
         .transpose()
 }
 
-/// The non-image files of the outbox entry `id`, in order.
-fn outbox_files(conn: &Connection, id: CommandId) -> Result<Vec<OutboxFile>, StoreError> {
+/// The non-image files of every outbox entry that has some, in order. All at
+/// once: few entries have any, and a query per entry was most of what reading
+/// the outbox took.
+fn outbox_files(conn: &Connection) -> Result<HashMap<CommandId, Vec<OutboxFile>>, StoreError> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {SHA256}, {NAME}, {SIZE}, {REPLACE}, {EXISTING} FROM {OUTBOX_FILES}
-         WHERE {COMMAND_ID} = ?1 ORDER BY {POSITION}"
+        "SELECT {SHA256}, {NAME}, {SIZE}, {REPLACE}, {EXISTING}, {COMMAND_ID} FROM {OUTBOX_FILES}
+         ORDER BY {COMMAND_ID}, {POSITION}"
     ))?;
-    let rows = stmt.query_map([id.0.to_string()], |row| {
-        Ok(OutboxFile {
+    let mut files: HashMap<CommandId, Vec<OutboxFile>> = HashMap::new();
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let file = OutboxFile {
             file: attached_file_cols(row, 0)?,
             existing: opt_hash_col(row, 4)?,
-        })
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+        };
+        let command = CommandId(uuid_col(row, 5)?);
+        files.entry(command).or_default().push(file);
+    }
+    Ok(files)
 }
 
 /// [`Store::enqueue`]'s writes, inside `tx`.
