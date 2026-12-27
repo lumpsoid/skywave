@@ -29,6 +29,8 @@ mod follow;
 pub(crate) mod forward;
 mod link;
 mod notifications;
+#[cfg(test)]
+mod open_page_cost;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
