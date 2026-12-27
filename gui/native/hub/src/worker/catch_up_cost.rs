@@ -48,7 +48,7 @@ const LONGEST: usize = 7_700;
 /// The other sessions that run at a time.
 const AT_ONCE: usize = 4;
 /// Events a pull brings, the server's default.
-const PULL: usize = 500;
+pub(super) const PULL: usize = 500;
 
 /// Sessions a batch names besides the open one (none: a batch of one event,
 /// what a working agent sends once the device is up to date), and answered commands in the
@@ -105,15 +105,7 @@ fn first_sync_cost_both_open() {
 #[test]
 #[ignore = "timing, not a check: run by hand"]
 fn catch_up_cost() {
-    let mut synced = Synced::new();
-    synced.worker.answer(linked(LinkReport::Hello(hello())));
-    let mut server = Server::new();
-    let mut link = Link { next: 0 };
-    while let Some(events) = server.pull() {
-        link.pull(&mut synced, events);
-    }
-    let mut ids: Vec<SessionId> = server.ids.clone();
-    ids.swap(0, server.longest_at);
+    let (mut synced, mut link, ids) = caught_up();
     // The open session has one event in every batch, so that its page looks
     // and the session stays as long in every case.
     let (longest, others) = ids.split_first().expect("the replica has sessions");
@@ -147,6 +139,21 @@ fn catch_up_cost() {
             close(&mut synced, open);
         }
     }
+}
+
+/// A replica that holds the whole log, the link that brought it, and the
+/// log's sessions, the longest first.
+pub(super) fn caught_up() -> (Synced, Link, Vec<SessionId>) {
+    let mut synced = Synced::new();
+    synced.worker.answer(linked(LinkReport::Hello(hello())));
+    let mut server = Server::new();
+    let mut link = Link { next: 0 };
+    while let Some(events) = server.pull() {
+        link.pull(&mut synced, events);
+    }
+    let mut ids = server.ids;
+    ids.swap(0, server.longest_at);
+    (synced, link, ids)
 }
 
 /// The whole log into an empty replica with `open`'s pages open.
@@ -245,7 +252,7 @@ fn close(synced: &mut Synced, open: Open) {
 }
 
 /// What one pull cost the worker: the link's state, then the batch.
-struct Pull {
+pub(super) struct Pull {
     shown: Duration,
     batch: Duration,
 }
@@ -257,12 +264,12 @@ impl Pull {
 }
 
 /// The engine's side: reports each pull as the link does.
-struct Link {
+pub(super) struct Link {
     next: u64,
 }
 
 impl Link {
-    fn pull(&mut self, synced: &mut Synced, events: Vec<Event>) -> Pull {
+    pub(super) fn pull(&mut self, synced: &mut Synced, events: Vec<Event>) -> Pull {
         let cursor = Seq(self.next);
         let from = Seq(self.next + 1);
         self.next += events.len() as u64;

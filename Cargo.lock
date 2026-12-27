@@ -932,6 +932,7 @@ version = "0.6.0"
 dependencies = [
  "chrono",
  "rinf",
+ "rustix 1.1.6",
  "serde",
  "skywave-pages",
  "skywave-present",

@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:skywave_gui/boot/startup_page.dart';
 import 'package:skywave_gui/sessions/session_list_page.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 
@@ -108,6 +109,70 @@ typedef _Step = ({
   int frame,
 });
 
+/// The session list over what [shown] sends it, with nothing listening.
+Widget _page(Stream<SessionsShown> shown, ValueNotifier<int> epoch) =>
+    SessionListPage(
+      link: silentLink(),
+      channel: SessionsChannel(shown: shown, send: (_) {}, epoch: epoch),
+      onBackInside: (_, {required active}) {},
+      onOpenSession: (_) {},
+      onSearch: () {},
+      onSettings: () {},
+      onWorktrees: () {},
+    );
+
+/// The frames a boot draws once Rust answers `Booted`: the session list's
+/// page in place of the startup page, before its list, then its first list of
+/// [sessions] sessions, decoded here. Prints each frame's UI-thread work once:
+/// only the first of a process finds nothing warmed up, as a boot does, so run
+/// it before any other test and start the app again for another sample.
+Future<void> measureFirstList(WidgetTester tester, int sessions) async {
+  tester.view
+    ..physicalSize = const Size(400, 800)
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final shown = StreamController<SessionsShown>.broadcast(sync: true);
+  final epoch = ValueNotifier(0);
+  final booted = ValueNotifier(false);
+  addTearDown(() {
+    unawaited(shown.close());
+    epoch.dispose();
+    booted.dispose();
+  });
+  await tester.pumpWidget(
+    MaterialApp(
+      home: ValueListenableBuilder(
+        valueListenable: booted,
+        builder: (context, up, _) =>
+            up ? _page(shown.stream, epoch) : const StartupPage(),
+      ),
+    ),
+  );
+  await tester.pump();
+
+  Future<int> frame() async {
+    final watch = Stopwatch();
+    SchedulerBinding.instance
+      ..scheduleFrameCallback((_) => watch.start())
+      ..addPostFrameCallback((_) => watch.stop());
+    await tester.pump();
+    return watch.elapsedMicroseconds;
+  }
+
+  booted.value = true;
+  final page = await frame();
+  final bytes = _list(sessions, 1).bincodeSerialize();
+  final decodeWatch = Stopwatch()..start();
+  final list = SessionsShown.bincodeDeserialize(bytes);
+  decodeWatch.stop();
+  shown.add(list);
+  final first = await frame();
+  debugPrint(
+    'boot: sessions=$sessions, µs: the page without its list $page; '
+    'decode ${decodeWatch.elapsedMicroseconds}; its first list $first',
+  );
+}
+
 /// Pumps the session list over the hub probe's list at [sessions] sessions,
 /// then sends it 20 lists for each of [ListSends], one per frame. Only on
 /// top: covered, the page is sent nothing.
@@ -130,23 +195,7 @@ Future<void> measureListDecodeAndDraw(WidgetTester tester, int sessions) async {
     unawaited(shown.close());
     epoch.dispose();
   });
-  await tester.pumpWidget(
-    MaterialApp(
-      home: SessionListPage(
-        link: silentLink(),
-        channel: SessionsChannel(
-          shown: shown.stream,
-          send: (_) {},
-          epoch: epoch,
-        ),
-        onBackInside: (_, {required active}) {},
-        onOpenSession: (_) {},
-        onSearch: () {},
-        onSettings: () {},
-        onWorktrees: () {},
-      ),
-    ),
-  );
+  await tester.pumpWidget(MaterialApp(home: _page(shown.stream, epoch)));
   var unread = 1;
   var last = _list(sessions, unread);
   shown.add(last);

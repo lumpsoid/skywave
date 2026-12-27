@@ -61,6 +61,8 @@ qrcode = { version = "0.14.1", default-features = false }
 ratatui = "0.29.0"
 rcgen = { version = "0.14.7", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
 rinf = "8.11.0"
+# Only a probe's: drops a file from the page cache, which std can't.
+rustix = { version = "1.1.6", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-pki-types = { version = "1.15.1", features = ["std"] }
 # The roots skywaved trusts calling a transcription API over https (D69).
