@@ -32,6 +32,8 @@ mod search;
 mod server_addresses;
 mod session;
 mod session_info;
+#[cfg(test)]
+mod session_list_cost;
 mod sessions;
 mod settings;
 mod start;

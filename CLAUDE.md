@@ -189,6 +189,9 @@ Meta: `<meta id>` · Commits: <shas>
   and a member of the Cargo workspace.
 - `docs/`: `architecture.md` (how the system works: protocol, server,
   pairing, core, testing), `decisions.md` (D-numbered and settled),
+  `flutter-redraw.md` (what Flutter rebuilds per `setState`, when a Dart
+  `==` on a screen pays, how to measure a frame; read it before changing
+  how a page takes its screens),
   `agents/claude-code.md` (the stream-json protocol notes),
   `agents/omp.md` (research for an omp adapter; none exists yet).
 

@@ -211,7 +211,7 @@ fn answer(screen: Result<Option<SessionsScreen>, String>) -> Option<Out> {
     Some(Out::Sessions(shown))
 }
 
-fn shown(screen: SessionsScreen) -> SessionsShown {
+pub(super) fn shown(screen: SessionsScreen) -> SessionsShown {
     SessionsShown::List {
         list: screen.list.into(),
         can_go_back: screen.can_go_back,
