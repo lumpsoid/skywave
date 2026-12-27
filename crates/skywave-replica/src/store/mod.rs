@@ -31,9 +31,9 @@ use crate::attachment;
 use crate::engine::projection::blob_refs;
 use crate::model::{
     AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy, BlobRecord, BlobStatus,
-    ComposerMode, Draft, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark, SafetyRule,
-    ServerAddress, ServerAddresses, ServerFacts, SessionSummary, Settings, Snippet, SnippetId,
-    TurnRecord,
+    ComposerMode, Draft, LocalBlob, OutboxEntry, OutboxFile, OutboxStatus, PendingCrop, ReadMark,
+    SafetyRule, ServerAddress, ServerAddresses, ServerFacts, SessionSummary, Settings, Snippet,
+    SnippetId, TurnRecord,
 };
 use crate::shell_history::SHELL_HISTORY_MAX;
 use crate::view::RunWhen;
@@ -390,7 +390,8 @@ pub struct Snapshot {
     pub sessions: Vec<SessionSummary>,
     /// Oldest first.
     pub outbox: Vec<OutboxEntry>,
-    pub blobs: Vec<BlobRecord>,
+    /// The blobs that are not just registered ([`Store::local_blobs`]).
+    pub blobs: Vec<LocalBlob>,
     /// What the server did to blobs, by the blob it names
     /// ([`Store::blob_fates`]).
     pub fates: HashMap<BlobId, BlobFate>,
@@ -535,7 +536,7 @@ impl Store {
             cursor: self.cursor()?,
             sessions: self.sessions()?,
             outbox: self.outbox()?,
-            blobs: self.blobs()?,
+            blobs: self.local_blobs()?,
             fates: self.blob_fates()?,
             pending_crops: self.pending_crops()?,
             settings: self.settings()?,
@@ -1352,16 +1353,51 @@ impl Store {
 
     // ---- blobs ------------------------------------------------------------
 
-    /// Every blob the replica knows of, event and workdir ones alike: this
-    /// is the model's blob map, so nothing is left out.
-    pub fn blobs(&self) -> Result<Vec<BlobRecord>, StoreError> {
+    /// Every blob the replica knows of, event and workdir ones alike, by id.
+    /// It reads a row per blob the log ever named: at startup, take
+    /// [`local_blobs`](Store::local_blobs).
+    pub fn blobs(&self) -> Result<Vec<LocalBlob>, StoreError> {
         let conn = self.db.lock();
         let mut stmt = conn.prepare(&format!(
             "SELECT {} FROM {BLOBS} ORDER BY {ID}",
-            blob_columns()
+            local_blob_columns()
         ))?;
-        let rows = stmt.query_map([], blob_from_row)?;
+        let rows = stmt.query_map([], local_blob_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The blobs whose status is not [`BlobStatus::NotDownloaded`], by id:
+    /// those with a file on this device, and those given up. Any other blob
+    /// the replica knows is as its event or workdir answer registered it.
+    pub fn local_blobs(&self) -> Result<Vec<LocalBlob>, StoreError> {
+        let conn = self.db.lock();
+        let columns = local_blob_columns();
+        // A failed blob's row looks like one never asked for: its reason,
+        // in a table of its own, tells. `INDEXED BY` makes a query the index
+        // can't serve an error, not a scan of every blob.
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {columns} FROM {BLOBS} INDEXED BY {LOCAL_BLOBS}
+             WHERE {STATE} <> 'not_downloaded' OR {GOT} IS NOT NULL
+             UNION ALL
+             SELECT {columns} FROM {BLOBS}
+             WHERE {ID} IN (SELECT {BLOB_ID} FROM {BLOB_FAILURES})
+             ORDER BY 1"
+        ))?;
+        let rows = stmt.query_map([], local_blob_from_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether the replica knows `id`, registered or fated: a batch that
+    /// references it cannot register it again.
+    pub(crate) fn knows_blob(&self, id: BlobId) -> Result<bool, StoreError> {
+        Ok(self.db.lock().query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM {BLOBS} WHERE {ID} = ?1)
+                     OR EXISTS (SELECT 1 FROM {BLOB_FATES} WHERE {BLOB_ID} = ?1)"
+            ),
+            [id.0.to_string()],
+            |row| row.get(0),
+        )?)
     }
 
     /// What the server did to blobs, by the blob each fate names: folded
@@ -3060,18 +3096,43 @@ fn register_blob(tx: &Transaction<'_>, blob: &BlobRef) -> Result<bool, StoreErro
 /// Columns [`blob_from_row`] reads, from `blobs`.
 fn blob_columns() -> String {
     format!(
-        "{ID}, {SIZE}, {STATE}, {GOT}, {PATH},
-    EXISTS (SELECT 1 FROM {WORKDIR_BLOB_REFS} r WHERE r.{BLOB_ID} = {BLOBS}.{ID}),
-    (SELECT h.{SHA256} FROM {BLOB_HASHES} h WHERE h.{BLOB_ID} = {BLOBS}.{ID}),
-    (SELECT f.{REASON} FROM {BLOB_FAILURES} f WHERE f.{BLOB_ID} = {BLOBS}.{ID})"
+        "{},
+    (SELECT h.{SHA256} FROM {BLOB_HASHES} h WHERE h.{BLOB_ID} = {BLOBS}.{ID})",
+        local_blob_columns()
     )
 }
 
 fn blob_from_row(row: &Row<'_>) -> rusqlite::Result<BlobRecord> {
+    let LocalBlob {
+        id,
+        size,
+        status,
+        workdir,
+    } = local_blob_from_row(row)?;
+    let sha256: String = row.get(7)?;
+    Ok(BlobRecord {
+        id,
+        size,
+        sha256: sha256.parse().map_err(|e| bad_value(7, Type::Text, e))?,
+        status,
+        workdir,
+    })
+}
+
+/// Columns [`local_blob_from_row`] reads, from `blobs`.
+fn local_blob_columns() -> String {
+    format!(
+        "{ID}, {SIZE}, {STATE}, {GOT}, {PATH},
+    EXISTS (SELECT 1 FROM {WORKDIR_BLOB_REFS} r WHERE r.{BLOB_ID} = {BLOBS}.{ID}),
+    (SELECT f.{REASON} FROM {BLOB_FAILURES} f WHERE f.{BLOB_ID} = {BLOBS}.{ID})"
+    )
+}
+
+fn local_blob_from_row(row: &Row<'_>) -> rusqlite::Result<LocalBlob> {
     let state: String = row.get(2)?;
     let got: Option<i64> = row.get(3)?;
     let path: Option<String> = row.get(4)?;
-    let failed: Option<String> = row.get(7)?;
+    let failed: Option<String> = row.get(6)?;
     let status = match (state.as_str(), got, path) {
         // A failure clears `got` and `path`, so the two never meet.
         ("not_downloaded", Some(got), Some(path)) if failed.is_none() => BlobStatus::Stopped {
@@ -3096,11 +3157,9 @@ fn blob_from_row(row: &Row<'_>) -> rusqlite::Result<BlobRecord> {
         }
     };
     let size: i64 = row.get(1)?;
-    let sha256: String = row.get(6)?;
-    Ok(BlobRecord {
+    Ok(LocalBlob {
         id: BlobId(uuid_col(row, 0)?),
         size: u64::try_from(size).map_err(|e| bad_value(1, Type::Integer, e))?,
-        sha256: sha256.parse().map_err(|e| bad_value(6, Type::Text, e))?,
         status,
         workdir: row.get(5)?,
     })

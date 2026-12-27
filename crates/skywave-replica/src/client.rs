@@ -215,6 +215,9 @@ impl Core {
     pub fn dispatch(&mut self, action: Action) -> Result<(), CoreError> {
         let data_dir = &self.shared.data_dir;
         self.shared.update(|state, requests| {
+            if let Action::DownloadBlob(id) | Action::OpenCrop { blob: id, .. } = &action {
+                state.load_blob(*id)?;
+            }
             let effects = state.model.dispatch(action);
             state.run_effects(effects, data_dir, requests)
         })
@@ -497,7 +500,11 @@ impl Core {
     /// Where the content of blob `id` stands on this device; `None` once it was
     /// deleted or cropped, by any device, or left the replica.
     pub fn blob_state(&self, id: BlobId) -> Option<BlobState> {
-        lock(&self.shared.state).model.blob_state(id)
+        let mut state = lock(&self.shared.state);
+        if let Err(error) = state.load_blob(id) {
+            tracing::warn!(blob = %id.0, %error, "a blob's record not read");
+        }
+        state.model.blob_state(id)
     }
 
     /// This device's own delete or crop of blob `id` on its way, or refused, as
@@ -777,6 +784,18 @@ impl State {
         }
     }
 
+    /// Gives the model the record of blob `id`, if it has none and the
+    /// replica knows the blob ([`Model::blob_loaded`]). For an id that comes
+    /// without the event or answer naming it.
+    pub(crate) fn load_blob(&mut self, id: BlobId) -> Result<(), StoreError> {
+        if !self.model.has_blob(id)
+            && let Some(record) = self.store.blob(id)?
+        {
+            self.model.blob_loaded(record.into());
+        }
+        Ok(())
+    }
+
     /// The lease a download of `id` reading its record now holds: the
     /// one this registration of `id` has, or a fresh one. Call it only
     /// for a blob in the replica, so every entry goes with a purge.
@@ -994,6 +1013,9 @@ impl State {
             return;
         };
         self.model.reload(snapshot);
+        if let Some(Err(error)) = self.model.crop_blob().map(|id| self.load_blob(id)) {
+            tracing::warn!(%error, "the crop page's blob not read");
+        }
         let open = self.model.loaded_session();
         if let Some((id, Ok(events))) = open.map(|id| (id, self.store.session_events(id))) {
             self.model.session_loaded(id, events);
@@ -1023,6 +1045,7 @@ mod tests {
 
     use super::*;
     use crate::action::Route;
+    use crate::model::BlobStatus;
     use crate::store::DB_FILE;
     use crate::view::Screen;
 
@@ -1139,6 +1162,55 @@ mod tests {
             })
             .unwrap();
         (core, id, blob)
+    }
+
+    /// A blob whose session was not opened since the core was has no record in
+    /// the model: its download, its stop, what a download of it reports and
+    /// the page that crops it find it in the store.
+    #[test]
+    fn a_blob_of_a_session_never_opened_is_found_by_its_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _, blob) = with_a_blob(dir.path());
+        core.close().unwrap();
+        let mut core = Core::open_detached(dir.path()).unwrap();
+        let requests = core.seam().take_requests().unwrap();
+        let has_blob = |core: &Core| lock(&core.shared.state).model.has_blob(blob);
+        assert!(!has_blob(&core));
+
+        let unknown = BlobId::new();
+        core.dispatch(Action::DownloadBlob(unknown)).unwrap();
+        assert_eq!(requests.try_iter().count(), 0);
+        assert_eq!(core.blob_state(unknown), None);
+
+        core.dispatch(Action::DownloadBlob(blob)).unwrap();
+        assert_eq!(
+            requests.try_iter().collect::<Vec<_>>(),
+            [Request::DownloadBlob(blob)]
+        );
+        assert!(matches!(
+            core.blob_state(blob),
+            Some(BlobState::Requested { .. })
+        ));
+        core.dispatch(Action::StopBlobDownload(blob)).unwrap();
+        assert_eq!(
+            requests.try_iter().collect::<Vec<_>>(),
+            [Request::StopBlob(blob)]
+        );
+
+        // Merely registered, a reload leaves it out again.
+        lock(&core.shared.state).resync();
+        assert!(!has_blob(&core));
+        assert!(matches!(
+            core.blob_state(blob),
+            Some(BlobState::NotDownloaded { .. })
+        ));
+
+        lock(&core.shared.state).resync();
+        let path = std::path::PathBuf::from("/b/x");
+        let available = BlobStatus::Available { path: path.clone() };
+        core.seam().blob_status(blob, available).unwrap();
+        assert!(has_blob(&core));
+        assert_eq!(core.blob_state(blob), Some(BlobState::Available { path }));
     }
 
     /// The engine reads no blobs itself: the policy brings them.

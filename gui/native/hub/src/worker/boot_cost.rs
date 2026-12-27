@@ -142,7 +142,7 @@ fn core_opens(outbox: usize, killed: &Killed) {
             let store = steps.time("Store::open (+ files swept)", || Store::open(dir).unwrap());
             steps.time("load: sessions", || store.sessions().unwrap());
             steps.time("load: outbox", || store.outbox().unwrap());
-            steps.time("load: blobs", || store.blobs().unwrap());
+            steps.time("load: blobs", || store.local_blobs().unwrap());
             steps.time("load: shell history", || {
                 store.shell_history(1_000).unwrap()
             });

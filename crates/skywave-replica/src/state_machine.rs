@@ -33,7 +33,7 @@ use crate::limits::UsageLimits;
 use crate::login::AgentLogin;
 use crate::model::{
     ApprovalsElsewhere, AttachedFile, AttachedImage, AttachmentRefusal, BlobFate, BlobPolicy,
-    BlobRecord, BlobStatus, FIRST_PROMPT_MAX_CHARS, LinkFacts, OutboxEntry, OutboxFile,
+    BlobStatus, FIRST_PROMPT_MAX_CHARS, LinkFacts, LocalBlob, OutboxEntry, OutboxFile,
     OutboxStatus, ReadMark, SafetyRule, ServerAddress, ServerAddresses, ServerFacts,
     SessionSummary, Settings, Touched, TurnRecord, WorktreeSession, first_line,
 };
@@ -402,7 +402,13 @@ pub(crate) struct Model {
     sessions: Vec<SessionSummary>,
     /// Oldest first, finished entries included.
     outbox: Vec<OutboxEntry>,
-    blobs: BTreeMap<BlobId, BlobRecord>,
+    /// The blobs whose status says more than that they were registered
+    /// (`Store::local_blobs`), and any other the model met since it was
+    /// loaded. The log names far more than a device ever downloads, so one
+    /// not here is not downloaded, if the replica knows it: an id that comes
+    /// without the event or answer naming it is looked up in the store first
+    /// ([`Model::blob_loaded`]).
+    blobs: BTreeMap<BlobId, LocalBlob>,
     /// What the server did to blobs, as stored: an event's blob resolves
     /// through it ([`Model::full_view`]).
     fates: HashMap<BlobId, BlobFate>,
@@ -606,6 +612,15 @@ impl Model {
         self.outbox = snapshot.outbox;
         self.blobs = snapshot.blobs.into_iter().map(|b| (b.id, b)).collect();
         self.fates = snapshot.fates;
+        // A pending crop is one whose blobs both have a record
+        // ([`Model::crops_into`]), though what it makes has no bytes yet.
+        for crop in &snapshot.pending_crops {
+            if let Some(BlobFate::Cropped { into, .. }) = self.fates.get(&crop.from) {
+                self.blobs
+                    .entry(into.id)
+                    .or_insert_with(|| LocalBlob::registered(into, false));
+            }
+        }
         self.drafts = snapshot.drafts;
         self.draft_images = snapshot.draft_images;
         self.draft_files = snapshot.draft_files;
@@ -1988,14 +2003,16 @@ impl Model {
         self.want_blob(id)
     }
 
-    /// Asks for blob `id`, once: if it is not downloaded and not asked for
-    /// yet. Whether it is on screen does not matter here.
+    /// Asks for blob `id`, which a loaded event or a stored answer names,
+    /// once: if it is not downloaded and not asked for yet. Whether it is on
+    /// screen does not matter here.
     fn want_blob(&mut self, id: BlobId) -> Option<Request> {
-        let record = self.blobs.get(&id)?;
-        let not_here = matches!(
-            record.status,
-            BlobStatus::NotDownloaded | BlobStatus::Stopped { .. }
-        );
+        let not_here = self.blobs.get(&id).is_none_or(|blob| {
+            matches!(
+                blob.status,
+                BlobStatus::NotDownloaded | BlobStatus::Stopped { .. }
+            )
+        });
         if !not_here || self.wanted.contains(&id) || self.stopped.contains(&id) {
             return None;
         }
@@ -2006,10 +2023,10 @@ impl Model {
     /// Stops `id`'s download if it is asked for or under way
     /// ([`Action::StopBlobDownload`]).
     fn stop_blob(&mut self, id: BlobId) -> Vec<Effect> {
-        let Some(record) = self.blobs.get(&id) else {
-            return Vec::new();
-        };
-        let under_way = matches!(record.status, BlobStatus::Downloading { .. });
+        let under_way = matches!(
+            self.blobs.get(&id).map(|blob| &blob.status),
+            Some(BlobStatus::Downloading { .. })
+        );
         if !self.wanted.remove(&id) && !under_way {
             return Vec::new();
         }
@@ -2802,13 +2819,9 @@ impl Model {
                 if self.fates.contains_key(&blob.id) {
                     continue;
                 }
-                self.blobs.entry(blob.id).or_insert_with(|| BlobRecord {
-                    id: blob.id,
-                    size: blob.size,
-                    sha256: blob.sha256,
-                    status: BlobStatus::NotDownloaded,
-                    workdir: false,
-                });
+                self.blobs
+                    .entry(blob.id)
+                    .or_insert_with(|| LocalBlob::registered(blob, false));
             }
             if let Some((id, Some(open))) = self.loaded_slot()
                 && id == event.session_id
@@ -3404,16 +3417,8 @@ impl Model {
     ) -> Vec<Request> {
         for blob in answer.blob_refs() {
             if stored.registered.contains(&blob.id) {
-                self.blobs.insert(
-                    blob.id,
-                    BlobRecord {
-                        id: blob.id,
-                        size: blob.size,
-                        sha256: blob.sha256,
-                        status: BlobStatus::NotDownloaded,
-                        workdir: true,
-                    },
-                );
+                self.blobs
+                    .insert(blob.id, LocalBlob::registered(&blob, true));
             }
         }
         for blob in &stored.purged {
@@ -3533,10 +3538,24 @@ impl Model {
         }
     }
 
-    /// Whether the replica already knows `id`, registered or fated: a batch
-    /// that references it cannot register it again.
-    pub(crate) fn knows_blob(&self, id: BlobId) -> bool {
-        self.blobs.contains_key(&id) || self.fates.contains_key(&id)
+    /// Whether the model has a record of blob `id`; without one, the store
+    /// says whether the replica knows it.
+    pub(crate) fn has_blob(&self, id: BlobId) -> bool {
+        self.blobs.contains_key(&id)
+    }
+
+    /// Takes the record the store has of a blob the model has none of.
+    pub(crate) fn blob_loaded(&mut self, blob: LocalBlob) {
+        self.blobs.entry(blob.id).or_insert(blob);
+    }
+
+    /// The blob of the crop page, while it is on screen: the page names it by
+    /// id alone, so its record is loaded again after a reload.
+    pub(crate) fn crop_blob(&self) -> Option<BlobId> {
+        match &self.place {
+            Place::Crop(page) => Some(page.blob),
+            _ => None,
+        }
     }
 
     /// `blob` left the replica, and so did any blob a pending crop would
@@ -6491,35 +6510,35 @@ impl Model {
         latest
     }
 
-    /// Where the content of blob `id` stands on this device; `None` once a fate
-    /// arrived for it, or it left the replica.
+    /// Where the content of blob `id`, whose record is loaded, stands on this
+    /// device; `None` once a fate arrived for it, or it left the replica.
     pub(crate) fn blob_state(&self, id: BlobId) -> Option<BlobState> {
         if self.fates.contains_key(&id) {
             return None;
         }
-        let record = self.blobs.get(&id)?;
-        let blob = BlobRef {
-            id,
-            size: record.size,
-            sha256: record.sha256,
-        };
-        Some(self.blob_view(&blob).state)
+        let size = self.blobs.get(&id)?.size;
+        Some(self.content_state(id, size))
     }
 
     fn blob_view(&self, blob: &BlobRef) -> BlobView {
-        let pending = self.blob_pending(blob.id);
-        let Some(record) = self.blobs.get(&blob.id) else {
-            return BlobView {
-                id: blob.id,
-                state: BlobState::NotDownloaded { size: blob.size },
-                change: None,
-                pending,
-            };
+        BlobView {
+            id: blob.id,
+            state: self.content_state(blob.id, blob.size),
+            change: None,
+            pending: self.blob_pending(blob.id),
+        }
+    }
+
+    /// Where the content of blob `id`, of `size` bytes, stands: not
+    /// downloaded if the model has no record of it.
+    fn content_state(&self, id: BlobId, size: u64) -> BlobState {
+        let status = match self.blobs.get(&id) {
+            Some(blob) => &blob.status,
+            None => &BlobStatus::NotDownloaded,
         };
-        let size = record.size;
-        let state = match &record.status {
+        match status {
             BlobStatus::NotDownloaded | BlobStatus::Stopped { .. } | BlobStatus::Failed { .. }
-                if self.wanted.contains(&blob.id) =>
+                if self.wanted.contains(&id) =>
             {
                 BlobState::Requested { size }
             }
@@ -6550,12 +6569,6 @@ impl Model {
                 },
             },
             BlobStatus::Available { path } => BlobState::Available { path: path.clone() },
-        };
-        BlobView {
-            id: blob.id,
-            state,
-            change: None,
-            pending,
         }
     }
 
@@ -20507,10 +20520,17 @@ mod tests {
                 let mut state = crate::client::lock(&live.core.shared.state);
                 let mut ids: Vec<_> = state.model.blobs.keys().copied().collect();
                 state.resync();
-                let mut again: Vec<_> = state.model.blobs.keys().copied().collect();
                 ids.sort();
-                again.sort();
-                assert_eq!(ids, again, "the store and the model agree");
+                // Loaded again, the model has no record of a blob that is
+                // merely registered, unless a crop is to make it.
+                for id in &ids {
+                    let stored = state.store.blob(*id).unwrap();
+                    let stored = stored.expect("the store knows what the model does");
+                    assert!(
+                        state.model.has_blob(*id) || stored.status == BlobStatus::NotDownloaded
+                    );
+                }
+                assert!(state.model.blobs.keys().all(|id| ids.contains(id)));
                 ids
             };
 
@@ -20720,8 +20740,8 @@ mod tests {
         mod crop {
             use super::*;
 
-            /// A tool output in the live session, opened on its crop page.
-            fn opened(live: &mut Live, output: &BlobRef) {
+            /// A tool output in the live session.
+            fn logged(live: &Live, output: &BlobRef) {
                 live.seam
                     .apply_events(&EventBatch {
                         from: Seq(2),
@@ -20741,9 +20761,10 @@ mod tests {
                         }],
                     })
                     .unwrap();
-                live.core
-                    .dispatch(Action::OpenSession(live.session))
-                    .unwrap();
+            }
+
+            /// Opens the crop page of `output`.
+            fn open_crop(live: &mut Live, output: &BlobRef) {
                 live.core
                     .dispatch(Action::OpenCrop {
                         blob: output.id,
@@ -20752,6 +20773,15 @@ mod tests {
                         title: "Bash ls".into(),
                     })
                     .unwrap();
+            }
+
+            /// A tool output in the live session, opened on its crop page.
+            fn opened(live: &mut Live, output: &BlobRef) {
+                logged(live, output);
+                live.core
+                    .dispatch(Action::OpenSession(live.session))
+                    .unwrap();
+                open_crop(live, output);
             }
 
             fn page(live: &Live) -> CropView {
@@ -20861,6 +20891,56 @@ mod tests {
                 // Back to the item it was opened from.
                 live.core.dispatch(Action::Back).unwrap();
                 assert!(matches!(live.core.screen(), Screen::Session(_)));
+            }
+
+            /// The page of a blob whose session was not opened since the
+            /// model was loaded, which has no record of it: the page finds
+            /// it, over a reload too, and downloads, stops and crops it.
+            #[test]
+            fn crop_page_finds_the_blob_of_a_session_never_opened() {
+                let resync = |live: &Live| crate::client::lock(&live.core.shared.state).resync();
+                let has_blob = |live: &Live, id| {
+                    crate::client::lock(&live.core.shared.state)
+                        .model
+                        .has_blob(id)
+                };
+                let not_downloaded = CropContent::NotHere(BlobState::NotDownloaded { size: 16 });
+
+                let mut live = Live::new();
+                let output = blob(16);
+                logged(&live, &output);
+                resync(&live);
+                assert!(!has_blob(&live, output.id));
+                live.requests();
+
+                open_crop(&mut live, &output);
+                assert_eq!(page(&live).content, not_downloaded);
+                resync(&live);
+                assert_eq!(page(&live).content, not_downloaded, "not gone");
+
+                live.core.dispatch(Action::DownloadBlob(output.id)).unwrap();
+                assert_eq!(live.requests(), [Request::DownloadBlob(output.id)]);
+                live.core
+                    .dispatch(Action::StopBlobDownload(output.id))
+                    .unwrap();
+                assert_eq!(live.requests(), [Request::StopBlob(output.id)]);
+                assert_eq!(page(&live).content, not_downloaded);
+
+                let path = held(&live, &output, b"a\nb");
+                let req = count_asked(&live, &path);
+                live.seam.lines_counted(req, Ok(2));
+                assert_eq!(page(&live).content, CropContent::Ready { path, lines: 2 });
+                let keep = vec![LineSpan { first: 0, count: 1 }];
+                live.core
+                    .dispatch(Action::CropBlob {
+                        blob: output.id,
+                        keep: keep.clone(),
+                    })
+                    .unwrap();
+                let outbox = live.seam.pending_outbox().unwrap();
+                let sent: Vec<_> = outbox.into_iter().map(|e| e.command.kind).collect();
+                let blob = output.id;
+                assert_eq!(sent, [CommandKind::CropBlob { blob, keep }]);
             }
 
             /// A delete from another device while the page is open leaves

@@ -48,6 +48,12 @@ pub(crate) const OUTBOX_FILES: &str = "outbox_files";
 pub(crate) const SAFETY_RULES: &str = "safety_rules";
 pub(crate) const SHELL_COMMANDS: &str = "shell_commands";
 
+// ---- indexes a query names ----
+
+/// The blobs with more to say than that they are not downloaded
+/// ([`Store::local_blobs`](crate::Store::local_blobs)).
+pub(crate) const LOCAL_BLOBS: &str = "local_blobs";
+
 // ---- columns, under the first table to have one of the name ----
 
 // events
