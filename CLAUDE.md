@@ -14,8 +14,9 @@ These rules apply to every agent working in this repo. A rule under
 ### Code
 
 Follow @CODE-PRINCIPLES.md.
-This repo's architecture: @ARCH-RUST-WORKSPACE.md.
-Design its interface by @DESIGN-PRINCIPLES.md.
+This repo's architecture: `ARCH-RUST-WORKSPACE.md`.
+Design its interface by `DESIGN-PRINCIPLES.md`.
+Neither is loaded for you: see **Repo overrides** for when to read them.
 Project-specific rules (stack, layout, gates, the reference feature) live in
 this file, outside this block.
 
@@ -150,10 +151,25 @@ Meta: `<meta id>` · Commits: <shas>
 ```
 <!-- agent-kit:rules end -->
 
+## Repo overrides
+
+Three files are named without an `@`, so they are not loaded into every
+session (about 90 KB). They bind all the same. Read the whole file with Read
+before the first edit it covers, and before designing or reviewing such a change:
+
+| Before you touch | Read |
+|---|---|
+| Rust in `crates/` or `gui/native/hub` | `ARCH-RUST-WORKSPACE.md` |
+| `gui/`, `gui/native/hub` or `crates/skywave-pages` | `ARCH-CORE-HEAD.md` |
+| what a user sees or does (a page, a TUI view, wording) | `DESIGN-PRINCIPLES.md` |
+
+Pass the same rule on to a subagent whose work it covers. When `/repo-rules`
+rewrites the block above, keep these names without the `@`.
+
 ## Architecture
 
-- The Rust workspace follows @ARCH-RUST-WORKSPACE.md.
-- The GUI (`gui/` and its hub, `gui/native/hub`) follows @ARCH-CORE-HEAD.md:
+- The Rust workspace follows `ARCH-RUST-WORKSPACE.md`.
+- The GUI (`gui/` and its hub, `gui/native/hub`) follows `ARCH-CORE-HEAD.md`:
   the Rust side decides, Flutter renders and sends intents. The reference
   page is worktrees: `crates/skywave-pages/src/pages/worktrees/`,
   `signals/worktrees.rs` and `worker/worktrees.rs` in `gui/native/hub/src/`,
