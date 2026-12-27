@@ -1829,6 +1829,16 @@ impl SessionPage {
         self.run(session, core, |_| decided)
     }
 
+    /// The session the page is open on; `None` while closed. All its screen
+    /// shows of the replica is of that session, so a change that did not touch
+    /// it ([`Core::session_touched_since`]) leaves nothing to follow.
+    pub fn open_on(&self) -> Option<SessionId> {
+        match self.state {
+            State::Open { session, .. } => Some(session),
+            State::Closed { .. } => None,
+        }
+    }
+
     fn is_open_on(&self, session: SessionId) -> bool {
         matches!(&self.state, State::Open { session: open, .. } if *open == session)
     }

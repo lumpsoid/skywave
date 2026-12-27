@@ -31,6 +31,11 @@ impl ChangeCount {
         ChangeCount { all, progress }
     }
 
+    /// The number of the last change it counts.
+    pub(crate) fn all(self) -> u64 {
+        self.all
+    }
+
     /// What the changes made since `before`, an earlier read of the same
     /// core, came to.
     pub fn since(self, before: ChangeCount) -> ChangedSince {

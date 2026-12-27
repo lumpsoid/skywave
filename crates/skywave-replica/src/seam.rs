@@ -36,7 +36,7 @@ use crate::identity::{PairedCredentials, Pairing};
 use crate::lines::LineIndex;
 use crate::model::{
     AttachmentRefusal, BlobFate, BlobLease, BlobPolicy, BlobRecord, BlobStatus, CropSource,
-    OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings,
+    OutboxEntry, PendingCrop, ServerAddress, ServerFacts, Settings, Touched,
 };
 use crate::pairing::PairUri;
 use crate::store::{Applied, DeviceScanStep, LogCheck, StoreError};
@@ -477,6 +477,11 @@ impl Seam {
     /// The blobs its `BlobDeleted` and `BlobCropped` purged go as in
     /// [`Seam::workdir_answered`]: a download of one stops at its next
     /// report (the lease), and their files go.
+    ///
+    /// The one change that says whose views it moved
+    /// ([`Core::session_touched_since`]): those of the sessions its events
+    /// and the commands it settles are of, unless it brings what other
+    /// sessions show too (`Model::touched_since`).
     pub fn apply_events(&self, batch: &EventBatch) -> Result<Applied, CoreError> {
         let now = Utc::now();
         let data_dir = self.data_dir();
@@ -489,7 +494,8 @@ impl Seam {
             self.with_state(|state| candidates.retain(|(id, _)| !state.model.knows_blob(*id)));
         }
         let prepared = prepare_own_images(&data_dir, &candidates);
-        let result = self.update(|state, requests| {
+        let result = self.update_touching(|state, requests| {
+            let before = state.model.before_batch(batch);
             let mut applied = state.store.apply_batch(batch, now)?;
             state.blobs_purged(&applied.purged);
             let mut alerted = state.model.apply_batch(batch);
@@ -537,7 +543,8 @@ impl Seam {
             }
             // After the model took the batch: it registers the blobs there.
             own_images_available(state, &data_dir, &prepared, &mut applied);
-            Ok(applied)
+            let touched = state.model.touched_since(&before, batch);
+            Ok((applied, touched))
         });
         for id in &prepared {
             match std::fs::remove_file(own_image_temp(&data_dir, *id)) {
@@ -1099,7 +1106,7 @@ impl Seam {
             state.store.set_blob_status(id, &status)?;
             state.model.blob_status(id, status);
             if only_progress {
-                state.progress += 1;
+                state.changes.only_progress();
             }
             Ok(())
         })
@@ -1158,7 +1165,15 @@ impl Seam {
         &self,
         change: impl FnOnce(&mut State, &mut Asks) -> Result<R, CoreError>,
     ) -> Result<R, CoreError> {
-        self.core.shared.update(|state, requests| {
+        self.update_touching(|state, asks| Ok((change(state, asks)?, Touched::Everything)))
+    }
+
+    /// [`Seam::update`] with a change that says whose views it moved.
+    fn update_touching<R>(
+        &self,
+        change: impl FnOnce(&mut State, &mut Asks) -> Result<(R, Touched), CoreError>,
+    ) -> Result<R, CoreError> {
+        self.core.shared.update_touching(|state, requests| {
             if !self.current(state) {
                 return Err(CoreError::Superseded);
             }

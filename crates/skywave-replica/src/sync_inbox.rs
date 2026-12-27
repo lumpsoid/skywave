@@ -1084,6 +1084,120 @@ mod tests {
         assert_eq!(f.seam.core.change_count().since(before), ChangedSince::More);
     }
 
+    /// A batch of another session's `kind`, over two sessions the first of
+    /// which is asked about: whether it was touched.
+    fn touched_by_anothers(kind: impl FnOnce(&BlobRef) -> EventKind) -> bool {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let (one, other, blob) = (SessionId::new(), SessionId::new(), blob_of(b"abc"));
+        f.store(1, vec![created(one, None)]);
+        f.store(2, session_with(other, &blob));
+        let before = f.seam.core.change_count();
+        f.store(4, vec![event(other, None, kind(&blob))]);
+        assert!(f.seam.core.session_touched_since(other, before));
+        assert_eq!(f.seam.core.change_count().since(before), ChangedSince::More);
+        f.seam.core.session_touched_since(one, before)
+    }
+
+    fn message() -> EventKind {
+        EventKind::AgentMessage {
+            parent: None,
+            text: "I run the tests.".into(),
+            full: None,
+        }
+    }
+
+    #[test]
+    fn a_batch_touches_another_session_only_with_what_that_shows_too() {
+        let by = DeviceId::new();
+        assert!(!touched_by_anothers(|_| message()));
+        assert!(!touched_by_anothers(|_| EventKind::SessionStopped));
+        assert!(
+            !touched_by_anothers(|_| EventKind::SessionRenamed { name: None, by }),
+            "it is called what it was"
+        );
+
+        let name = Some("another".into());
+        assert!(touched_by_anothers(|_| EventKind::SessionRenamed {
+            name,
+            by
+        }));
+        let models = Vec::new();
+        assert!(touched_by_anothers(|_| EventKind::ModelsOffered { models }));
+        assert!(touched_by_anothers(|_| EventKind::SafetyRuleSet {
+            words: vec!["ls".into()],
+            on: true,
+            by,
+        }));
+        assert!(touched_by_anothers(|_| EventKind::ShellRequested {
+            command: "ls".into(),
+            when: skywave_proto::RunWhen::Always,
+            by,
+        }));
+        assert!(touched_by_anothers(|_| EventKind::SessionDeleted { by }));
+        assert!(touched_by_anothers(|blob| EventKind::BlobDeleted {
+            blob: blob.id,
+            holds: BlobUse::ToolOutput,
+            by,
+        }));
+    }
+
+    /// Accepted, a command shows as on its way until the cursor passes its
+    /// seq: that moves its session, or any when it is of no one session.
+    #[test]
+    fn a_batch_touches_the_sessions_of_the_commands_it_passes() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let [one, other, third] = [(); 3].map(|()| SessionId::new());
+        f.store(1, [one, other, third].map(|id| created(id, None)).into());
+        let accepted = |f: &mut Fixture, action: Action, seq: u64| {
+            f.seam.core.dispatch(action).unwrap();
+            let id = f.outbox().last().unwrap().command.id;
+            let accepted = CommandResult::Accepted { seq: Seq(seq) };
+            f.seam.command_result(id, &accepted).unwrap();
+        };
+        let stop = Action::StopSession { session_id: one };
+        accepted(f, stop, 5);
+
+        let before = f.seam.core.change_count();
+        f.store(4, vec![event(other, None, message())]);
+        assert!(!f.seam.core.session_touched_since(one, before), "not yet");
+        f.store(5, vec![event(other, None, message())]);
+        assert!(f.seam.core.session_touched_since(one, before));
+        assert!(!f.seam.core.session_touched_since(third, before));
+
+        let create = Action::CreateSession {
+            session_id: SessionId::new(),
+            workdir: "/srv/a".into(),
+            conversation: None,
+            worktree: None,
+        };
+        accepted(f, create, 6);
+        let before = f.seam.core.change_count();
+        f.store(6, vec![event(other, None, message())]);
+        assert!(f.seam.core.session_touched_since(third, before));
+    }
+
+    #[test]
+    fn a_write_that_does_not_say_whose_views_it_moves_touches_every_session() {
+        let mut fixture = Fixture::new();
+        let f = &mut fixture;
+        let session = SessionId::new();
+        f.store(1, vec![created(session, None)]);
+        let before = f.seam.core.change_count();
+        f.queue();
+        assert!(f.seam.core.session_touched_since(session, before));
+
+        // A refused batch may have resynced the model.
+        let before = f.seam.core.change_count();
+        let gap = EventBatch {
+            from: Seq(9),
+            events: vec![event(SessionId::new(), None, message())],
+        };
+        f.seam.apply_events(&gap).unwrap_err();
+        assert!(f.seam.core.session_touched_since(session, before));
+    }
+
     #[test]
     fn a_local_crop_is_opened_with_its_source_and_ends_with_the_old_blob_gone() {
         let mut fixture = Fixture::new();

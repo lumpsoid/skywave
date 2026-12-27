@@ -20,7 +20,8 @@ use crate::engine::search::Query;
 use crate::identity::{IdentityError, Pairing};
 use crate::lock::{DataDirLock, LockError};
 use crate::model::{
-    BlobLease, BlobPolicy, ChangeCount, LinkFacts, ServerAddresses, WorktreeSession,
+    BlobLease, BlobPolicy, ChangeCount, Changes, LinkFacts, ServerAddresses, Touched,
+    WorktreeSession,
 };
 use crate::pairing::PairUri;
 use crate::seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
@@ -133,11 +134,9 @@ pub(crate) struct State {
     leases: HashMap<BlobId, u64>,
     /// The last lease handed out; never reused in this process.
     last_lease: u64,
-    /// Bumped for every change: [`Core::changes`].
-    pub(crate) version: u64,
-    /// Bumped with `version` by a change that only moved a running
-    /// download's count of bytes: [`Core::change_count`].
-    pub(crate) progress: u64,
+    /// Every change counted, and whose views each moved:
+    /// [`Core::change_count`], [`Core::session_touched_since`].
+    pub(crate) changes: Changes,
 }
 
 impl Core {
@@ -544,7 +543,7 @@ impl Core {
     /// that reads the core as it needs can tell when to look again without
     /// subscribing.
     pub fn changes(&self) -> u64 {
-        lock(&self.shared.state).version
+        lock(&self.shared.state).changes.read().all()
     }
 
     /// [`changes`](Core::changes), with how many of them only moved a
@@ -552,8 +551,15 @@ impl Core {
     /// as the replica changes can show a download's progress less often
     /// than anything else ([`ChangeCount::since`]).
     pub fn change_count(&self) -> ChangeCount {
-        let state = lock(&self.shared.state);
-        ChangeCount::new(state.version, state.progress)
+        lock(&self.shared.state).changes.read()
+    }
+
+    /// Whether what the views of session `id` show may have changed since
+    /// `before`, an earlier [`change_count`](Core::change_count) of this core:
+    /// false only when every change since was of other sessions alone (D73).
+    /// It speaks of the views of that one session, not of lists it is in.
+    pub fn session_touched_since(&self, id: SessionId, before: ChangeCount) -> bool {
+        lock(&self.shared.state).changes.touched_since(id, before)
     }
 
     /// The screen the replica's own navigation shows (`Route`, `Action::Back`),
@@ -683,8 +689,7 @@ impl Shared {
                 server_epoch: 0,
                 leases: HashMap::new(),
                 last_lease: 0,
-                version: 0,
-                progress: 0,
+                changes: Changes::default(),
             }),
             requests: sinks.requests,
             owner: sinks.owner,
@@ -696,9 +701,19 @@ impl Shared {
         }))
     }
 
+    /// [`Shared::update_touching`] with a change that may move any view,
+    /// which every change counts as unless its path says otherwise (D73).
+    pub(crate) fn update<R, E>(
+        &self,
+        change: impl FnOnce(&mut State, &mut Asks) -> Result<R, E>,
+    ) -> Result<R, E> {
+        self.update_touching(|state, asks| Ok((change(state, asks)?, Touched::Everything)))
+    }
+
     /// Runs `change` under the state lock, hands the requests it pushed to
-    /// the engine and counts the change — also after an error, since the
-    /// model may have been resynced.
+    /// the engine and counts the change as touching what it returns. After
+    /// an error it counts as touching everything, since the model may have
+    /// been resynced.
     ///
     /// Every request `change` pushed is sent, whether it then returns `Ok`
     /// or `Err`: a step that committed before a later one failed must
@@ -711,18 +726,26 @@ impl Shared {
     /// made. The blob queue relies on it: a `BlobsPurged` for a blob always
     /// reaches it before the `DownloadBlob` of a later change that
     /// registered the same id again, never after.
-    pub(crate) fn update<R, E>(
+    pub(crate) fn update_touching<R, E>(
         &self,
-        change: impl FnOnce(&mut State, &mut Asks) -> Result<R, E>,
+        change: impl FnOnce(&mut State, &mut Asks) -> Result<(R, Touched), E>,
     ) -> Result<R, E> {
         let mut state = lock(&self.state);
         let mut asks = Asks::default();
-        let result = change(&mut state, &mut asks);
-        state.version += 1;
+        let (result, touched) = match change(&mut state, &mut asks) {
+            Ok((result, touched)) => (Ok(result), touched),
+            Err(error) => (Err(error), Touched::Everything),
+        };
+        let asked = asks.0.len();
         // Whatever made the crop page's blob available (a download, a
         // local crop, opening the page), its count is asked here, once.
         asks.extend(state.model.count_wanted());
         asks.extend(state.model.want_captures());
+        // What is asked for shows as asked, in whatever view wanted it.
+        let wanted = asks.0.len() > asked;
+        state
+            .changes
+            .count(if wanted { Touched::Everything } else { touched });
         for ask in asks.0 {
             self.ask(ask);
         }
