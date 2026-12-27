@@ -264,7 +264,7 @@ fn other_session_cost() {
 
 /// Answers `request`, timed until its signals are serialized as rinf does:
 /// the time, and the signals it sent with their sizes.
-fn timed(synced: &mut Synced, request: Request) -> (Duration, String) {
+pub(super) fn timed(synced: &mut Synced, request: Request) -> (Duration, String) {
     let started = Instant::now();
     let outs = synced.worker.answer(request);
     let sent: Vec<(&str, usize)> = outs.iter().map(serialized).collect();
@@ -413,7 +413,7 @@ fn replica(session: SessionId, length: usize, blobs: &[BlobId]) -> (Vec<Event>, 
     (events, outputs)
 }
 
-fn created(workdir: &str) -> EventKind {
+pub(super) fn created(workdir: &str) -> EventKind {
     EventKind::SessionCreated {
         workdir: workdir.into(),
         context_name: "start".into(),
@@ -422,7 +422,7 @@ fn created(workdir: &str) -> EventKind {
     }
 }
 
-fn event(session_id: SessionId, kind: EventKind) -> Event {
+pub(super) fn event(session_id: SessionId, kind: EventKind) -> Event {
     Event {
         session_id,
         at: chrono::Utc::now(),
@@ -491,7 +491,7 @@ impl Turns {
 }
 
 /// The median and the slowest of `times`.
-fn figures(times: &mut [Duration]) -> String {
+pub(super) fn figures(times: &mut [Duration]) -> String {
     times.sort();
     let median = times[times.len() / 2];
     let slowest = times[times.len() - 1];

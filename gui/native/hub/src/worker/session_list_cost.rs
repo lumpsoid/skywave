@@ -187,7 +187,7 @@ struct Steps {
 /// the replica holds, so each is settled and in the replica. A round queues
 /// one command per session before it reads the outbox: the read goes through
 /// every row, so one per command would take minutes at 10,000.
-fn fill(synced: &mut Synced, seam: &Seam, sessions: &[SessionId], count: usize) {
+pub(super) fn fill(synced: &mut Synced, seam: &Seam, sessions: &[SessionId], count: usize) {
     let numbers: Vec<usize> = (0..count).collect();
     for round in numbers.chunks(sessions.len()) {
         for &n in round {
