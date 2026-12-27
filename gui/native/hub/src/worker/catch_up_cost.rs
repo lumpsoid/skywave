@@ -50,12 +50,14 @@ const AT_ONCE: usize = 4;
 /// Events a pull brings, the server's default.
 const PULL: usize = 500;
 
-/// Sessions a batch names besides the open one, and answered commands in the
+/// Sessions a batch names besides the open one (none: a batch of one event,
+/// what a working agent sends once the device is up to date), and answered commands in the
 /// outbox (a month on the maintainer's replicas leaves 2,000 to 5,000).
-const NAMED: [usize; 4] = [1, 10, 100, SESSIONS - 1];
+const NAMED: [usize; 5] = [0, 1, 10, 100, SESSIONS - 1];
 const OUTBOX: [usize; 2] = [0, 5_000];
-/// Batches timed per case, after one that warms up.
+/// Batches timed per case, after one that warms up; more of the short ones.
 const BATCHES: usize = 8;
+const SHORT_BATCHES: usize = 40;
 
 /// The bound a step on the worker holds to.
 const BOUND: Duration = Duration::from_millis(250);
@@ -126,9 +128,12 @@ fn catch_up_cost() {
                 let mut agents: Vec<Agent> =
                     others[..named].iter().map(|&id| Agent::on(id)).collect();
                 let mut pulls = Vec::new();
-                for n in 0..=BATCHES {
+                let batches = if named == 0 { SHORT_BATCHES } else { BATCHES };
+                for n in 0..=batches {
                     let mut events = vec![open_agent.event()];
-                    events.extend((1..PULL).map(|i| agents[i % named].event()));
+                    if named > 0 {
+                        events.extend((1..PULL).map(|i| agents[i % named].event()));
+                    }
                     let pull = link.pull(&mut synced, events);
                     if n > 0 {
                         pulls.push(pull);

@@ -2844,10 +2844,7 @@ impl Model {
         let sessions: HashSet<SessionId> = batch.events.iter().map(|e| e.session_id).collect();
         BeforeBatch {
             cursor: self.cursor,
-            titles: sessions
-                .into_iter()
-                .map(|id| (id, self.session_title(id)))
-                .collect(),
+            titles: self.titles(&sessions),
             loaded: self.loaded_session(),
             unloaded: self.unloaded_session().is_some(),
         }
@@ -2865,10 +2862,9 @@ impl Model {
     /// - the screen went to another session, or waited for its events.
     pub(crate) fn touched_since(&self, before: &BeforeBatch, batch: &EventBatch) -> Touched {
         let new = || batch.iter().filter(|(seq, _)| *seq > before.cursor);
-        let retitled =
-            |(id, title): (&SessionId, &Option<String>)| self.session_title(*id) != *title;
+        let named: HashSet<SessionId> = before.titles.keys().copied().collect();
         if new().any(|(_, event)| shown_by_others(&event.kind))
-            || before.titles.iter().any(retitled)
+            || self.titles(&named) != before.titles
             || before.unloaded
             || self.loaded_session() != before.loaded
         {
@@ -4402,6 +4398,17 @@ impl Model {
     /// What session `id` is called; `None` for one the replica does not hold.
     pub(crate) fn session_title(&self, id: SessionId) -> Option<String> {
         self.summary(id).map(|summary| self.title_of(summary))
+    }
+
+    /// What each of `sessions` is called, as [`Model::session_title`] gives it,
+    /// from one pass over the outbox however many they are.
+    fn titles(&self, sessions: &HashSet<SessionId>) -> HashMap<SessionId, Option<String>> {
+        let commands = CommandsBySession::only(&self.outbox, sessions);
+        let title = |id| {
+            self.summary(id)
+                .map(|summary| self.title(summary, commands.of(id)).text)
+        };
+        sessions.iter().map(|&id| (id, title(id))).collect()
     }
 
     /// Seq of session `id`'s newest event; `None` for one the replica does not
