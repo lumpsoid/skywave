@@ -3684,6 +3684,7 @@ impl Model {
     /// first, from the facts cached for it. Answers and inputs are read
     /// now, as the live state they are.
     pub(crate) fn approvals_view(&self) -> ApprovalsView {
+        let pendings = &self.blob_pendings();
         let items = self
             .waiting_approvals()
             .into_iter()
@@ -3696,7 +3697,10 @@ impl Model {
                         from: facts.from.clone(),
                         tool: facts.tool.clone(),
                         summary: facts.summary.clone(),
-                        input: facts.input.as_ref().map(|full| self.full_view(full)),
+                        input: facts
+                            .input
+                            .as_ref()
+                            .map(|full| self.full_view(full, pendings)),
                         suggestions: facts.suggestions.clone(),
                         shell: facts.shell.clone(),
                         answer: self.local_answer(id, &facts.suggestions, true),
@@ -3899,6 +3903,7 @@ impl Model {
         last_dir: &str,
     ) -> Option<WorkdirView> {
         let summary = self.summary(id)?;
+        let pendings = &self.blob_pendings();
         let pane = pane.clone();
         let ask = pane_ask(id, &pane);
         let body = match (&pane, self.workdirs.stored.get(&ask)) {
@@ -3911,7 +3916,7 @@ impl Model {
             (WorkdirPane::Diff { path, untracked }, Some(WorkdirAnswer::Changes(result))) => {
                 let file = changed_file(result, path, *untracked).cloned();
                 let blob = file.as_ref().and_then(|file| match &file.diff {
-                    DiffBody::Blob(blob) => Some(self.blob_view(blob)),
+                    DiffBody::Blob(blob) => Some(self.blob_view(blob, pendings)),
                     DiffBody::Binary | DiffBody::TooLarge { .. } | DiffBody::Omitted => None,
                 });
                 WorkdirBody::Diff { file, blob }
@@ -3924,7 +3929,7 @@ impl Model {
                     FileResult::File {
                         content: FileBody::Blob(blob),
                         ..
-                    } => Some(self.blob_view(blob)),
+                    } => Some(self.blob_view(blob, pendings)),
                     _ => None,
                 };
                 WorkdirBody::File {
@@ -3943,7 +3948,7 @@ impl Model {
             last_dir: last_dir.to_owned(),
             fetch: self.workdirs.fetch(&ask),
             body,
-            downloads: self.workdir_downloads(id),
+            downloads: self.workdir_downloads(id, pendings),
             pushes: self.workdirs.pushes(id),
         })
     }
@@ -3951,7 +3956,7 @@ impl Model {
     /// The downloads of session `id`'s files, one per path, sorted: each
     /// one's read, its stored answer and, if the answer carries a blob, the
     /// blob's view.
-    fn workdir_downloads(&self, id: SessionId) -> Vec<WorkdirDownload> {
+    fn workdir_downloads(&self, id: SessionId, pendings: &BlobPendings) -> Vec<WorkdirDownload> {
         self.workdirs
             .download_paths(id)
             .into_iter()
@@ -3969,7 +3974,7 @@ impl Model {
                     Some(FileResult::File {
                         content: FileBody::Blob(blob),
                         ..
-                    }) => Some(self.blob_view(blob)),
+                    }) => Some(self.blob_view(blob, pendings)),
                     _ => None,
                 };
                 WorkdirDownload {
@@ -4574,6 +4579,7 @@ impl Model {
     fn shell_view(&self, id: SessionId, events: &[(Seq, Event)]) -> ShellView {
         let outbox: HashMap<CommandId, &OutboxEntry> =
             self.outbox.iter().map(|e| (e.command.id, e)).collect();
+        let pendings = &self.blob_pendings();
         let mut runs: Vec<ShellRun> = Vec::new();
         let mut cwd = None;
         let find = |runs: &[ShellRun], run: CommandId| -> Option<usize> {
@@ -4654,7 +4660,7 @@ impl Model {
                         r.finished_at = Some(event.at);
                         r.tail_or_preview.clone_from(preview);
                         r.lines = *lines;
-                        r.output = output.as_ref().map(|b| self.fated_view(b));
+                        r.output = output.as_ref().map(|b| self.fated_view(b, pendings));
                         r.truncated = *truncated;
                     }
                 }
@@ -4717,6 +4723,7 @@ impl Model {
     fn app_screen_view(&self, id: SessionId, events: &[(Seq, Event)]) -> AppScreenView {
         let outbox: HashMap<CommandId, &OutboxEntry> =
             self.outbox.iter().map(|e| (e.command.id, e)).collect();
+        let pendings = &self.blob_pendings();
         let mut screen = AppScreenView::default();
         let find = |requests: &[ScreenRequest], request: CommandId| -> Option<usize> {
             requests.iter().position(|r| r.request == request)
@@ -4775,7 +4782,7 @@ impl Model {
                                 height: image.height,
                                 screen_width: image.screen_width,
                                 screen_height: image.screen_height,
-                                content: self.fated_view(&image.image),
+                                content: self.fated_view(&image.image, pendings),
                                 taken_at: event.at,
                             };
                             match screen
@@ -5092,6 +5099,7 @@ impl Model {
         timeline: &[TimelineItem],
         asked: ApprovalId,
     ) -> Option<ApprovalPrompt> {
+        let pendings = &self.blob_pendings();
         events.iter().find_map(|(_, event)| match &event.kind {
             EventKind::ApprovalRequested {
                 id,
@@ -5107,7 +5115,7 @@ impl Model {
                 from: asking_subagent(timeline, *call),
                 tool: tool.clone(),
                 summary: summary.clone(),
-                input: input.as_ref().map(|f| self.full_view(f)),
+                input: input.as_ref().map(|f| self.full_view(f, pendings)),
                 suggestions: suggestions.clone(),
                 shell: shell.clone(),
                 answer: self.local_answer(*id, suggestions, true),
@@ -5752,6 +5760,7 @@ impl Model {
     ) -> (Vec<TimelineItem>, Vec<RuleSuggestion>) {
         let outbox: HashMap<CommandId, &OutboxEntry> =
             self.outbox.iter().map(|e| (e.command.id, e)).collect();
+        let pendings = &self.blob_pendings();
         let mut logged = HashSet::new();
         let mut items = Vec::with_capacity(events.len());
         let mut tools = ToolIndex::default();
@@ -5792,7 +5801,7 @@ impl Model {
                             .iter()
                             .map(|attachment| MessageImage {
                                 media_type: attachment.media_type,
-                                content: self.fated_view(&attachment.blob),
+                                content: self.fated_view(&attachment.blob, pendings),
                             })
                             .collect(),
                         from: DeviceRef {
@@ -5805,7 +5814,7 @@ impl Model {
                 }),
                 EventKind::AgentMessage { text, full, .. } => Some(Entry::AgentMessage {
                     text: text.clone(),
-                    full: full.as_ref().map(|full| self.full_view(full)),
+                    full: full.as_ref().map(|full| self.full_view(full, pendings)),
                 }),
                 EventKind::ToolCall(
                     tool @ ToolCall {
@@ -5814,7 +5823,9 @@ impl Model {
                 ) if !tools.calls.contains_key(call) => {
                     tools.calls.insert(*call, (items.len(), event.at));
                     let running = ToolOutcome::Running { since: event.at };
-                    Some(Entry::Tool(Box::new(self.tool_view(*call, tool, running))))
+                    Some(Entry::Tool(Box::new(
+                        self.tool_view(*call, tool, running, pendings),
+                    )))
                 }
                 // No call id (v1), or one already taken.
                 EventKind::ToolCall(ToolCall {
@@ -5825,7 +5836,7 @@ impl Model {
                 }) => Some(Entry::ToolCall {
                     name: name.clone(),
                     summary: display.title.clone(),
-                    input: input.as_ref().map(|f| self.full_view(f)),
+                    input: input.as_ref().map(|f| self.full_view(f, pendings)),
                 }),
                 EventKind::ToolResult(result) => {
                     match tools.call(&mut items, result.call) {
@@ -5843,7 +5854,10 @@ impl Model {
                                     status: result.status.clone(),
                                     preview: result.preview.clone(),
                                     lines: result.lines,
-                                    output: result.output.as_ref().map(|f| self.full_view(f)),
+                                    output: result
+                                        .output
+                                        .as_ref()
+                                        .map(|f| self.full_view(f, pendings)),
                                     took: (event.at - called).to_std().unwrap_or_default(),
                                 };
                             }
@@ -5852,7 +5866,7 @@ impl Model {
                         // No call to fold into, or a second result for one.
                         _ => Some(Entry::ToolResult {
                             summary: result.preview.clone(),
-                            output: result.output.as_ref().map(|f| self.full_view(f)),
+                            output: result.output.as_ref().map(|f| self.full_view(f, pendings)),
                         }),
                     }
                 }
@@ -5871,7 +5885,7 @@ impl Model {
                             question: false,
                             status: ApprovalStatus::Pending,
                             answer: None,
-                            input: input.as_ref().map(|f| self.full_view(f)),
+                            input: input.as_ref().map(|f| self.full_view(f, pendings)),
                         });
                         if shell.is_some() {
                             view.shell.clone_from(shell);
@@ -5889,7 +5903,7 @@ impl Model {
                             id: *id,
                             tool: tool.clone(),
                             summary: summary.clone(),
-                            input: input.as_ref().map(|f| self.full_view(f)),
+                            input: input.as_ref().map(|f| self.full_view(f, pendings)),
                             status: ApprovalStatus::Pending,
                             answer: None,
                         })
@@ -6028,7 +6042,7 @@ impl Model {
                     by: self.device_ref(*by),
                 }),
                 EventKind::Imported { at, item } => self
-                    .imported(&mut items, &mut imported_calls, *at, item)
+                    .imported(&mut items, &mut imported_calls, *at, item, pendings)
                     .map(|entry| Entry::Imported {
                         at: at.unwrap_or(event.at),
                         entry,
@@ -6283,7 +6297,13 @@ impl Model {
 
     /// The view of the linked call `call` as `tool` logged it, with
     /// `outcome` and nothing folded in yet.
-    fn tool_view(&self, call: CallId, tool: &ToolCall, outcome: ToolOutcome) -> ToolView {
+    fn tool_view(
+        &self,
+        call: CallId,
+        tool: &ToolCall,
+        outcome: ToolOutcome,
+        pendings: &BlobPendings,
+    ) -> ToolView {
         let ToolCall {
             name,
             display,
@@ -6300,9 +6320,9 @@ impl Model {
                 format: body.format,
                 preview: body.preview.clone(),
                 lines: body.lines,
-                full: body.full.as_ref().map(|f| self.full_view(f)),
+                full: body.full.as_ref().map(|f| self.full_view(f, pendings)),
             }),
-            input: input.as_ref().map(|f| self.full_view(f)),
+            input: input.as_ref().map(|f| self.full_view(f, pendings)),
             approval: None,
             safety_check: None,
             safety_feedback: None,
@@ -6325,22 +6345,23 @@ impl Model {
         calls: &mut HashMap<CallId, (usize, Option<DateTime<Utc>>)>,
         at: Option<DateTime<Utc>>,
         item: &ImportedItem,
+        pendings: &BlobPendings,
     ) -> Option<ImportedEntry> {
         match item {
             ImportedItem::UserMessage { text, full } => Some(ImportedEntry::UserMessage {
                 text: text.clone(),
-                full: full.as_ref().map(|full| self.full_view(full)),
+                full: full.as_ref().map(|full| self.full_view(full, pendings)),
             }),
             ImportedItem::AgentMessage { text, full } => Some(ImportedEntry::AgentMessage {
                 text: text.clone(),
-                full: full.as_ref().map(|full| self.full_view(full)),
+                full: full.as_ref().map(|full| self.full_view(full, pendings)),
             }),
             // The server gives every imported call a fresh id, so neither
             // a missing nor a repeated one occurs; such a call is not shown.
             ImportedItem::ToolCall(tool) => {
                 let call = tool.call.filter(|call| !calls.contains_key(call))?;
                 calls.insert(call, (items.len(), at));
-                let view = self.tool_view(call, tool, ToolOutcome::NoResult);
+                let view = self.tool_view(call, tool, ToolOutcome::NoResult, pendings);
                 Some(ImportedEntry::Tool(Box::new(view)))
             }
             ImportedItem::ToolResult(result) => {
@@ -6354,7 +6375,7 @@ impl Model {
                         status: result.status.clone(),
                         preview: result.preview.clone(),
                         lines: result.lines,
-                        output: result.output.as_ref().map(|f| self.full_view(f)),
+                        output: result.output.as_ref().map(|f| self.full_view(f, pendings)),
                         took: match (called, at) {
                             (Some(called), Some(at)) => (at - called).to_std().unwrap_or_default(),
                             _ => std::time::Duration::ZERO,
@@ -6364,7 +6385,7 @@ impl Model {
                 }
                 Some(ImportedEntry::ToolResult {
                     summary: result.preview.clone(),
-                    output: result.output.as_ref().map(|f| self.full_view(f)),
+                    output: result.output.as_ref().map(|f| self.full_view(f, pendings)),
                 })
             }
         }
@@ -6500,7 +6521,7 @@ impl Model {
     }
 
     /// [`Model::blob_pending`] of every blob that has one.
-    fn blob_pendings(&self) -> HashMap<BlobId, BlobPending> {
+    fn blob_pendings(&self) -> BlobPendings {
         let mut latest = HashMap::new();
         // Oldest first, so the latest of a blob's commands is kept.
         for (blob, pending) in self.outbox.iter().filter_map(blob_command) {
@@ -6520,12 +6541,12 @@ impl Model {
         Some(self.content_state(id, size))
     }
 
-    fn blob_view(&self, blob: &BlobRef) -> BlobView {
+    fn blob_view(&self, blob: &BlobRef, pendings: &BlobPendings) -> BlobView {
         BlobView {
             id: blob.id,
             state: self.content_state(blob.id, blob.size),
             change: None,
-            pending: self.blob_pending(blob.id),
+            pending: pendings.get(&blob.id).copied(),
         }
     }
 
@@ -6572,9 +6593,9 @@ impl Model {
         }
     }
 
-    fn full_view(&self, full: &Full) -> FullView {
+    fn full_view(&self, full: &Full, pendings: &BlobPendings) -> FullView {
         match full {
-            Full::Blob(blob) => self.fated_view(blob),
+            Full::Blob(blob) => self.fated_view(blob, pendings),
             Full::Inline(text) => FullView::Inline(text.clone()),
             Full::Lost => FullView::Lost,
         }
@@ -6584,7 +6605,7 @@ impl Model {
     /// any step was deleted, else the last crop's blob (or `blob` itself).
     /// Every crop names the then-current blob, so the chain is acyclic;
     /// the walk is bounded all the same.
-    fn fated_view(&self, blob: &BlobRef) -> FullView {
+    fn fated_view(&self, blob: &BlobRef, pendings: &BlobPendings) -> FullView {
         let mut current = blob;
         let mut change = None;
         for _ in 0..=self.fates.len() {
@@ -6617,10 +6638,15 @@ impl Model {
         }
         FullView::Blob(BlobView {
             change,
-            ..self.blob_view(current)
+            ..self.blob_view(current, pendings)
         })
     }
 }
+
+/// This device's delete or crop of each blob that has one on its way or
+/// refused ([`Model::blob_pendings`]). A view of many blobs looks them up here:
+/// the outbox is long, and few of its commands are a blob's (D73).
+type BlobPendings = HashMap<BlobId, BlobPending>;
 
 /// The blob an outbox delete or crop names, and how it stands.
 fn blob_command(entry: &OutboxEntry) -> Option<(BlobId, BlobPending)> {
@@ -13657,7 +13683,12 @@ mod tests {
             let EventKind::ToolCall(tool) = tool_call(Some(call), ToolKind::Shell, title) else {
                 unreachable!()
             };
-            ImportedEntry::Tool(Box::new(f.model.tool_view(call, &tool, outcome)))
+            ImportedEntry::Tool(Box::new(f.model.tool_view(
+                call,
+                &tool,
+                outcome,
+                &f.model.blob_pendings(),
+            )))
         };
         let shown: Vec<&Entry> = logged.iter().map(|(_, _, e)| e).collect();
         assert_eq!(
@@ -16966,6 +16997,15 @@ mod tests {
         f.model.command_result(delete.id, rejected, Utc::now());
         pending.outgoing = Outgoing::Failed(FailReason::Rejected(RejectReason::BlobGone));
         assert_eq!(output_pending(&f), vec![Some(pending), None]);
+
+        // A later one shows in its place, and once accepted, until pulled.
+        let crop = queued(&f.dispatch(crop(output)));
+        accept(&mut f, crop.id, 99);
+        let accepted = output_pending(&f)[0].expect("the crop is not pulled yet");
+        assert_eq!(
+            (accepted.command, accepted.kind, accepted.discardable),
+            (crop.id, BlobCommand::Crop, false)
+        );
 
         // Accepted, it shows until pulled and can't be taken back.
         let other = queued(&f.dispatch(Action::DeleteBlob(BlobId::new())));
