@@ -7,6 +7,7 @@ pub(crate) mod link;
 pub(crate) mod outbox;
 pub(crate) mod projection;
 pub(crate) mod search;
+pub(crate) mod session_commands;
 pub(crate) mod staging;
 pub(crate) mod touched;
 pub(crate) mod transcription;

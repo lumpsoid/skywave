@@ -7,11 +7,12 @@
 //!
 //! While the session list is open, every change to the replica builds its
 //! screen again ([`SessionsPage::synced`]), most often a working agent's
-//! event in a session the list shows. Per row the replica looks through the
-//! whole outbox several times (the title's rename, `archived`, `deletable`,
-//! and again for the worktrees' `removable`), and the outbox keeps every
-//! answered command until its session goes, so the cost may grow as
-//! sessions × outbox.
+//! event in a session the list shows. Per row the replica looks up what this
+//! device's commands say of the session (the title's rename, `archived`,
+//! `deletable`, and again for the worktrees' `removable`), and the outbox
+//! keeps every answered command until its session goes. Read whole per row
+//! it cost sessions × outbox (perf-08); each list now reads it once
+//! (perf-20, D73).
 //!
 //! This builds a replica of `sessions` sessions in 20 workdirs, each with a
 //! first prompt and an answer, and an outbox of `outbox` commands this device
@@ -183,34 +184,39 @@ struct Steps {
 
 /// Queues `count` commands in [`MIX`] over `sessions` and has the server
 /// answer each, as the engine reports it: claimed, then accepted at a seq
-/// the replica holds, so each is settled and in the replica.
+/// the replica holds, so each is settled and in the replica. A round queues
+/// one command per session before it reads the outbox: the read goes through
+/// every row, so one per command would take minutes at 10,000.
 fn fill(synced: &mut Synced, seam: &Seam, sessions: &[SessionId], count: usize) {
-    for n in 0..count {
-        let session_id = sessions[n % sessions.len()];
-        let action = match MIX[n % MIX.len()] {
-            Kind::Message => Action::SendMessage {
-                session_id,
-                text: format!("Run the tests again and fix test {n}."),
-            },
-            Kind::Archive => Action::SetSessionArchived {
-                session_id,
-                archived: true,
-            },
-            Kind::Shell => Action::RunShell {
-                session_id,
-                command: format!("cargo test -p crate{n}"),
-                when: RunWhen::Always,
-            },
-        };
-        synced.replica.core.dispatch(action).unwrap();
+    let numbers: Vec<usize> = (0..count).collect();
+    for round in numbers.chunks(sessions.len()) {
+        for &n in round {
+            let session_id = sessions[n % sessions.len()];
+            let action = match MIX[n % MIX.len()] {
+                Kind::Message => Action::SendMessage {
+                    session_id,
+                    text: format!("Run the tests again and fix test {n}."),
+                },
+                Kind::Archive => Action::SetSessionArchived {
+                    session_id,
+                    archived: true,
+                },
+                Kind::Shell => Action::RunShell {
+                    session_id,
+                    command: format!("cargo test -p crate{n}"),
+                    when: RunWhen::Always,
+                },
+            };
+            synced.replica.core.dispatch(action).unwrap();
+        }
         let queued = seam.pending_outbox().unwrap();
-        let [entry] = &queued[..] else {
-            panic!("one command queued, got {}", queued.len());
-        };
-        let id = entry.command.id;
-        assert!(seam.command_sending(id).unwrap());
-        seam.command_result(id, &CommandResult::Accepted { seq: Seq(1) })
-            .unwrap();
+        assert_eq!(queued.len(), round.len(), "every command of the round");
+        for entry in queued {
+            let id = entry.command.id;
+            assert!(seam.command_sending(id).unwrap());
+            seam.command_result(id, &CommandResult::Accepted { seq: Seq(1) })
+                .unwrap();
+        }
     }
 }
 

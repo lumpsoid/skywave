@@ -26,6 +26,7 @@ use crate::completion::Completer;
 use crate::conversations::Conversations;
 use crate::engine::projection::{blob_refs, is_notable};
 use crate::engine::search::SearchTarget;
+use crate::engine::session_commands::{CommandsBySession, command_session, commands_of};
 use crate::engine::touched::shown_by_others;
 use crate::identity::{Identity, Pairing, cert_fingerprint};
 use crate::limits::UsageLimits;
@@ -1408,7 +1409,10 @@ impl Model {
                 self.enqueue(CommandKind::SetEffort { session_id, effort }, Vec::new())
             }
             Action::DeleteSessionLocally { session_id } => {
-                if !self.summary(session_id).is_some_and(|s| self.deletable(s)) {
+                if !self
+                    .summary(session_id)
+                    .is_some_and(|s| self.deletable(s, &self.commands_of(s.id)))
+                {
                     return Vec::new();
                 }
                 vec![Effect::DeleteLocally(session_id)]
@@ -1416,7 +1420,7 @@ impl Model {
             Action::DeleteSessionEverywhere { session_id } => {
                 if !self
                     .summary(session_id)
-                    .is_some_and(|s| self.deletable_everywhere(s))
+                    .is_some_and(|s| self.deletable_everywhere(s, &self.commands_of(s.id)))
                 {
                     return Vec::new();
                 }
@@ -2954,7 +2958,7 @@ impl Model {
         if self.device() != Some(*by) || ran < SHELL_ALERT_AFTER || watched {
             return;
         }
-        let Some(title) = self.summary(session_id).map(|s| self.title(s).text) else {
+        let Some(title) = self.summary(session_id).map(|s| self.title_of(s)) else {
             return;
         };
         self.shell_alerts += 1;
@@ -3073,7 +3077,7 @@ impl Model {
             title: self
                 .summary(id)
                 .filter(|_| !self.deleted.contains(&id))
-                .map(|summary| self.title(summary).text),
+                .map(|summary| self.title_of(summary)),
         }
     }
 
@@ -3630,7 +3634,7 @@ impl Model {
                 Some(PendingApprovalRef {
                     id,
                     session_id,
-                    title: self.title(self.summary(session_id)?).text,
+                    title: self.title_of(self.summary(session_id)?),
                     alerted_at: self.alerted_at.get(&id).copied().unwrap_or(0),
                 })
             })
@@ -3641,7 +3645,7 @@ impl Model {
             .filter_map(|(&session_id, &at)| {
                 Some(IdleAlert {
                     session_id,
-                    title: self.title(self.summary(session_id)?).text,
+                    title: self.title_of(self.summary(session_id)?),
                     at,
                 })
             })
@@ -3669,7 +3673,7 @@ impl Model {
             .waiting_approvals()
             .into_iter()
             .filter_map(|(session_id, id)| {
-                let session_title = self.title(self.summary(session_id)?).text;
+                let session_title = self.title_of(self.summary(session_id)?);
                 let asks = match self.waiting_facts.get(&id) {
                     Some(Waiting::Approval(facts)) => Asks::Approval(Box::new(ApprovalPrompt {
                         id,
@@ -3918,7 +3922,7 @@ impl Model {
         };
         Some(WorkdirView {
             session: id,
-            title: self.title(summary).text,
+            title: self.title_of(summary),
             workdir: summary.workdir.clone(),
             pane,
             last_dir: last_dir.to_owned(),
@@ -3995,13 +3999,16 @@ impl Model {
     /// The `kind` list; `page` is what the active list on screen keeps,
     /// none when another place falls back to the list.
     fn session_list(&self, kind: ListKind, page: Option<&ListPage>) -> SessionListView {
+        let commands = CommandsBySession::new(&self.outbox);
         let (listed, other): (Vec<_>, Vec<_>) = self.sessions.iter().partition(|s| {
-            kind == ListKind::All || self.archived(s) == (kind == ListKind::Archived)
+            kind == ListKind::All
+                || self.archived(s, commands.of(s.id)) == (kind == ListKind::Archived)
         });
         let sessions = listed
             .into_iter()
             .map(|s| {
-                let title = self.title(s);
+                let commands = commands.of(s.id);
+                let title = self.title(s, commands);
                 SessionRow {
                     id: s.id,
                     title: title.text,
@@ -4010,7 +4017,7 @@ impl Model {
                     workdir: s.workdir.clone(),
                     worktree: s.worktree.clone(),
                     worktree_removed: s.worktree_removed,
-                    archived: self.archived(s),
+                    archived: self.archived(s, commands),
                     state: session_state(s),
                     pending_approvals: s.pending_approvals.len(),
                     last_activity: s.last_activity,
@@ -4028,8 +4035,8 @@ impl Model {
                         None => s.notable,
                     },
                     cost_usd: s.usage.as_ref().and_then(|u| u.total.cost_usd),
-                    deletable: self.deletable(s),
-                    deletable_everywhere: self.deletable_everywhere(s),
+                    deletable: self.deletable(s, commands),
+                    deletable_everywhere: self.deletable_everywhere(s, commands),
                     importing: s.importing,
                 }
             })
@@ -4062,6 +4069,7 @@ impl Model {
 
     /// What the usage screen totals.
     pub(crate) fn usage_view(&self) -> UsageView {
+        let commands = CommandsBySession::new(&self.outbox);
         UsageView {
             turns: self.turns.clone(),
             sessions: self
@@ -4069,9 +4077,9 @@ impl Model {
                 .iter()
                 .map(|s| UsageSession {
                     id: s.id,
-                    title: self.title(s).text,
+                    title: self.title(s, commands.of(s.id)).text,
                     workdir: s.workdir.clone(),
-                    archived: self.archived(s),
+                    archived: self.archived(s, commands.of(s.id)),
                 })
                 .collect(),
             deleted: self.deleted.len(),
@@ -4114,7 +4122,7 @@ impl Model {
             .collect();
         Some(SessionInfoView {
             id,
-            title: self.title(summary).text,
+            title: self.title_of(summary),
             workdir: summary.workdir.clone(),
             contexts: if loaded.is_some() {
                 self.contexts(id, events, self.target_context(summary))
@@ -4137,6 +4145,7 @@ impl Model {
     /// What `storage` was answered, with what the replica knows of it.
     pub(crate) fn storage_view(&self, storage: &Storage) -> StorageView {
         let (status, report, device) = storage.shown();
+        let commands = CommandsBySession::new(&self.outbox);
         let sessions = report
             .iter()
             .flat_map(|report| report.sessions.iter().map(|s| s.session))
@@ -4147,11 +4156,12 @@ impl Model {
             )
             .filter_map(|id| {
                 let summary = self.summary(id)?;
+                let commands = commands.of(id);
                 let session = StorageSession {
-                    title: self.title(summary).text,
-                    archived: self.archived(summary),
-                    deletable: self.deletable(summary),
-                    deletable_everywhere: self.deletable_everywhere(summary),
+                    title: self.title(summary, commands).text,
+                    archived: self.archived(summary, commands),
+                    deletable: self.deletable(summary, commands),
+                    deletable_everywhere: self.deletable_everywhere(summary, commands),
                 };
                 Some((id, session))
             })
@@ -4177,24 +4187,31 @@ impl Model {
 
     /// Every session, in the replica's order, as the worktrees page needs it.
     pub(crate) fn worktree_sessions(&self) -> Vec<WorktreeSession> {
-        let removal = |summary: &SessionSummary| {
+        let removal = |summary: &SessionSummary, commands: &[&OutboxEntry]| {
             if summary.worktree.is_none() || summary.worktree_removed {
                 return None;
             }
-            self.latest_outgoing(|kind| {
-                matches!(kind, CommandKind::RemoveWorktree { session_id } if *session_id == summary.id)
-            })
+            commands
+                .iter()
+                .rev()
+                .find(|e| matches!(e.command.kind, CommandKind::RemoveWorktree { .. }))
+                .map(|e| Outgoing::from(&e.status))
+                .filter(|outgoing| !self.in_replica(*outgoing))
         };
+        let commands = CommandsBySession::new(&self.outbox);
         self.sessions
             .iter()
-            .map(|summary| WorktreeSession {
-                id: summary.id,
-                title: self.title(summary).text,
-                workdir: summary.workdir.clone(),
-                archived: self.archived(summary),
-                worktree: summary.worktree.is_some(),
-                worktree_removed: summary.worktree_removed,
-                removal: removal(summary),
+            .map(|summary| {
+                let commands = commands.of(summary.id);
+                WorktreeSession {
+                    id: summary.id,
+                    title: self.title(summary, commands).text,
+                    workdir: summary.workdir.clone(),
+                    archived: self.archived(summary, commands),
+                    worktree: summary.worktree.is_some(),
+                    worktree_removed: summary.worktree_removed,
+                    removal: removal(summary, commands),
+                }
             })
             .collect()
     }
@@ -4218,7 +4235,8 @@ impl Model {
         let stop = self.session_stop(id);
         let context = self.target_context(&summary);
         let viewing = scope.context;
-        let title = self.title(&summary);
+        let commands = self.commands_of(id);
+        let title = self.title(&summary, &commands);
         let subagent = scope
             .subagent
             .and_then(|call| subagent_header(&timeline, call));
@@ -4246,7 +4264,7 @@ impl Model {
             title: title.text,
             named: title.named,
             rename: title.rename,
-            archived: self.archived(&summary),
+            archived: self.archived(&summary, &commands),
             workdir: summary.workdir.clone(),
             state,
             creating: self.creating(id),
@@ -4383,7 +4401,7 @@ impl Model {
 
     /// What session `id` is called; `None` for one the replica does not hold.
     pub(crate) fn session_title(&self, id: SessionId) -> Option<String> {
-        self.summary(id).map(|summary| self.title(summary).text)
+        self.summary(id).map(|summary| self.title_of(summary))
     }
 
     /// Seq of session `id`'s newest event; `None` for one the replica does not
@@ -4392,17 +4410,26 @@ impl Model {
         self.summary(id).map(|summary| summary.last_seq)
     }
 
+    /// This device's commands that name session `id`, in outbox order. Reads the
+    /// whole outbox: a view of many sessions takes [`CommandsBySession`].
+    fn commands_of(&self, id: SessionId) -> Vec<&OutboxEntry> {
+        commands_of(&self.outbox, id)
+    }
+
+    /// What to call one session, its commands looked up here.
+    fn title_of(&self, summary: &SessionSummary) -> String {
+        self.title(summary, &self.commands_of(summary.id)).text
+    }
+
     /// What to call a session: this device's latest rename while it is on
-    /// its way (unless it failed), else the session's own title.
-    fn title(&self, summary: &SessionSummary) -> Title {
-        let rename = self
-            .outbox
+    /// its way (unless it failed), else the session's own title. `commands`
+    /// are the session's.
+    fn title(&self, summary: &SessionSummary, commands: &[&OutboxEntry]) -> Title {
+        let rename = commands
             .iter()
             .rev()
             .find_map(|e| match &e.command.kind {
-                CommandKind::RenameSession { session_id, name } if *session_id == summary.id => {
-                    Some((name, Outgoing::from(&e.status)))
-                }
+                CommandKind::RenameSession { name, .. } => Some((name, Outgoing::from(&e.status))),
                 _ => None,
             })
             .filter(|(_, outgoing)| !self.in_replica(*outgoing));
@@ -4421,17 +4448,16 @@ impl Model {
     /// Whether a session is on the archived list: the replica's flag, unless
     /// this device's latest archiving of it is on its way (and has not
     /// failed); either way a message or shell run queued here after that
-    /// brings it back, as it will in the log.
-    fn archived(&self, summary: &SessionSummary) -> bool {
-        let id = summary.id;
+    /// brings it back, as it will in the log. `commands` are the session's.
+    fn archived(&self, summary: &SessionSummary, commands: &[&OutboxEntry]) -> bool {
         let on_its_way = |e: &OutboxEntry| {
             let outgoing = Outgoing::from(&e.status);
             !self.in_replica(outgoing) && !matches!(outgoing, Outgoing::Failed(_))
         };
-        let latest = self.outbox.iter().rposition(|e| {
-            matches!(e.command.kind, CommandKind::SetSessionArchived { session_id, .. } if session_id == id)
-        });
-        let archived = match latest.map(|i| &self.outbox[i]) {
+        let latest = commands
+            .iter()
+            .rposition(|e| matches!(e.command.kind, CommandKind::SetSessionArchived { .. }));
+        let archived = match latest.map(|i| commands[i]) {
             Some(e) if on_its_way(e) => {
                 matches!(
                     e.command.kind,
@@ -4441,13 +4467,11 @@ impl Model {
             _ => summary.archived,
         };
         let after = latest.map_or(0, |i| i + 1);
-        let message = self.outbox[after..].iter().any(|e| {
+        let message = commands[after..].iter().any(|e| {
             on_its_way(e)
                 && matches!(
-                    &e.command.kind,
-                    CommandKind::SendMessage { session_id, .. }
-                        | CommandKind::RunShell { session_id, .. }
-                        if *session_id == id
+                    e.command.kind,
+                    CommandKind::SendMessage { .. } | CommandKind::RunShell { .. }
                 )
         });
         archived && !message
@@ -4456,22 +4480,21 @@ impl Model {
     /// Whether [`Action::DeleteSessionLocally`] may remove the session: it
     /// is archived, and nothing about it is still open here — no pending
     /// approval, no running turn, no command of this device unsettled. An
-    /// undeliverable one is settled: it is never sent again.
-    fn deletable(&self, summary: &SessionSummary) -> bool {
-        let unsettled = self.outbox.iter().any(|e| {
-            !e.status.is_settled() && command_session(&e.command.kind) == Some(summary.id)
-        });
-        self.archived(summary)
+    /// undeliverable one is settled: it is never sent again. `commands` are
+    /// the session's.
+    fn deletable(&self, summary: &SessionSummary, commands: &[&OutboxEntry]) -> bool {
+        self.archived(summary, commands)
             && summary.pending_approvals.is_empty()
             && summary.state != LogState::AgentWorking
-            && !unsettled
+            && commands.iter().all(|e| e.status.is_settled())
     }
 
     /// Whether [`Action::DeleteSessionEverywhere`] may send: `deletable`, and
     /// its worktree is gone, since the server refuses a session whose
     /// worktree is still on disk.
-    fn deletable_everywhere(&self, summary: &SessionSummary) -> bool {
-        self.deletable(summary) && (summary.worktree.is_none() || summary.worktree_removed)
+    fn deletable_everywhere(&self, summary: &SessionSummary, commands: &[&OutboxEntry]) -> bool {
+        self.deletable(summary, commands)
+            && (summary.worktree.is_none() || summary.worktree_removed)
     }
 
     /// The device whose request `answers` names, if it was seen.
@@ -4797,12 +4820,13 @@ impl Model {
     pub(crate) fn session_frame(&self, id: SessionId) -> Option<SessionFrameView> {
         let summary = self.session_or_creating(id)?;
         let events = self.events(id);
-        let title = self.title(&summary);
+        let commands = self.commands_of(id);
+        let title = self.title(&summary, &commands);
         Some(SessionFrameView {
             title: title.text,
             named: title.named,
             rename: title.rename,
-            archived: self.archived(&summary),
+            archived: self.archived(&summary, &commands),
             workdir: summary.workdir.clone(),
             stopped: self.creating(id).is_none()
                 && matches!(session_state(&summary), SessionState::Stopped),
@@ -5663,11 +5687,12 @@ impl Model {
     /// The sessions a search looks through, in the session list's order:
     /// only `scope`'s when it is given.
     pub(crate) fn search_targets(&self, scope: Option<SessionId>) -> Vec<SearchTarget> {
+        let commands = CommandsBySession::new(&self.outbox);
         self.sessions
             .iter()
             .filter(|summary| scope.is_none_or(|id| summary.id == id))
             .map(|summary| {
-                let title = self.title(summary);
+                let title = self.title(summary, commands.of(summary.id));
                 SearchTarget {
                     id: summary.id,
                     title: title.text,
@@ -7024,38 +7049,6 @@ fn without_file_lines(text: &str, files: &[AttachedFile]) -> String {
     }
     text.strip_suffix(&format!("\n\n{lines}"))
         .map_or_else(|| text.to_owned(), str::to_owned)
-}
-
-/// The session a command names, if it names one. An answer names its
-/// approval only; its session is pending that approval meanwhile.
-fn command_session(kind: &CommandKind) -> Option<SessionId> {
-    match kind {
-        CommandKind::SendMessage { session_id, .. }
-        | CommandKind::Interrupt { session_id }
-        | CommandKind::StopSession { session_id }
-        | CommandKind::RenameSession { session_id, .. }
-        | CommandKind::SetSessionArchived { session_id, .. }
-        | CommandKind::DeleteSession { session_id }
-        | CommandKind::RemoveWorktree { session_id }
-        | CommandKind::SetPermissionMode { session_id, .. }
-        | CommandKind::SetModel { session_id, .. }
-        | CommandKind::SetEffort { session_id, .. }
-        | CommandKind::SetSafetyCheck { session_id, .. }
-        | CommandKind::SetSafetyRule { session_id, .. }
-        | CommandKind::SafetyCheckFeedback { session_id, .. }
-        | CommandKind::ClearContext { session_id, .. }
-        | CommandKind::SwitchContext { session_id, .. }
-        | CommandKind::MoveContext { session_id, .. }
-        | CommandKind::StopTask { session_id, .. }
-        | CommandKind::RunShell { session_id, .. }
-        | CommandKind::StopShell { session_id, .. }
-        | CommandKind::Screen { session_id, .. } => Some(*session_id),
-        CommandKind::CreateSession { .. }
-        | CommandKind::ResolveApproval { .. }
-        | CommandKind::AnswerQuestion { .. }
-        | CommandKind::DeleteBlob { .. }
-        | CommandKind::CropBlob { .. } => None,
-    }
 }
 
 /// A pending approval overrides the logged agent state.
