@@ -1752,7 +1752,8 @@ mod tests {
         )
         .unwrap();
         db.execute_batch(&format!(
-            "DROP TABLE {SAFETY_RULES};
+            "DROP TABLE {SHELL_COMMANDS};
+             DROP TABLE {SAFETY_RULES};
              ALTER TABLE {SERVER_FACTS} DROP COLUMN {TRANSCRIBE_OFFERED};
              ALTER TABLE {SERVER_FACTS} DROP COLUMN {SCREEN_ENABLED};
              ALTER TABLE {SESSIONS} DROP COLUMN {SAFETY_CHECK};
@@ -1760,7 +1761,7 @@ mod tests {
              ALTER TABLE {SESSIONS} DROP COLUMN {WORKTREE};"
         ))
         .unwrap();
-        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 11)
+        db.pragma_update(None, "user_version", crate::store::SCHEMA_VERSION - 12)
             .unwrap();
         drop(db);
         crate::identity::write_legacy_identity(

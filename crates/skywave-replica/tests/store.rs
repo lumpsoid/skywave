@@ -342,10 +342,8 @@ fn sessions_are_projected_from_events() {
     );
 }
 
-#[test]
-fn shell_history_spans_sessions_newest_first_once() {
-    let mut store = Store::open_in_memory().unwrap();
-    let (a, b) = (SessionId::new(), SessionId::new());
+/// A log of shell commands in the sessions `a` and `b`, "ls" run in both.
+fn shell_runs(a: SessionId, b: SessionId) -> EventBatch {
     let by = DeviceId::new();
     let created = |session_id, minute| {
         event(
@@ -370,33 +368,69 @@ fn shell_history_spans_sessions_newest_first_once() {
             },
         )
     };
-    let events = vec![
-        created(a, 0),
-        created(b, 1),
-        shell(a, 2, "ls"),
-        shell(b, 3, "make test"),
-        event(
-            a,
-            4,
-            EventKind::SessionStateChanged(SessionState::AgentWorking),
-        ),
-        shell(b, 5, "ls"),
-        shell(a, 6, "git status"),
-    ];
-    store
-        .apply_batch(
-            &EventBatch {
-                from: Seq(1),
-                events,
-            },
-            Utc::now(),
-        )
-        .unwrap();
+    EventBatch {
+        from: Seq(1),
+        events: vec![
+            created(a, 0),
+            created(b, 1),
+            shell(a, 2, "ls"),
+            shell(b, 3, "make test"),
+            event(
+                a,
+                4,
+                EventKind::SessionStateChanged(SessionState::AgentWorking),
+            ),
+            shell(b, 5, "ls"),
+            shell(a, 6, "git status"),
+        ],
+    }
+}
+
+#[test]
+fn shell_history_spans_sessions_newest_first_once() {
+    let mut store = Store::open_in_memory().unwrap();
+    let log = shell_runs(SessionId::new(), SessionId::new());
+    store.apply_batch(&log, Utc::now()).unwrap();
 
     let expected = ["git status", "ls", "make test"];
     assert_eq!(store.shell_history(10).unwrap(), expected);
     assert_eq!(store.shell_history(2).unwrap(), ["git status", "ls"]);
     assert_eq!(store.load().unwrap().shell_history, expected);
+}
+
+#[test]
+fn a_deleted_sessions_shell_commands_leave_the_history() {
+    let mut store = Store::open_in_memory().unwrap();
+    let (a, b) = (SessionId::new(), SessionId::new());
+    store.apply_batch(&shell_runs(a, b), Utc::now()).unwrap();
+
+    store.delete_session_locally(b, Utc::now()).unwrap();
+    // "ls" stays, at its older run in the session left.
+    assert_eq!(store.shell_history(10).unwrap(), ["git status", "ls"]);
+
+    store.reset_for_server().unwrap();
+    assert!(store.shell_history(10).unwrap().is_empty());
+}
+
+#[test]
+fn the_shell_commands_migration_backfills_from_the_log() {
+    let (_tmp, dir) = data_dir();
+    let (a, b) = (SessionId::new(), SessionId::new());
+    let mut store = Store::open(&dir).unwrap();
+    store.apply_batch(&shell_runs(a, b), Utc::now()).unwrap();
+    drop(store);
+
+    // The rewind drops the table; the migration rebuilds it from the stored log.
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 1);
+    let mut store = Store::open(&dir).unwrap();
+    assert_eq!(
+        store.shell_history(10).unwrap(),
+        ["git status", "ls", "make test"]
+    );
+
+    // Each backfilled row is its session's.
+    store.delete_session_locally(a, Utc::now()).unwrap();
+    assert_eq!(store.shell_history(10).unwrap(), ["ls", "make test"]);
 }
 
 #[test]
@@ -922,7 +956,7 @@ fn turns_are_kept_by_seq_dropped_with_their_session_and_backfilled() {
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 23);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 24);
     let mut store = Store::open(&dir).unwrap();
     assert_eq!(turns(&store), both);
     assert_eq!(
@@ -1053,7 +1087,7 @@ fn background_work_folds_quietly_survives_a_reopen_and_starts_empty_after_the_mi
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 25);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 26);
     let store = Store::open(&dir).unwrap();
     let summary = store.session(id).unwrap().unwrap();
     assert_eq!(summary.work, AgentWork::default());
@@ -1740,7 +1774,7 @@ fn v27_opens_a_v26_replica_without_usage_limits() {
     )
     .unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 14);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 15);
 
     let mut store = Store::open(&dir).unwrap();
     assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
@@ -2673,7 +2707,7 @@ fn the_replica_is_stamped_with_its_protocol_version_and_refused_under_one_it_can
     // A replica from before the stamp takes this build's.
     conn.execute_batch("DROP TABLE protocol_stamp").unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 19);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 20);
     drop(Store::open(&dir).unwrap());
     assert_eq!(stamp(&dir), vec![skywave_replica::PROTOCOL_VERSION]);
 }
@@ -2818,7 +2852,7 @@ fn sessions_are_ordered_by_their_newest_message_and_backfilled_by_the_migration(
     drop(store);
 
     // A replica from before the column: the migration derives it from the log.
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 13);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 14);
     let store = Store::open(&dir).unwrap();
     assert_eq!(order(&store), vec![c, b, a]);
     assert_eq!(store.session(c).unwrap().unwrap().last_message_seq, Seq(5));
@@ -2834,11 +2868,9 @@ const SHELL: ComposerMode = ComposerMode::Shell;
 /// server facts, canonicalizing the server addresses, creating the
 /// attachment tables and rebuilding the workdir snapshots, rerun over a
 /// current schema as is, and so does the download's rebuild after them. The
-/// transcription flag's column is dropped below its migration, the newest
-/// one, the screen flag's below the one before it, and the safety rules
-/// table below the one before that. The file tables and the
-/// safety check's column are dropped below their migrations, so their reruns
-/// do not find them. Each threshold is `SCHEMA_VERSION - m`, `m` being how
+/// tables of the shell commands, the safety rules and the files, and the
+/// columns of the transcription flag, the screen flag and the safety check,
+/// are dropped below their migrations, so their reruns do not find them. Each threshold is `SCHEMA_VERSION - m`, `m` being how
 /// many migrations come after the one it undoes.
 fn set_user_version(dir: &Path, version: i64) {
     let conn = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE)).unwrap();
@@ -2857,39 +2889,43 @@ fn set_user_version(dir: &Path, version: i64) {
         }
     };
     if version < skywave_replica::SCHEMA_VERSION {
-        drop_fact("transcribe_offered");
+        conn.execute_batch("DROP TABLE IF EXISTS shell_commands;")
+            .unwrap();
     }
     if version < skywave_replica::SCHEMA_VERSION - 1 {
-        drop_fact("screen_enabled");
+        drop_fact("transcribe_offered");
     }
     if version < skywave_replica::SCHEMA_VERSION - 2 {
+        drop_fact("screen_enabled");
+    }
+    if version < skywave_replica::SCHEMA_VERSION - 3 {
         conn.execute_batch("DROP TABLE IF EXISTS safety_rules;")
             .unwrap();
     }
-    if version < skywave_replica::SCHEMA_VERSION - 4 {
+    if version < skywave_replica::SCHEMA_VERSION - 5 {
         conn.execute_batch("DROP TABLE draft_files; DROP TABLE outbox_files;")
             .unwrap();
     }
-    if version < skywave_replica::SCHEMA_VERSION - 3 {
+    if version < skywave_replica::SCHEMA_VERSION - 4 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN safety_check;")
             .unwrap();
     }
-    if version < skywave_replica::SCHEMA_VERSION - 6 {
+    if version < skywave_replica::SCHEMA_VERSION - 7 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN worktree_removed;")
             .unwrap();
     }
-    if version < skywave_replica::SCHEMA_VERSION - 7 {
+    if version < skywave_replica::SCHEMA_VERSION - 8 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN worktree;")
             .unwrap();
     }
-    if version < skywave_replica::SCHEMA_VERSION - 12 {
+    if version < skywave_replica::SCHEMA_VERSION - 13 {
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN last_message_seq;")
             .unwrap();
     }
     conn.pragma_update(None, "user_version", version).unwrap();
 }
 
-/// Pins the `SCHEMA_VERSION - 12` threshold in `set_user_version` to the
+/// Pins the `SCHEMA_VERSION - 13` threshold in `set_user_version` to the
 /// `last_message_seq` migration: a rewind below it drops the column, and the
 /// reopen must rerun the migration that adds it back.
 #[test]
@@ -2905,8 +2941,8 @@ fn set_user_version_drops_the_list_order_column_exactly_below_its_migration() {
             > 0
     };
     for (version, present) in [
-        (skywave_replica::SCHEMA_VERSION - 13, false),
-        (skywave_replica::SCHEMA_VERSION - 12, true),
+        (skywave_replica::SCHEMA_VERSION - 14, false),
+        (skywave_replica::SCHEMA_VERSION - 13, true),
     ] {
         let (_tmp, dir) = data_dir();
         drop(Store::open(&dir).unwrap());
@@ -2939,7 +2975,7 @@ fn the_migration_moves_the_hello_settings_rows_into_the_server_facts() {
         ))
         .unwrap();
         drop(conn);
-        set_user_version(dir, skywave_replica::SCHEMA_VERSION - 12);
+        set_user_version(dir, skywave_replica::SCHEMA_VERSION - 13);
     };
     let settings_keys = |dir: &Path| -> Vec<String> {
         let conn = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE)).unwrap();
@@ -3003,7 +3039,7 @@ fn the_migration_canonicalizes_the_stored_server_addresses() {
         let conn = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE)).unwrap();
         conn.execute_batch(rows).unwrap();
         drop(conn);
-        set_user_version(dir, skywave_replica::SCHEMA_VERSION - 11);
+        set_user_version(dir, skywave_replica::SCHEMA_VERSION - 12);
     };
     let stored = |dir: &Path| -> Vec<(String, String)> {
         let conn = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE)).unwrap();
@@ -3249,7 +3285,7 @@ fn the_attachment_tables_come_with_the_migration() {
     let (_tmp, dir) = data_dir();
     drop(Store::open(&dir).unwrap());
     drop_attachments(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 10);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 11);
 
     let store = Store::open(&dir).unwrap();
     store
@@ -3871,7 +3907,7 @@ fn the_file_tables_come_with_the_migration() {
     let (_tmp, dir) = data_dir();
     drop(Store::open(&dir).unwrap());
     // A rewind below the migration drops both file tables.
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 5);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 6);
 
     let store = Store::open(&dir).unwrap();
     store
@@ -4703,7 +4739,7 @@ fn a_v8_replica_moves_into_first_contexts() {
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 26);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 27);
 
     let store = Store::open(&dir).unwrap();
     let events = store.session_events(session).unwrap();
@@ -5442,7 +5478,7 @@ fn the_screen_flag_migration_reads_a_kept_hello_as_off() {
     let store = Store::open(&dir).unwrap();
     store.set_server_facts(&every_fact()).unwrap();
     drop(store);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 2);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 3);
     let store = Store::open(&dir).unwrap();
     assert_eq!(
         store.settings().unwrap().server,
@@ -5463,7 +5499,7 @@ fn the_transcription_flag_migration_reads_a_kept_hello_as_off() {
     let store = Store::open(&dir).unwrap();
     store.set_server_facts(&every_fact()).unwrap();
     drop(store);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 1);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 2);
     let store = Store::open(&dir).unwrap();
     assert_eq!(
         store.settings().unwrap().server,
@@ -5524,7 +5560,7 @@ fn the_migration_makes_existing_drafts_and_snippets_the_agents() {
     drop_turns(&dir);
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 24);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 25);
 
     let store = Store::open(&dir).unwrap();
     let snapshot = store.load().unwrap();
@@ -5887,7 +5923,7 @@ fn the_workdir_migration_keeps_a_populated_replica() {
 
     drop_workdir(&dir);
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 22);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 23);
     let mut store = Store::open(&dir).unwrap();
     let after = store.load().unwrap();
     assert_eq!(after, before, "nothing else changes");
@@ -5942,7 +5978,7 @@ fn the_workdir_log_migration_keeps_the_stored_answers() {
     assert!(insert("log").is_err(), "and refuses a log");
     drop(tx);
     drop(conn);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 9);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 10);
 
     let mut store = Store::open(&dir).unwrap();
     let loaded = store.load().unwrap().workdirs;
@@ -6072,7 +6108,7 @@ fn the_importing_migration_keeps_a_populated_replica() {
     drop(store);
 
     drop_import_columns(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 21);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 22);
     let after = Store::open(&dir).unwrap().load().unwrap();
     assert_eq!(after, before, "nothing changes");
     assert!(after.sessions.iter().all(|s| !s.importing));
@@ -6111,7 +6147,7 @@ fn the_adopted_migration_backfills_from_the_session_created() {
     drop(store);
 
     drop_adopted(&dir);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 20);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 21);
     let after = Store::open(&dir).unwrap().load().unwrap();
     assert_eq!(after, before, "backfilled from the stored log");
 }
@@ -6153,7 +6189,7 @@ fn the_worktree_migration_backfills_from_the_session_created() {
 
     // The rewind drops the column; the migration re-adds it empty and must
     // backfill it from the stored `session_created` events.
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 8);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 9);
     let store = Store::open(&dir).unwrap();
     assert_eq!(
         store.session(in_worktree).unwrap().unwrap().worktree,
@@ -6227,7 +6263,7 @@ fn the_worktree_removed_migration_backfills_from_the_log() {
 
     // The rewind drops the column; the migration re-adds it and must
     // backfill it from the stored `worktree_removed` events.
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 7);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 8);
     let store = Store::open(&dir).unwrap();
     assert!(
         store.session(removed).unwrap().unwrap().worktree_removed,
@@ -6309,7 +6345,7 @@ fn the_safety_check_migration_backfills_from_the_newest_switch() {
 
     // The rewind drops the column; the migration re-adds it and must backfill
     // it from the newest stored `safety_check_set` of each session.
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 4);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 5);
     let store = Store::open(&dir).unwrap();
     assert!(
         store.session(on).unwrap().unwrap().safety_check,
@@ -6475,7 +6511,7 @@ fn the_safety_rules_migration_backfills_from_the_newest_switch() {
     drop(store);
 
     // The rewind drops the table; the migration rebuilds it from the stored log.
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 3);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 4);
     let mut store = Store::open(&dir).unwrap();
     assert_eq!(
         store.load().unwrap().safety_rules,
@@ -6925,7 +6961,7 @@ fn the_fates_migration_keeps_a_populated_replica() {
     let conn = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE)).unwrap();
     conn.execute_batch("DROP TABLE blob_fates;").unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 16);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 17);
 
     let mut store = Store::open(&dir).unwrap();
     assert!(store.blob_fates().unwrap().is_empty());
@@ -7053,7 +7089,7 @@ fn the_failures_migration_keeps_a_populated_replica() {
     )
     .unwrap();
     drop(conn);
-    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 15);
+    set_user_version(&dir, skywave_replica::SCHEMA_VERSION - 16);
 
     let mut store = Store::open(&dir).unwrap();
     assert_eq!(store.blobs().unwrap(), before);

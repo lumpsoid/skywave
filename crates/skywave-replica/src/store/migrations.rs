@@ -710,6 +710,23 @@ ALTER TABLE {SERVER_FACTS} ADD COLUMN {TRANSCRIBE_OFFERED} INTEGER NOT NULL DEFA
 "#
         )
     }),
+    // `ShellRequested`: one row per run of a shell command, by the seq of its
+    // event, for `Store::shell_history`. Backfilled from the stored log.
+    Sql(|| {
+        format!(
+            r#"
+CREATE TABLE {SHELL_COMMANDS} (
+    {SEQ} INTEGER PRIMARY KEY,
+    {SESSION_ID} TEXT NOT NULL,
+    {COMMAND} TEXT NOT NULL
+);
+INSERT INTO {SHELL_COMMANDS} ({SEQ}, {SESSION_ID}, {COMMAND})
+SELECT {SEQ}, {SESSION_ID}, json_extract({EVENT}, '$.kind.command')
+FROM {EVENTS}
+WHERE json_extract({EVENT}, '$.kind.type') = 'shell_requested';
+"#
+        )
+    }),
 ];
 
 /// Rewrites the stored server addresses to their canonical form
