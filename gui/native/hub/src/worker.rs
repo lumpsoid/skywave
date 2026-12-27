@@ -24,6 +24,8 @@ mod blob_progress_cost;
 mod boot_cost;
 #[cfg(test)]
 mod catch_up_cost;
+#[cfg(test)]
+mod composer_cost;
 pub(crate) mod crop;
 mod follow;
 pub(crate) mod forward;

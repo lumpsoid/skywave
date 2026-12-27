@@ -408,7 +408,7 @@ const IDLE_STEP: usize = TURN - 1;
 /// turn's start, [`CALLS`] calls each followed by its result, a message, what
 /// the turn took and its end. Every other result is too large for the log and
 /// names a blob: 31,000 of them, as many as on the maintainer's machine.
-struct Agent {
+pub(super) struct Agent {
     session: SessionId,
     n: usize,
     /// The call the next result answers.
@@ -416,7 +416,7 @@ struct Agent {
 }
 
 impl Agent {
-    fn on(session: SessionId) -> Agent {
+    pub(super) fn on(session: SessionId) -> Agent {
         Agent {
             session,
             n: 0,
@@ -424,7 +424,8 @@ impl Agent {
         }
     }
 
-    fn event(&mut self) -> Event {
+    /// The session's next event.
+    pub(super) fn event(&mut self) -> Event {
         let n = self.n;
         self.n += 1;
         let Some(step) = n.checked_sub(1).map(|n| n % TURN) else {
