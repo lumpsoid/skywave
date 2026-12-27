@@ -27,8 +27,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use skywave_proto::{
-    CommandId, Event, EventBatch, EventKind, Full, RunWhen, SessionState, ToolCall, ToolDisplay,
-    ToolKind, ToolResult, TurnUsage,
+    BlobId, BlobRef, CommandId, ContentHash, Event, EventBatch, EventKind, Full, RunWhen,
+    SessionState, ToolCall, ToolDisplay, ToolKind, ToolResult, TurnUsage,
 };
 use skywave_replica::{
     CallId, DB_FILE, DeviceId, LinkReport, PairedLink, Seq, SessionId, Store, synced_link,
@@ -51,8 +51,12 @@ const AT_ONCE: usize = 4;
 /// many as on the maintainer's machine.
 const SHELL_RUNS: usize = 356;
 const SHELL_COMMANDS: usize = 198;
+/// Calls a turn makes, and so its events: on the maintainer's machine a turn
+/// ends every 59th event, 2,600 in all.
+const CALLS: usize = 27;
+const TURN: usize = 2 * CALLS + 5;
 /// Events a pull brings, the server's default.
-pub(super) const PULL: usize = 500;
+const PULL: usize = 500;
 
 /// Sessions a batch names besides the open one (none: a batch of one event,
 /// what a working agent sends once the device is up to date), and answered commands in the
@@ -256,7 +260,7 @@ fn close(synced: &mut Synced, open: Open) {
 }
 
 /// What one pull cost the worker: the link's state, then the batch.
-pub(super) struct Pull {
+struct Pull {
     shown: Duration,
     batch: Duration,
 }
@@ -273,7 +277,7 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub(super) fn pull(&mut self, synced: &mut Synced, events: Vec<Event>) -> Pull {
+    fn pull(&mut self, synced: &mut Synced, events: Vec<Event>) -> Pull {
         let cursor = Seq(self.next);
         let from = Seq(self.next + 1);
         self.next += events.len() as u64;
@@ -395,9 +399,15 @@ impl Server {
     }
 }
 
-/// One session's events: its creation, then turns of eleven: the prompt, the
-/// turn's start, three calls each followed by its result, a message, what
-/// the turn took and its end.
+/// Where a turn's last three events are in it.
+const MESSAGE_STEP: usize = TURN - 3;
+const USAGE_STEP: usize = TURN - 2;
+const IDLE_STEP: usize = TURN - 1;
+
+/// One session's events: its creation, then turns of [`TURN`]: the prompt, the
+/// turn's start, [`CALLS`] calls each followed by its result, a message, what
+/// the turn took and its end. Every other result is too large for the log and
+/// names a blob: 31,000 of them, as many as on the maintainer's machine.
 struct Agent {
     session: SessionId,
     n: usize,
@@ -417,7 +427,7 @@ impl Agent {
     fn event(&mut self) -> Event {
         let n = self.n;
         self.n += 1;
-        let Some(step) = n.checked_sub(1).map(|n| n % 11) else {
+        let Some(step) = n.checked_sub(1).map(|n| n % TURN) else {
             let workdir = format!("/srv/project{}", self.session.0.as_u128() % 20);
             return event(self.session, created(&workdir));
         };
@@ -428,7 +438,23 @@ impl Agent {
                 attachments: Vec::new(),
             },
             1 => EventKind::SessionStateChanged(SessionState::AgentWorking),
-            2 | 4 | 6 => {
+            MESSAGE_STEP => EventKind::AgentMessage {
+                parent: None,
+                text: MESSAGE.into(),
+                full: None,
+            },
+            USAGE_STEP => EventKind::TurnUsage(TurnUsage {
+                duration_ms: Some(48_000),
+                tokens_in: Some(180_000),
+                tokens_out: Some(2_100),
+                cost_usd: Some(0.31),
+                model: Some("claude-opus".into()),
+                context_tokens: Some(61_000),
+                context_window: Some(200_000),
+                context_compacted: false,
+            }),
+            IDLE_STEP => EventKind::SessionStateChanged(SessionState::Idle),
+            _ if step % 2 == 0 => {
                 let call = CallId::new();
                 self.call = Some(call);
                 EventKind::ToolCall(ToolCall {
@@ -444,30 +470,18 @@ impl Agent {
                     input: None,
                 })
             }
-            3 | 5 | 7 => EventKind::ToolResult(ToolResult {
+            _ => EventKind::ToolResult(ToolResult {
                 call: self.call.take(),
                 is_error: false,
                 status: Some("exit 0".into()),
                 preview: output(n, 8),
                 lines: 24,
-                output: Some(Full::Inline(output(n, 24))),
+                output: Some(if step % 4 == 3 {
+                    Full::Blob(blob())
+                } else {
+                    Full::Inline(output(n, 24))
+                }),
             }),
-            8 => EventKind::AgentMessage {
-                parent: None,
-                text: MESSAGE.into(),
-                full: None,
-            },
-            9 => EventKind::TurnUsage(TurnUsage {
-                duration_ms: Some(48_000),
-                tokens_in: Some(180_000),
-                tokens_out: Some(2_100),
-                cost_usd: Some(0.31),
-                model: Some("claude-opus".into()),
-                context_tokens: Some(61_000),
-                context_window: Some(200_000),
-                context_compacted: false,
-            }),
-            _ => EventKind::SessionStateChanged(SessionState::Idle),
         };
         Event {
             // A message is a command's: the replica looks for it among its own.
@@ -483,6 +497,16 @@ fn shell(n: usize) -> EventKind {
         command: format!("cargo test -p crate{n} -- --nocapture 2>&1 | tail -40"),
         when: RunWhen::Always,
         by: DeviceId::new(),
+    }
+}
+
+/// An output too large for the log.
+fn blob() -> BlobRef {
+    let id = BlobId::new();
+    BlobRef {
+        id,
+        size: 20_000,
+        sha256: ContentHash::of(id.0.as_bytes()),
     }
 }
 
