@@ -1113,4 +1113,149 @@ void main() {
       ),
     ]);
   });
+
+  testWidgets('a new screen builds again only the entries it changed', (
+    tester,
+  ) async {
+    Widget built(String name) => tester.widget(
+      find.ancestor(of: find.text(name), matching: find.byType(ListTile)),
+    );
+    WorkdirScreen dir({required String first, required String progress}) =>
+        screen(
+          pane: WorkdirPaneKind.dir,
+          entries: [
+            for (final (name, path) in [('a.rs', first), ('b.rs', 'src/b.rs')])
+              WorkdirEntryRow(
+                name: name,
+                detail: '812 B',
+                opens: WorkdirPaneKind.file,
+                path: path,
+              ),
+          ],
+          downloads: [
+            WorkdirDownloadRow(
+              path: 'page.html',
+              name: 'page.html',
+              label: progress,
+              failed: false,
+              canCancel: true,
+            ),
+          ],
+        );
+    final sent = await pump(tester, dir(first: 'src/a.rs', progress: '1%'));
+    final (a, b) = (built('a.rs'), built('b.rs'));
+
+    // A download's count leaves every entry.
+    shown.add(
+      WorkdirShownWorkdir(
+        workdir: dir(first: 'src/a.rs', progress: '2%'),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('2%'), findsOneWidget);
+    expect(built('a.rs'), same(a));
+    expect(built('b.rs'), same(b));
+
+    // The same name in another directory: its tap goes there.
+    shown.add(
+      WorkdirShownWorkdir(
+        workdir: dir(first: 'lib/a.rs', progress: '2%'),
+      ),
+    );
+    await tester.pump();
+    expect(built('a.rs'), isNot(same(a)));
+    expect(built('b.rs'), same(b));
+    await tester.tap(find.byKey(const ValueKey('workdir-download-lib/a.rs')));
+    expect(sent, [const WorkdirIntentDownload(path: 'lib/a.rs')]);
+  });
+
+  testWidgets("a file's lines are built again only for another text", (
+    tester,
+  ) async {
+    Widget built(String text) => tester.widget(find.text(text));
+    WorkdirScreen file(String blobId, {String label = 'here'}) => screen(
+      pane: WorkdirPaneKind.file,
+      path: 'src/a.rs',
+      content: WorkdirContent(
+        blob: BlobFacts(
+          blobId: blobId,
+          state: BlobStateKind.available,
+          label: label,
+          canDownload: false,
+        ),
+        textBlob: blobId,
+      ),
+    );
+    const kept = WorkdirLine(kind: WorkdirLineKind.plain, text: 'fn main() {');
+    WorkdirTextShown text(String blobId, String second) => textOf(blobId, [
+      kept,
+      WorkdirLine(kind: WorkdirLineKind.plain, text: second),
+    ]);
+    await pump(tester, file('t1'), text: text('t1', 'old();'));
+    final (first, second) = (built('fn main() {'), built('old();'));
+
+    shown.add(WorkdirShownWorkdir(workdir: file('t1', label: 'moved')));
+    await tester.pump();
+    expect(find.text('moved'), findsOneWidget);
+    expect(built('fn main() {'), same(first));
+    expect(built('old();'), same(second));
+
+    texts.add(text('t2', 'new();'));
+    shown.add(WorkdirShownWorkdir(workdir: file('t2')));
+    await tester.pump();
+    expect(built('fn main() {'), same(first));
+    expect(find.text('new();'), findsOneWidget);
+    expect(find.text('old();'), findsNothing);
+  });
+
+  testWidgets('a kept line takes a new theme', (tester) async {
+    Color? colorOf(String text) =>
+        tester.widget<Text>(find.text(text)).style?.color;
+    Future<void> placeIn(Brightness brightness) => tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: brightness),
+        themeAnimationDuration: Duration.zero,
+        home: WorkdirPage(
+          channel: WorkdirChannel(
+            shown: shown.stream,
+            send: (_) {},
+            epoch: epoch,
+          ),
+          text: texts.stream,
+          link: silentLink(),
+          sessionId: 's-1',
+          onBack: () {},
+          onBackInside: (_, {required active}) {},
+          files: files,
+        ),
+      ),
+    );
+    await placeIn(Brightness.light);
+    texts.add(
+      textOf('t1', const [
+        WorkdirLine(kind: WorkdirLineKind.plain, text: 'fn main() {}'),
+      ]),
+    );
+    shown.add(
+      WorkdirShownWorkdir(
+        workdir: screen(
+          pane: WorkdirPaneKind.file,
+          content: const WorkdirContent(
+            blob: BlobFacts(
+              blobId: 't1',
+              state: BlobStateKind.available,
+              label: 'here',
+              canDownload: false,
+            ),
+            textBlob: 't1',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final light = colorOf('fn main() {}');
+    await placeIn(Brightness.dark);
+    await tester.pumpAndSettle();
+    expect(colorOf('fn main() {}'), isNot(light));
+  });
 }

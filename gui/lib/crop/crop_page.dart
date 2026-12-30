@@ -11,6 +11,7 @@ import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
+import 'package:skywave_gui/ui/kept.dart';
 
 typedef CropChannel = PageChannel<CropShown, CropIntent>;
 
@@ -313,11 +314,14 @@ class _CropPageState extends State<CropPage> {
               runSpacing: 8,
               children: [
                 for (final (i, preset) in content.presets.indexed)
-                  ActionChip(
-                    key: Key('crop-preset-$i'),
-                    label: Text(preset.label),
-                    onPressed: () =>
-                        _send(CropIntentSetKeep(keep: preset.keep)),
+                  Kept(
+                    inputs: (i, preset),
+                    build: () => ActionChip(
+                      key: Key('crop-preset-$i'),
+                      label: Text(preset.label),
+                      onPressed: () =>
+                          _send(CropIntentSetKeep(keep: preset.keep)),
+                    ),
                   ),
               ],
             ),
@@ -336,7 +340,7 @@ class _CropPageState extends State<CropPage> {
             key: const Key('crop-lines'),
             itemCount: content.lines,
             itemExtent: CropPage.lineHeight,
-            itemBuilder: (context, i) => _line(context, content, i),
+            itemBuilder: (_, i) => _line(content, i),
           ),
         ),
       ],
@@ -350,13 +354,50 @@ class _CropPageState extends State<CropPage> {
     return at >= 0 && at < window.lines.length ? window.lines[at] : null;
   }
 
-  Widget _line(BuildContext context, CropContentReady content, int i) {
-    final theme = Theme.of(context);
-    final colors = SkyColors.of(context);
+  Widget _line(CropContentReady content, int i) {
     final line = _lineOf(content.window, i);
     if (line == null) _want(i);
+    final number = '${i + 1}'.padLeft('${content.lines}'.length);
+    final isAnchor = _anchor == i;
+    return Kept(
+      inputs: (i, line, number, isAnchor),
+      build: () => _CropRow(
+        key: Key('crop-line-$i'),
+        line: line,
+        number: number,
+        isAnchor: isAnchor,
+        onTap: ({required extend}) => _tap(i, extend: extend),
+      ),
+    );
+  }
+}
+
+/// One line of the output: whether it is kept, its number and its text. A tap
+/// toggles it; a shift-tap or long press extends from the line tapped last.
+class _CropRow extends StatelessWidget {
+  const _CropRow({
+    required this.line,
+    required this.number,
+    required this.isAnchor,
+    required this.onTap,
+    super.key,
+  });
+
+  /// Null until the window that holds it is here.
+  final CropLine? line;
+
+  /// Padded to the width of the output's last.
+  final String number;
+
+  /// It is the line tapped last.
+  final bool isAnchor;
+  final void Function({required bool extend}) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = SkyColors.of(context);
     final kept = line?.kept ?? false;
-    final digits = '${content.lines}'.length;
     final mono = theme.textTheme.bodySmall?.copyWith(
       fontFamily: monoFamily,
       fontFamilyFallback: monoFallback,
@@ -366,9 +407,8 @@ class _CropPageState extends State<CropPage> {
           ? theme.colorScheme.primaryContainer.withValues(alpha: 0.5)
           : Colors.transparent,
       child: InkWell(
-        key: Key('crop-line-$i'),
-        onTap: () => _tap(i, extend: HardwareKeyboard.instance.isShiftPressed),
-        onLongPress: () => _tap(i, extend: true),
+        onTap: () => onTap(extend: HardwareKeyboard.instance.isShiftPressed),
+        onLongPress: () => onTap(extend: true),
         child: Row(
           children: [
             Padding(
@@ -380,9 +420,9 @@ class _CropPageState extends State<CropPage> {
               ),
             ),
             Text(
-              '${i + 1}'.padLeft(digits),
+              number,
               style: mono?.copyWith(
-                color: _anchor == i ? theme.colorScheme.primary : colors.muted,
+                color: isAnchor ? theme.colorScheme.primary : colors.muted,
               ),
             ),
             const SizedBox(width: 12),

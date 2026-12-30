@@ -318,6 +318,38 @@ void main() {
     });
   });
 
+  testWidgets('new storage builds again only the rows it changed', (
+    tester,
+  ) async {
+    Widget built(String label) => tester.widget(
+      find.ancestor(of: find.text(label), matching: find.byType(ListTile)),
+    );
+    StorageShownStorage two({required String blobId}) => StorageShownStorage(
+      grouping: StorageGroupingView.blobs,
+      rows: [
+        for (final (label, id) in [('changes', blobId), ('stays', 'b2')])
+          StorageRowView(
+            label: label,
+            detail: 'tool output · event 7',
+            size: '4.0 KiB',
+            target: BlobTargetView(blobId: id, title: label, canCrop: true),
+          ),
+      ],
+    );
+    await pump(tester, two(blobId: 'b1'));
+    final (changes, stays) = (built('changes'), built('stays'));
+
+    shown.add(two(blobId: 'b3'));
+    await tester.pump();
+    expect(built('changes'), isNot(same(changes)));
+    expect(built('stays'), same(stays));
+
+    // The changed row's menu is on its new blob.
+    await tap(tester, 'blob-menu-b3');
+    await tap(tester, 'blob-crop');
+    expect(cropped.single.blobId, 'b3');
+  });
+
   testWidgets('a tap opens a session only where Rust says it opens', (
     tester,
   ) async {
