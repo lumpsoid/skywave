@@ -7857,12 +7857,11 @@ fn shift_d_confirms_and_removes_row() {
     h.key(KeyCode::Char('D'));
     assert_eq!(
         h.key(KeyCode::Char('y')),
-        Some(Action::DeleteSessionLocally { session_id: a })
+        Some(Action::DeleteSessionsLocally {
+            session_ids: vec![a]
+        })
     );
-    assert_eq!(
-        h.drain_requests(),
-        vec![Request::BlobsPurged(Vec::new()).into()]
-    );
+    assert_eq!(h.drain_requests(), vec![OwnerRequest::PurgeDeleted.into()]);
     let screen = h.screen();
     assert!(!screen.contains("/srv/a"), "{screen}");
     assert_contains(&screen, "Archived (1) · 0 active");

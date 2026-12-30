@@ -140,7 +140,8 @@ pub(crate) fn sync_reports(
 /// it is there. It holds the queue weakly, as the worker holds the core: a
 /// strong sender would keep the queue open, and [`WorkerThread::stop`]
 /// waiting, for ever. What is asked after that is dropped: the outbox keeps
-/// its commands, and a storage read is asked again when the page opens.
+/// its commands, a storage read is asked again when the page opens, and the
+/// purge of removed sessions goes on at the next start.
 pub(crate) fn owner_requests(
     queue: &UnboundedSender<Request>,
 ) -> impl Fn(OwnerRequest) + Send + Sync + 'static {

@@ -432,15 +432,16 @@ pub enum Action {
         session_id: SessionId,
         effort: Effort,
     },
-    /// Delete an archived session from this device only, to free space and
-    /// drop its content here; it stays on the server and other devices.
-    /// Its events, summary, blobs (files too), draft and read mark go, and
-    /// it never comes back: later events for it are skipped, approvals in
-    /// it do not alert here. A no-op unless the session's row is
-    /// [`deletable`](crate::SessionRow::deletable). If it is open, its list
-    /// shows instead.
-    DeleteSessionLocally {
-        session_id: SessionId,
+    /// Delete archived sessions from this device only, all or none, to free
+    /// space and drop their content here; they stay on the server and other
+    /// devices. They are gone at once, with their drafts and read marks, and
+    /// their events and blobs (files too) are deleted after, a step at a time
+    /// ([`Core::purge_step`](crate::Core::purge_step)). They never come back:
+    /// later events for them are skipped, approvals in them do not alert here.
+    /// One whose row is not [`deletable`](crate::SessionRow::deletable) is left
+    /// out. If one is open, its list shows instead.
+    DeleteSessionsLocally {
+        session_ids: Vec<SessionId>,
     },
     /// Delete the session on the server and every device
     /// ([`CommandKind::DeleteSession`](skywave_proto::CommandKind::DeleteSession)):

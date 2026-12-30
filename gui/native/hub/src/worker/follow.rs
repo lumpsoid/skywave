@@ -692,9 +692,9 @@ fn synced(report: &SyncReport) -> Followers {
 fn owned(request: OwnerRequest) -> Followers {
     match request {
         OwnerRequest::OutboxChanged => replica_wide(),
-        OwnerRequest::DeviceStorage { .. } | OwnerRequest::ReclaimDeviceStorage { .. } => {
-            Followers::default()
-        }
+        OwnerRequest::DeviceStorage { .. }
+        | OwnerRequest::ReclaimDeviceStorage { .. }
+        | OwnerRequest::PurgeDeleted => Followers::default(),
     }
 }
 

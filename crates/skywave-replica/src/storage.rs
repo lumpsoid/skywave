@@ -181,6 +181,19 @@ impl Storage {
         self.device_status = DeviceStatus::ReclaimFailed(error);
     }
 
+    /// What this device keeps changed under its report: a scan under way
+    /// starts over for the request it answers (a reclaim's too), else the
+    /// report is asked again, the one shown kept until the answer.
+    pub fn device_changed(&mut self) -> Option<OwnerRequest> {
+        match &mut self.device_waiting {
+            Some((_, scan)) => {
+                *scan = DeviceScan::default();
+                None
+            }
+            None => Some(self.ask_device()),
+        }
+    }
+
     /// The scan that answers device request `req`, to take its next step
     /// ([`Store::device_scan_step`](crate::Store::device_scan_step)); `None`
     /// for a stale one.
@@ -370,6 +383,59 @@ mod tests {
         assert_eq!(storage.shown().2, None);
         storage.device_read(second, Ok(device(2)));
         assert_eq!(storage.shown().2, Some(device(2)));
+    }
+
+    #[test]
+    fn a_change_under_the_device_report_reads_it_again() {
+        let mut storage = Storage::default();
+        let first = device_req(storage.open(true));
+        storage.device_read(first, Ok(device(1)));
+        let again = device_req(
+            storage
+                .device_changed()
+                .map(Ask::from)
+                .into_iter()
+                .collect(),
+        );
+        assert_ne!(again, first);
+        assert_eq!(storage.device_status(), &DeviceStatus::Reading);
+        assert_eq!(storage.shown().2, Some(device(1)), "kept until the answer");
+        storage.device_read(again, Ok(device(2)));
+        assert_eq!(storage.shown().2, Some(device(2)));
+    }
+
+    /// Its steps are already queued, so it is not asked again.
+    #[test]
+    fn a_change_under_a_scan_starts_it_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::Store::open_in_memory().unwrap();
+        let mut storage = Storage::default();
+        let read = device_req(storage.open(true));
+        assert_a_change_starts_the_scan_over(&mut storage, read, &store, dir.path());
+        assert_eq!(storage.device_status(), &DeviceStatus::Reading);
+
+        // A reclaim's scan too, and the reclaim is still what is answered.
+        storage.device_read(read, Ok(device(1)));
+        let reclaim = device_reclaim_req(storage.reclaim_device());
+        assert_a_change_starts_the_scan_over(&mut storage, reclaim, &store, dir.path());
+        assert_eq!(storage.device_status(), &DeviceStatus::Reclaiming);
+        storage.device_read(reclaim, Ok(device(2)));
+        assert_eq!(storage.shown().2, Some(device(2)));
+        assert_eq!(storage.device_status(), &DeviceStatus::Ready);
+    }
+
+    fn assert_a_change_starts_the_scan_over(
+        storage: &mut Storage,
+        req: u64,
+        store: &crate::Store,
+        dir: &std::path::Path,
+    ) {
+        let scan = storage.device_scan(req).unwrap();
+        let step = store.device_scan_step(dir, scan).unwrap();
+        assert_eq!(step, crate::DeviceScanStep::More);
+        assert_ne!(scan, &DeviceScan::default(), "it is under way");
+        assert_eq!(storage.device_changed(), None);
+        assert_eq!(storage.device_scan(req), Some(&mut DeviceScan::default()));
     }
 
     #[test]

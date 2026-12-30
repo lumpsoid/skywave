@@ -329,6 +329,34 @@ pub enum Reclaim {
     Done,
 }
 
+/// How many events of hidden sessions one [`Store::purge_step`] deletes. A
+/// session that ran beside others has its events all over the log, and just
+/// after a start each is read from the disk: 100 take a phone up to 170 ms.
+const PURGE_STEP_EVENTS: usize = 100;
+
+/// Whether hidden sessions' events are left after a [`Store::purge_step`].
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purge {
+    /// Some may be: take another step.
+    More,
+    /// None is.
+    Done,
+}
+
+/// Result of a [`Store::purge_step`].
+#[cfg_attr(
+    not(any(test, feature = "fakes")),
+    expect(unreachable_pub, reason = "public to the tests above through `fakes`")
+)]
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Purged {
+    /// The blobs the deleted events named, whose files the caller removes.
+    pub blobs: Vec<BlobId>,
+    pub left: Purge,
+}
+
 /// Result of a [`Store::put_workdir`] that wrote.
 #[cfg_attr(
     not(feature = "fakes"),
@@ -372,9 +400,10 @@ pub struct Applied {
     /// at the seq of their event, in log order.
     pub settled: Vec<(CommandId, Seq)>,
     /// Sessions whose server tombstone (`EventKind::SessionDeleted`) arrived
-    /// in this batch, dropped as a local delete drops them, with the blobs
-    /// whose files the caller removes.
-    pub dropped: Vec<(SessionId, Vec<BlobId>)>,
+    /// in this batch, hidden as a local delete hides them.
+    pub dropped: Vec<SessionId>,
+    /// The workdir blobs that went with them, whose files the caller removes.
+    pub dropped_blobs: Vec<BlobId>,
 }
 
 /// Everything the replica holds except the events themselves, as read on
@@ -412,7 +441,7 @@ pub struct Snapshot {
     /// ([`Store::set_composer_mode`]).
     pub composer_modes: HashMap<SessionId, ComposerMode>,
     pub read_marks: HashMap<SessionId, ReadMark>,
-    /// Sessions deleted from this device ([`Store::delete_session_locally`]).
+    /// Sessions deleted from this device ([`Store::hide_sessions`]).
     pub deleted: HashSet<SessionId>,
     /// Pending approvals this device alerted on or judged no news
     /// ([`Store::mark_alerted`]).
@@ -738,11 +767,12 @@ impl Store {
     /// is the cursor's alone and events are read per session, so the holes
     /// they leave between stored events are harmless.
     ///
-    /// A `SessionDeleted` tombstone drops its session as
-    /// [`delete_session_locally`](Store::delete_session_locally) does, in
-    /// this transaction and after the batch's own events of it are written.
-    /// The session's later events in the batch are skipped, as those of a
-    /// deleted one are; its blobs are reported in [`Applied::dropped`].
+    /// A `SessionDeleted` tombstone hides its session as
+    /// [`hide_sessions`](Store::hide_sessions) does, in this transaction and
+    /// after the batch's own events of it are written, which
+    /// [`purge_step`](Store::purge_step) then deletes with the rest. The
+    /// session's later events in the batch are skipped, as those of a deleted
+    /// one are, and no blob of it is in [`Applied::blobs`].
     pub fn apply_batch(
         &mut self,
         batch: &EventBatch,
@@ -766,9 +796,10 @@ impl Store {
         let mut touched: BTreeMap<SessionId, SessionSummary> = BTreeMap::new();
         let mut new_cursor = cursor;
         let mut new_events = 0;
-        let mut blobs = Vec::new();
+        // Each with its session: one the batch deletes takes them along.
+        let mut blobs: Vec<(SessionId, BlobId)> = Vec::new();
         let mut purged = Vec::new();
-        let mut local_crops: Vec<PendingCrop> = Vec::new();
+        let mut local_crops: Vec<(SessionId, PendingCrop)> = Vec::new();
         let mut settled = Vec::new();
         for (seq, event) in batch.iter().filter(|(seq, _)| *seq > cursor) {
             new_cursor = seq;
@@ -844,17 +875,17 @@ impl Store {
                 let held = into.is_some() && blob_held(&tx, blob)?;
                 put_fate(&tx, seq, blob, &fate)?;
                 if let (true, Some(into)) = (held, into) {
-                    local_crops.push(PendingCrop { into, from: blob });
+                    local_crops.push((event.session_id, PendingCrop { into, from: blob }));
                 } else {
                     for gone in purge_blob(&tx, blob)? {
-                        blobs.retain(|id| *id != gone);
+                        blobs.retain(|(_, id)| *id != gone);
                         purged.push(gone);
                     }
                 }
             }
             for blob in blob_refs(&event.kind) {
                 if register_blob(&tx, blob)? {
-                    blobs.push(blob.id);
+                    blobs.push((event.session_id, blob.id));
                 }
             }
             if let Some(turn) = TurnRecord::of(seq, event) {
@@ -889,13 +920,13 @@ impl Store {
                 ],
             )?;
         }
-        // After the summaries are written: dropping removes the rows just
+        // After the summaries are written: hiding removes the rows just
         // written for a tombstoned session.
-        let mut dropped = Vec::new();
-        for id in tombstoned {
-            let blobs = drop_session_in(&tx, id, now)?;
-            dropped.push((id, blobs));
-        }
+        let dropped_blobs = if tombstoned.is_empty() {
+            Vec::new()
+        } else {
+            hide_in(&tx, &tombstoned, now)?
+        };
         if new_cursor != cursor {
             tx.execute(
                 &format!("UPDATE {CURSOR} SET {SEQ} = ?1 WHERE {ID} = 0"),
@@ -904,12 +935,22 @@ impl Store {
         }
         tx.commit()?;
         // A later event of the batch may have purged a crop's `into`, and
-        // with it the crop's blob; a dropped session takes its blobs too.
-        let gone = |id: &BlobId| {
-            purged.contains(id) || dropped.iter().any(|(_, blobs)| blobs.contains(id))
+        // with it the crop's blob; a dropped session's are about to go too.
+        let kept = |session: SessionId, id: BlobId| {
+            !purged.contains(&id) && !tombstoned.contains(&session)
         };
-        local_crops.retain(|crop| !gone(&crop.into) && !gone(&crop.from));
-        blobs.retain(|id| !gone(id) && !local_crops.iter().any(|crop| crop.into == *id));
+        let local_crops: Vec<PendingCrop> = local_crops
+            .into_iter()
+            .filter(|(session, crop)| kept(*session, crop.into) && kept(*session, crop.from))
+            .map(|(_, crop)| crop)
+            .collect();
+        let blobs = blobs
+            .into_iter()
+            .filter(|(session, id)| {
+                kept(*session, *id) && !local_crops.iter().any(|crop| crop.into == *id)
+            })
+            .map(|(_, id)| id)
+            .collect();
         Ok(Applied {
             cursor: new_cursor,
             new_events,
@@ -918,7 +959,8 @@ impl Store {
             purged,
             local_crops,
             settled,
-            dropped,
+            dropped: tombstoned,
+            dropped_blobs,
         })
     }
 
@@ -938,28 +980,91 @@ impl Store {
         read_session(&self.db.lock(), id)
     }
 
-    /// Deletes a session from this device only, in one transaction: its
-    /// events, summary, blob rows, draft and the draft's images (the image
-    /// files stay), read mark and alerted approvals,
-    /// its stored workdir answers, and the answered
-    /// commands naming it. A tombstone keeps it out of the replica for good
+    /// Hides sessions deleted from this device, all or none, in one short
+    /// transaction: their summaries, shell commands, drafts and the drafts'
+    /// images (the image files stay), read marks, alerted approvals,
+    /// stored workdir answers and the commands naming them go, and a tombstone
+    /// each keeps them out of the replica for good
     /// ([`apply_batch`](Store::apply_batch), [`put_workdir`](Store::put_workdir)).
-    /// Returns the blobs its events referenced and the workdir blobs no
-    /// other session's answer still names, whose files the caller removes.
-    /// Whether the session may go (archived, nothing pending) is the
-    /// caller's rule. An event that no longer decodes does not hold the
-    /// session back: it is logged and deleted with the rest, and a blob
-    /// only it named keeps its row until a reset.
-    pub fn delete_session_locally(
+    /// Their events, and the turns, blobs and fates of those, are left to
+    /// [`purge_step`](Store::purge_step); no read gives them meanwhile
+    /// ([`session_events`](Store::session_events), [`turns`](Store::turns)).
+    /// Returns the workdir blobs no other session's answer still names, whose
+    /// files the caller removes. Whether a session may go (archived, nothing
+    /// pending) is the caller's rule.
+    pub fn hide_sessions(
         &mut self,
-        id: SessionId,
+        sessions: &[SessionId],
         now: DateTime<Utc>,
     ) -> Result<Vec<BlobId>, StoreError> {
         let mut conn = self.db.lock();
         let tx = conn.transaction()?;
-        let blobs = drop_session_in(&tx, id, now)?;
+        let blobs = hide_in(&tx, sessions, now)?;
         tx.commit()?;
         Ok(blobs)
+    }
+
+    /// Deletes at most [`PURGE_STEP_EVENTS`] events of hidden sessions
+    /// ([`hide_sessions`](Store::hide_sessions)), with their turns and the rows
+    /// and fates of the blobs they name, in one transaction, so nobody waits long for the
+    /// connection. Call it until it answers [`Purge::Done`]. A tombstone whose
+    /// session still has events is all that says a purge is unfinished, so one
+    /// cut off by a crash goes on whenever this is called next. An event that no
+    /// longer decodes does not hold it back: it is logged and deleted with the
+    /// rest, and a blob only it named keeps its row until a reset.
+    pub fn purge_step(&mut self) -> Result<Purged, StoreError> {
+        let mut conn = self.db.lock();
+        let tx = conn.transaction()?;
+        let mut seqs: Vec<i64> = Vec::new();
+        let mut blobs = Vec::new();
+        {
+            // `CROSS JOIN` keeps the tombstones outside: the index finds each
+            // one's events, where the other way round reads the whole log.
+            let mut stmt = tx.prepare(&format!(
+                "SELECT e.{SEQ}, e.{EVENT} FROM {DELETED_SESSIONS} d
+                 CROSS JOIN {EVENTS} e ON e.{SESSION_ID} = d.{SESSION_ID}
+                 LIMIT {PURGE_STEP_EVENTS}"
+            ))?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let seq = row.get(0)?;
+                seqs.push(seq);
+                // The blobs table has no session column: the events say which.
+                match json_col::<Event>(row, 1) {
+                    Ok(event) => blobs.extend(blob_refs(&event.kind).map(|blob| blob.id)),
+                    Err(error) => {
+                        tracing::warn!(seq, %error, "deleting an event that does not decode");
+                    }
+                }
+            }
+        }
+        blobs.sort();
+        blobs.dedup();
+        {
+            let mut row = tx.prepare(&format!("DELETE FROM {BLOBS} WHERE {ID} = ?1"))?;
+            // The fates of its blobs: its events named every one, a crop's
+            // `into` included.
+            let mut fate = tx.prepare(&format!("DELETE FROM {BLOB_FATES} WHERE {BLOB_ID} = ?1"))?;
+            for blob in &blobs {
+                let id = blob.0.to_string();
+                row.execute([&id])?;
+                fate.execute([&id])?;
+            }
+            // A turn's usage is kept under its event's place in the log.
+            let mut turn = tx.prepare(&format!("DELETE FROM {TURNS} WHERE {SEQ} = ?1"))?;
+            let mut event = tx.prepare(&format!("DELETE FROM {EVENTS} WHERE {SEQ} = ?1"))?;
+            for seq in &seqs {
+                turn.execute([seq])?;
+                event.execute([seq])?;
+            }
+        }
+        tx.commit()?;
+        let left = if seqs.len() < PURGE_STEP_EVENTS {
+            Purge::Done
+        } else {
+            Purge::More
+        };
+        Ok(Purged { blobs, left })
     }
 
     /// Makes the replica a fresh one for another server, in one
@@ -1023,9 +1128,13 @@ impl Store {
         Ok(Reclaim::Done)
     }
 
-    /// Every stored turn's usage, in log order.
+    /// Every stored turn's usage, in log order; none of a session deleted from
+    /// this device, whose turns may still be there
+    /// ([`purge_step`](Store::purge_step)).
     pub fn turns(&self) -> Result<Vec<TurnRecord>, StoreError> {
         let conn = self.db.lock();
+        // Read once: a lookup in SQL for every turn is work each start does.
+        let deleted = read_deleted(&conn)?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {SEQ}, {SESSION_ID}, {AT}, {USAGE} FROM {TURNS} ORDER BY {SEQ}"
         ))?;
@@ -1037,14 +1146,19 @@ impl Store {
                 usage: json_col(row, 3)?,
             })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut turns = rows.collect::<Result<Vec<_>, _>>()?;
+        turns.retain(|turn| !deleted.contains(&turn.session_id));
+        Ok(turns)
     }
 
-    /// The session's events in log order.
+    /// The session's events in log order; none of one deleted from this device,
+    /// whose events may still be there ([`purge_step`](Store::purge_step)).
     pub fn session_events(&self, id: SessionId) -> Result<Vec<(Seq, Event)>, StoreError> {
         let conn = self.db.lock();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {SEQ}, {EVENT} FROM {EVENTS} WHERE {SESSION_ID} = ?1 ORDER BY {SEQ}"
+            "SELECT {SEQ}, {EVENT} FROM {EVENTS} WHERE {SESSION_ID} = ?1
+             AND NOT EXISTS (SELECT 1 FROM {DELETED_SESSIONS} WHERE {SESSION_ID} = ?1)
+             ORDER BY {SEQ}"
         ))?;
         let rows = stmt.query_map([id.0.to_string()], |row| {
             Ok((seq_col(row, 0)?, json_col(row, 1)?))
@@ -1570,7 +1684,7 @@ impl Store {
     /// `ChangesResult::Failed`) is the caller's rule. Writes nothing and
     /// returns `None` when `ask`'s session is not in the replica: no
     /// summary, or deleted from this device (an answer that was in flight
-    /// across [`delete_session_locally`](Store::delete_session_locally) or
+    /// across [`hide_sessions`](Store::hide_sessions) or
     /// [`reset_for_server`](Store::reset_for_server)).
     ///
     /// The registered blobs are not event blobs: they must not go through
@@ -2864,115 +2978,67 @@ fn opt_time_col(row: &Row<'_>, idx: usize) -> rusqlite::Result<Option<DateTime<U
     .transpose()
 }
 
-/// The cleanup of a dropped session, in the caller's transaction: its rows
-/// go and it is recorded as deleted. Returns the blobs whose files the
-/// caller removes. Shared by a local delete and a synced tombstone.
-fn drop_session_in(
+/// Hides `sessions` in the caller's transaction ([`Store::hide_sessions`]).
+/// Returns the workdir blobs whose files the caller removes. Shared by a local
+/// delete and a synced tombstone.
+fn hide_in(
     tx: &Transaction<'_>,
-    id: SessionId,
+    sessions: &[SessionId],
     now: DateTime<Utc>,
 ) -> Result<Vec<BlobId>, StoreError> {
-    let session = id.0.to_string();
-    // The blobs table has no session column: the events say which.
-    let mut blobs = Vec::new();
-    {
-        let mut stmt = tx.prepare(&format!(
-            "SELECT {SEQ}, {EVENT} FROM {EVENTS} WHERE {SESSION_ID} = ?1"
-        ))?;
-        let mut rows = stmt.query([&session])?;
-        while let Some(row) = rows.next()? {
-            match json_col::<Event>(row, 1) {
-                Ok(event) => blobs.extend(blob_refs(&event.kind).map(|blob| blob.id)),
-                Err(error) => {
-                    let seq: i64 = row.get(0)?;
-                    tracing::warn!(seq, %error, "deleting an event that does not decode");
-                }
-            }
-        }
-    }
-    for blob in &blobs {
-        tx.execute(
-            &format!("DELETE FROM {BLOBS} WHERE {ID} = ?1"),
-            [blob.0.to_string()],
-        )?;
-        // The fates of its blobs: its events named every one, a crop's
-        // `into` included.
-        tx.execute(
-            &format!("DELETE FROM {BLOB_FATES} WHERE {BLOB_ID} = ?1"),
-            [blob.0.to_string()],
-        )?;
-    }
-    // Its workdir answers' blobs go only if no other session's names them.
+    // One statement a table, however many go: the outbox and the shell commands
+    // have no index by session, so each is read whole. The turns have none
+    // either and are the slowest to read from the disk: they are left to the
+    // purge, which finds each by its event.
+    let ids: Vec<String> = sessions.iter().map(|id| id.0.to_string()).collect();
+    let ids = to_json(&ids)?;
+    let gone = "(SELECT value FROM json_each(?1))";
+    // Their workdir answers' blobs go only if no other session's names them.
     let workdir_blobs = {
         let mut stmt = tx.prepare(&format!(
-            "SELECT DISTINCT {BLOB_ID} FROM {WORKDIR_BLOB_REFS} WHERE {SESSION_ID} = ?1"
+            "SELECT DISTINCT {BLOB_ID} FROM {WORKDIR_BLOB_REFS} WHERE {SESSION_ID} IN {gone}"
         ))?;
-        let rows = stmt.query_map([&session], |row| Ok(BlobId(uuid_col(row, 0)?)))?;
+        let rows = stmt.query_map([&ids], |row| Ok(BlobId(uuid_col(row, 0)?)))?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
-    tx.execute(
-        &format!("DELETE FROM {WORKDIR_BLOB_REFS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {WORKDIR_SNAPSHOTS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    blobs.extend(purge_workdir_blobs(tx, &workdir_blobs)?);
+    for table in [
+        WORKDIR_BLOB_REFS,
+        WORKDIR_SNAPSHOTS,
+        SHELL_COMMANDS,
+        DRAFTS,
+        DRAFT_ATTACHMENTS,
+        DRAFT_FILES,
+        COMPOSER_MODES,
+        READ_MARKS,
+        ALERTED_APPROVALS,
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE {SESSION_ID} IN {gone}"),
+            [&ids],
+        )?;
+    }
+    let mut blobs = purge_workdir_blobs(tx, &workdir_blobs)?;
     blobs.sort();
-    blobs.dedup();
     tx.execute(
-        &format!("DELETE FROM {EVENTS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {TURNS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {SHELL_COMMANDS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {SESSIONS} WHERE {ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {DRAFTS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {DRAFT_ATTACHMENTS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {DRAFT_FILES} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {COMPOSER_MODES} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {READ_MARKS} WHERE {SESSION_ID} = ?1"),
-        [&session],
-    )?;
-    tx.execute(
-        &format!("DELETE FROM {ALERTED_APPROVALS} WHERE {SESSION_ID} = ?1"),
-        [&session],
+        &format!("DELETE FROM {SESSIONS} WHERE {ID} IN {gone}"),
+        [&ids],
     )?;
     // Unanswered ones too: a command sent after the tombstone is refused
     // as an unknown session, and would otherwise stay queued forever.
     tx.execute(
-        &format!("DELETE FROM {OUTBOX} WHERE json_extract({COMMAND}, '$.kind.session_id') = ?1"),
-        [&session],
+        &format!(
+            "DELETE FROM {OUTBOX} WHERE json_extract({COMMAND}, '$.kind.session_id') IN {gone}"
+        ),
+        [&ids],
     )?;
+    // `WHERE true`: SQLite would read `ON` as a join's.
     tx.execute(
         &format!(
-            "INSERT INTO {DELETED_SESSIONS} ({SESSION_ID}, {AT}) VALUES (?1, ?2)
-         ON CONFLICT ({SESSION_ID}) DO NOTHING"
+            "INSERT INTO {DELETED_SESSIONS} ({SESSION_ID}, {AT})
+             SELECT value, ?2 FROM json_each(?1) WHERE true
+             ON CONFLICT ({SESSION_ID}) DO NOTHING"
         ),
-        params![session, now.to_rfc3339()],
+        params![ids, now.to_rfc3339()],
     )?;
     Ok(blobs)
 }

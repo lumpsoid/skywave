@@ -130,7 +130,9 @@ pub use skywave_proto::{
 pub use storage::Storage;
 #[cfg(feature = "fakes")]
 pub use store::{Applied, LogCheck, Store};
-pub use store::{DB_FILE, Db, DeviceScan, DeviceScanStep, Reclaim, SCHEMA_VERSION, StoreError};
+pub use store::{
+    DB_FILE, Db, DeviceScan, DeviceScanStep, Purge, Reclaim, SCHEMA_VERSION, StoreError,
+};
 pub use sync_inbox::SyncInbox;
 pub use sync_messages::{
     BlobAnswer, BlobAsk, ConnectionId, LinkOrder, LinkReport, OpenedBlob, PageAnswer, SendOutcome,

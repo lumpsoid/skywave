@@ -26,9 +26,10 @@ use crate::model::{
 use crate::pairing::PairUri;
 use crate::seam::{Ask, EngineStart, LinkServer, OwnerRequest, Request, Seam};
 use crate::session_search::{SearchStep, SessionSearch};
+use crate::shell_history::SHELL_HISTORY_MAX;
 use crate::state_machine::{Effect, Model, Paired};
 use crate::storage::Storage;
-use crate::store::{Db, DeviceScan, DeviceScanStep, Reclaim, Store, StoreError};
+use crate::store::{Db, DeviceScan, DeviceScanStep, Purge, Reclaim, Store, StoreError};
 use crate::view::{
     AppScreenView, ApprovalsView, BlobId, BlobPending, BlobState, Completion, ConversationPicker,
     ListKind, PairingView, Screen, Seq, SessionAskView, SessionComposerView, SessionContextsView,
@@ -134,6 +135,10 @@ pub(crate) struct State {
     leases: HashMap<BlobId, u64>,
     /// The last lease handed out; never reused in this process.
     last_lease: u64,
+    /// Whether a purge step is asked for and not taken yet: there is one at a
+    /// time, however many sessions are deleted meanwhile, so the owner gets to
+    /// the rest of its queue between two steps.
+    purging: bool,
     /// Every change counted, and whose views each moved:
     /// [`Core::change_count`], [`Core::session_touched_since`].
     pub(crate) changes: Changes,
@@ -166,6 +171,14 @@ impl Core {
         let shared = Shared::open(data_dir, sinks)?;
         let core = Core { shared };
         let start = core.seam().engine_start();
+        // For a purge the last run left unfinished. Whether there is one is the
+        // first step's to find: looking here would hold the start up.
+        core.shared
+            .update_touching::<(), Infallible>(|state, asks| {
+                state.ask_purge(asks);
+                Ok(((), Touched::Nothing))
+            })
+            .unwrap_or_else(|never| match never {});
         Ok((core, start))
     }
 
@@ -596,13 +609,22 @@ impl Core {
     /// ([`SessionSearch`]). It holds the state only while a session's
     /// timeline is built: matching and reading its downloaded outputs happen
     /// outside the lock. A session that can't be read is
-    /// skipped with a warning, so a search can't fail.
+    /// skipped with a warning, so a search can't fail. A session deleted from
+    /// this device since the search began is not in what it found.
     pub fn search_step(&self, search: &mut SessionSearch) -> SearchStep {
-        search.step(|session| {
+        let step = search.step(|session| {
             let state = lock(&self.shared.state);
             let events = state.store.session_events(session)?;
             Ok(state.model.search_timeline(session, &events))
-        })
+        });
+        match step {
+            SearchStep::More => SearchStep::More,
+            SearchStep::Done(mut found) => {
+                let state = lock(&self.shared.state);
+                found.hits.retain(|hit| !state.model.deleted(hit.session));
+                SearchStep::Done(found)
+            }
+        }
     }
 
     /// Takes one step of `scan`, this device's storage report
@@ -625,6 +647,33 @@ impl Core {
         };
         self.shared.ask(next.into());
         Ok(())
+    }
+
+    /// Deletes a few of the events that sessions deleted from this device left,
+    /// with their blobs, rows and files ([`Store::purge_step`]), then asks the
+    /// owner for the next step until none is left. The next step is queued on
+    /// the owner, so what else it has to do goes in between. No view shows a
+    /// deleted session, so only the last step counts as a change; it also has
+    /// the open storage screen read this device again. A step that fails ends
+    /// the purge until the next delete or start.
+    pub fn purge_step(&self) -> Result<Purge, StoreError> {
+        self.shared.update_touching(|state, asks| {
+            state.purging = false;
+            let purged = state.store.purge_step()?;
+            state.model.fates_purged(&purged.blobs);
+            state.blobs_left(&purged.blobs, &self.shared.data_dir, asks);
+            let touched = match purged.left {
+                Purge::More => {
+                    state.ask_purge(asks);
+                    Touched::Nothing
+                }
+                Purge::Done => {
+                    asks.extend(state.model.purge_ended());
+                    Touched::Everything
+                }
+            };
+            Ok((purged.left, touched))
+        })
     }
 
     /// Closes the store, so the same data dir can be opened again at once,
@@ -696,6 +745,7 @@ impl Shared {
                 server_epoch: 0,
                 leases: HashMap::new(),
                 last_lease: 0,
+                purging: false,
                 changes: Changes::default(),
             }),
             requests: sinks.requests,
@@ -781,6 +831,52 @@ impl State {
     pub(crate) fn blobs_purged(&mut self, ids: &[BlobId]) {
         for id in ids {
             self.leases.remove(id);
+        }
+    }
+
+    /// The store hid `ids` ([`Store::hide_sessions`]), and `blobs` went with
+    /// them: the model lets the sessions go, and the purge of what they left
+    /// is asked for.
+    pub(crate) fn sessions_hidden(
+        &mut self,
+        ids: &[SessionId],
+        blobs: &[BlobId],
+        data_dir: &Path,
+        asks: &mut Asks,
+    ) {
+        self.model.sessions_deleted(ids);
+        // The model doesn't know which session ran a command. The sessions are
+        // gone either way; a failed read leaves the old list until a restart.
+        match self.store.shell_history(SHELL_HISTORY_MAX) {
+            Ok(commands) => self.model.shell_history_read(commands),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the shell history after a delete");
+            }
+        }
+        self.blobs_left(blobs, data_dir, asks);
+        self.ask_purge(asks);
+    }
+
+    /// These blobs' rows went: their leases and records go, and their files,
+    /// and the engine is told. A download still writing one finds its blob
+    /// unknown and removes it too.
+    pub(crate) fn blobs_left(&mut self, blobs: &[BlobId], data_dir: &Path, asks: &mut Asks) {
+        if blobs.is_empty() {
+            return;
+        }
+        self.blobs_purged(blobs);
+        self.model.blobs_purged(blobs);
+        for blob in blobs {
+            remove_blob_files(data_dir, *blob);
+        }
+        asks.push(Request::BlobsPurged(blobs.to_vec()));
+    }
+
+    /// Asks the owner for a purge step ([`Core::purge_step`]) unless one is
+    /// asked for already.
+    pub(crate) fn ask_purge(&mut self, asks: &mut Asks) {
+        if !std::mem::replace(&mut self.purging, true) {
+            asks.push(OwnerRequest::PurgeDeleted);
         }
     }
 
@@ -939,20 +1035,10 @@ impl State {
                     .store
                     .session_events(id)
                     .map(|events| self.model.approvals_loaded(id, events)),
-                // The files go once the rows are gone; a download still
-                // writing one finds its blob unknown and removes it too.
-                Effect::DeleteLocally(id) => {
-                    self.store
-                        .delete_session_locally(id, Utc::now())
-                        .map(|blobs| {
-                            self.model.session_deleted(id, &blobs);
-                            self.blobs_purged(&blobs);
-                            for blob in &blobs {
-                                remove_blob_files(data_dir, *blob);
-                            }
-                            requests.push(Request::BlobsPurged(blobs));
-                        })
-                }
+                Effect::DeleteLocally(ids) => self
+                    .store
+                    .hide_sessions(&ids, Utc::now())
+                    .map(|blobs| self.sessions_hidden(&ids, &blobs, data_dir, requests)),
                 Effect::ResetReplica => self.store.reset_for_lost_history().and_then(|blobs| {
                     // The link is stopped, but a handle bound to the old
                     // replica must not write into the new. What the
@@ -1256,7 +1342,7 @@ mod tests {
 
         // A withdrawal the store refuses: no such command.
         let effects = vec![
-            Effect::DeleteLocally(id),
+            Effect::DeleteLocally(vec![id]),
             Effect::Owner(OwnerRequest::OutboxChanged),
             Effect::Withdraw {
                 id: CommandId::new(),
@@ -1274,13 +1360,16 @@ mod tests {
             matches!(err, CoreError::Store(StoreError::NotWithdrawable(_))),
             "{err}"
         );
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), []);
+        assert_eq!(
+            owner.try_iter().collect::<Vec<_>>(),
+            [OwnerRequest::PurgeDeleted, OwnerRequest::OutboxChanged]
+        );
+        // What the committed delete asked for finishes it.
+        assert_eq!(core.purge_step().unwrap(), Purge::Done);
         assert_eq!(
             requests.try_iter().collect::<Vec<_>>(),
             [Request::BlobsPurged(vec![blob])]
-        );
-        assert_eq!(
-            owner.try_iter().collect::<Vec<_>>(),
-            [OwnerRequest::OutboxChanged]
         );
         assert!(!file.exists(), "its file is gone");
         assert!(seam.blob(blob).unwrap().is_none());

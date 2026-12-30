@@ -1009,7 +1009,7 @@ mod tests {
     use super::*;
     use skywave_replica::LinkEndpoints;
     use skywave_replica::PairedCredentials;
-    use skywave_replica::{Action, Backoff, Core, CoreError, Request, Seam, SyncInbox};
+    use skywave_replica::{Action, Backoff, Core, CoreError, Purge, Request, Seam, SyncInbox};
     use skywave_replica::{BlobBody, BlobDownload, BoxFuture};
     use skywave_replica::{BlobState, DeviceId, Entry, FullView, Pause, Screen, TimelineItem};
 
@@ -2158,8 +2158,11 @@ mod tests {
         // The session is deleted here while the server starts sending.
         let (mut core, session_id) = (f.core.clone(), f.session_id);
         *f.server.on_blob.lock().unwrap() = Some(Box::new(move || {
-            core.dispatch(Action::DeleteSessionLocally { session_id })
-                .unwrap();
+            core.dispatch(Action::DeleteSessionsLocally {
+                session_ids: vec![session_id],
+            })
+            .unwrap();
+            assert_eq!(core.purge_step().unwrap(), Purge::Done);
         }));
         f.queue.want(f.blob.id);
         let downloader = tokio::spawn(f.downloader());

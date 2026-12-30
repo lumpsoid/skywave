@@ -86,7 +86,8 @@ impl SyncInbox {
 
     /// Does what the core asked of the replica's owner: hands the open
     /// connection the next command, or takes one step of reading or
-    /// reclaiming this device's storage. A step asks for the next one the
+    /// reclaiming this device's storage, or of deleting what removed sessions
+    /// left. A step asks for the next one the
     /// same way, so what else the owner has queued goes in between.
     pub fn serve(&mut self, request: OwnerRequest) {
         match request {
@@ -100,6 +101,11 @@ impl SyncInbox {
             }
             OwnerRequest::DeviceStorage { req } => self.seam.device_storage_step(req),
             OwnerRequest::ReclaimDeviceStorage { req } => self.reclaim_device_space(req),
+            OwnerRequest::PurgeDeleted => {
+                if let Err(error) = self.seam.core.purge_step() {
+                    tracing::warn!(%error, "cannot delete what removed sessions left");
+                }
+            }
         }
     }
 

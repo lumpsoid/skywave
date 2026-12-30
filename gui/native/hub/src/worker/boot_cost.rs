@@ -30,7 +30,8 @@ use rustix::fs::{Advice, fadvise};
 use skywave_pages::preferences::Preferences;
 use skywave_proto::{Commit, CommitLog, DirEntry, EntryKind, ListResult, LogResult};
 use skywave_replica::{
-    BlobStatus, Core, DB_FILE, Db, SessionId, Store, WorkdirAnswer, WorkdirAsk, blob_dir,
+    BlobStatus, Core, DB_FILE, Db, OwnerRequest, SessionId, Store, WorkdirAnswer, WorkdirAsk,
+    blob_dir,
 };
 use skywave_replica_https::HttpsConnector;
 use skywave_sync::{EngineConfig, SyncEngine, engine_requests};
@@ -110,6 +111,9 @@ fn boot(dir: &Path, steps: &mut Steps) -> usize {
         let preferences = Preferences::open(core.db(), dir, true);
         Worker::new(core.clone(), preferences, WallClock::WALL)
     });
+    // Every open asks for one, ahead of the pages ([`Core::purge_step`]).
+    let purge = Request::Owner(OwnerRequest::PurgeDeleted);
+    steps.time("worker: PurgeDeleted", || sent(&worker.answer(purge)));
     steps.time("worker: Booted", || sent(&worker.answer(Request::Booted)));
     let open = SessionsIntent::Open { epoch: 0, visit: 1 };
     let list = steps.time("worker: list's Open", || {
@@ -279,11 +283,17 @@ impl Killed {
 
     /// A data dir of its own to boot from, in the page cache or not.
     pub(super) fn copy(&self, cache: Cache) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        copy_files(self.dir.path(), dir.path());
-        settle(dir.path(), cache);
-        dir
+        copy(self.dir.path(), cache)
     }
+}
+
+/// A copy of the data dir `from` as a killed app would leave it, in the page
+/// cache or not.
+pub(super) fn copy(from: &Path, cache: Cache) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    copy_files(from, dir.path());
+    settle(dir.path(), cache);
+    dir
 }
 
 /// Copies `from`'s files, but for SQLite's index of its log, which it builds

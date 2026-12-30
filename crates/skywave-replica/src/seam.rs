@@ -4,8 +4,8 @@
 //!
 //! Work flows out as [`Request`]s on one channel ([`Seam::take_requests`]).
 //! Work for the replica's owner alone (the outbox's next command, a step of
-//! reading or reclaiming this device's storage) skips the engine: it goes
-//! straight to the owner as an [`OwnerRequest`]. Results come back as [`SyncReport`](crate::SyncReport)s, which the
+//! reading or reclaiming this device's storage, or of deleting what removed
+//! sessions left) skips the engine: it goes straight to the owner as an [`OwnerRequest`]. Results come back as [`SyncReport`](crate::SyncReport)s, which the
 //! replica's owner ([`SyncInbox`](crate::SyncInbox)) writes through the
 //! [`Seam`] methods, each of which persists first, then updates the model and
 //! counts a change ([`Core::changes`](crate::Core::changes)). The engine and
@@ -198,6 +198,10 @@ pub enum OwnerRequest {
     /// and so on until none is left ([`Core::reclaim_step`]), then read this
     /// device's storage again, a step at a time like `DeviceStorage`.
     ReclaimDeviceStorage { req: u64 },
+    /// Delete a few of the events deleted sessions left, and so on until none
+    /// is left ([`Core::purge_step`]). Asked when a session is deleted, and
+    /// once by [`Core::open`], for a purge a killed app cut off.
+    PurgeDeleted,
 }
 
 /// What a change asks for once it is committed: work for the engine, or for
@@ -509,7 +513,7 @@ impl Seam {
             state.blobs_purged(&applied.purged);
             let mut alerted = state.model.apply_batch(batch);
             // A session the batch dropped keeps no alert: its rows went with it.
-            alerted.retain(|(id, _)| applied.dropped.iter().all(|(dropped, _)| dropped != id));
+            alerted.retain(|(id, _)| !applied.dropped.contains(id));
             for (id, seq) in &applied.settled {
                 let accepted = CommandResult::Accepted { seq: *seq };
                 requests.extend(state.model.command_result(*id, accepted, now));
@@ -518,15 +522,9 @@ impl Seam {
             // of a dropped session, so the model must settle them first.
             // What a local delete does (`Effect::DeleteLocally`), for a
             // session the server deleted.
-            for (id, blobs) in &applied.dropped {
-                state.model.session_deleted(*id, blobs);
-                state.blobs_purged(blobs);
-                for blob in blobs {
-                    remove_blob_files(&data_dir, *blob);
-                }
-                if !blobs.is_empty() {
-                    requests.push(Request::BlobsPurged(blobs.clone()));
-                }
+            if !applied.dropped.is_empty() {
+                let (ids, blobs) = (&applied.dropped, &applied.dropped_blobs);
+                state.sessions_hidden(ids, blobs, &data_dir, requests);
             }
             // The batch is stored either way; a failed load leaves the
             // session empty until it is opened again.

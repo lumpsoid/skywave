@@ -1,6 +1,6 @@
 //! This device's view of every session's shell commands ([`ShellHistory`]),
-//! newest first, each once. Rebuilt from the log on load and kept current as
-//! batches apply.
+//! newest first, each once. Rebuilt from the log on load and when sessions are
+//! deleted, and kept current as batches apply.
 
 use std::sync::Arc;
 

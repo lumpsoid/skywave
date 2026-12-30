@@ -404,7 +404,7 @@ fn a_deleted_sessions_shell_commands_leave_the_history() {
     let (a, b) = (SessionId::new(), SessionId::new());
     store.apply_batch(&shell_runs(a, b), Utc::now()).unwrap();
 
-    store.delete_session_locally(b, Utc::now()).unwrap();
+    delete_session(&mut store, b, Utc::now()).unwrap();
     // "ls" stays, at its older run in the session left.
     assert_eq!(store.shell_history(10).unwrap(), ["git status", "ls"]);
 
@@ -429,7 +429,7 @@ fn the_shell_commands_migration_backfills_from_the_log() {
     );
 
     // Each backfilled row is its session's.
-    store.delete_session_locally(a, Utc::now()).unwrap();
+    delete_session(&mut store, a, Utc::now()).unwrap();
     assert_eq!(store.shell_history(10).unwrap(), ["ls", "make test"]);
 }
 
@@ -499,7 +499,7 @@ fn a_blob_keeps_its_hash_until_its_row_goes() {
     };
     assert_eq!(rows(&conn), 2);
     let mut store = store;
-    store.delete_session_locally(log.a, at(2)).unwrap();
+    delete_session(&mut store, log.a, at(2)).unwrap();
     assert_eq!(hashes(&store), [(diff.id, diff.sha256)]);
     assert_eq!(rows(&conn), 1, "the event blob's hash went with its row");
 
@@ -964,8 +964,19 @@ fn turns_are_kept_by_seq_dropped_with_their_session_and_backfilled() {
         Utc.with_ymd_and_hms(2026, 10, 29, 9, 2, 0).unwrap()
     );
 
-    store.delete_session_locally(b, Utc::now()).unwrap();
+    // Hidden at once; the row goes with its event.
+    let rows = |dir: &Path| -> u32 {
+        let conn = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE)).unwrap();
+        conn.query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
+            .unwrap()
+    };
+    store.hide_sessions(&[b], Utc::now()).unwrap();
+    assert_eq!(turns(&store), vec![(Seq(3), a, priced.clone())]);
+    assert_eq!(rows(&dir), 2);
+    let purged = store.purge_step().unwrap();
+    assert_eq!(purged.left, skywave_replica::Purge::Done);
     assert_eq!(turns(&store), vec![(Seq(3), a, priced)]);
+    assert_eq!(rows(&dir), 1);
     // A deleted session's later turns are not stored.
     let later = EventBatch {
         from: Seq(5),
@@ -3262,7 +3273,7 @@ fn deleting_a_session_drops_its_draft_images() {
     store.attach_to_draft(b, &image("to b"), at(1)).unwrap();
     assert!(store.draft_images().unwrap().contains_key(&a));
 
-    store.delete_session_locally(a, at(2)).unwrap();
+    delete_session(&mut store, a, at(2)).unwrap();
     let images = store.draft_images().unwrap();
     assert!(!images.contains_key(&a));
     assert_eq!(images[&b], [image("to b")]);
@@ -3979,13 +3990,30 @@ fn deleting_a_session_or_resetting_drops_its_draft_files() {
     store.attach_file_to_draft(b, &draft_file("to b")).unwrap();
     assert!(store.draft_files().unwrap().contains_key(&a));
 
-    store.delete_session_locally(a, at(2)).unwrap();
+    delete_session(&mut store, a, at(2)).unwrap();
     let files = store.draft_files().unwrap();
     assert!(!files.contains_key(&a));
     assert_eq!(files[&b], [draft_file("to b")]);
 
     store.reset_for_server().unwrap();
     assert!(store.draft_files().unwrap().is_empty());
+}
+
+/// Deletes session `id` from this device to the end: hidden, then purged.
+/// Returns every blob whose files the caller removes.
+fn delete_session(
+    store: &mut Store,
+    id: SessionId,
+    now: chrono::DateTime<Utc>,
+) -> Result<Vec<BlobId>, skywave_replica::StoreError> {
+    let mut blobs = store.hide_sessions(&[id], now)?;
+    loop {
+        let purged = store.purge_step()?;
+        blobs.extend(purged.blobs);
+        if purged.left == skywave_replica::Purge::Done {
+            return Ok(blobs);
+        }
+    }
 }
 
 // ---- local delete ---------------------------------------------------------------
@@ -4046,13 +4074,13 @@ fn local_delete_is_one_transaction() {
          BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
     )
     .unwrap();
-    assert!(store.delete_session_locally(log.a, at(2)).is_err());
+    assert!(delete_session(&mut store, log.a, at(2)).is_err());
     assert_eq!(store.load().unwrap(), before);
     assert_eq!(store.session_events(log.a).unwrap(), a_events);
 
     conn.execute_batch("DROP TRIGGER full").unwrap();
     assert_eq!(
-        store.delete_session_locally(log.a, at(2)).unwrap(),
+        delete_session(&mut store, log.a, at(2)).unwrap(),
         [log.blob.id],
         "the blobs whose files go"
     );
@@ -4086,7 +4114,7 @@ fn events_for_deleted_session_advance_cursor_but_are_not_stored() {
     let log = Log::new();
     let mut store = Store::open_in_memory().unwrap();
     store.apply_batch(&log.batch(1, 3), Utc::now()).unwrap();
-    store.delete_session_locally(log.a, at(2)).unwrap();
+    delete_session(&mut store, log.a, at(2)).unwrap();
 
     // The rest of A (its blob and approval among it) arrives with B's message.
     let applied = store.apply_batch(&log.batch(4, 7), Utc::now()).unwrap();
@@ -4136,7 +4164,8 @@ fn a_tombstone_drops_the_session_like_a_local_delete() {
     };
     let applied = store.apply_batch(&batch, Utc::now()).unwrap();
     assert_eq!(applied.cursor, Seq(7));
-    assert_eq!(applied.dropped, [(log.a, vec![log.blob.id])]);
+    assert_eq!(applied.dropped, [log.a]);
+    assert_eq!(store.purge_step().unwrap().blobs, [log.blob.id]);
     let snapshot = store.load().unwrap();
     assert_eq!(
         snapshot.sessions.iter().map(|s| s.id).collect::<Vec<_>>(),
@@ -4159,6 +4188,51 @@ fn a_tombstone_drops_the_session_like_a_local_delete() {
     assert!(store.session_events(log.a).unwrap().is_empty());
 }
 
+/// The tombstone comes in the batch that brings the session's blob: nobody may
+/// be told to fetch it, while another session's in the batch is as ever.
+#[test]
+fn a_blob_that_comes_with_its_sessions_tombstone_is_not_reported() {
+    let (gone, kept) = (SessionId::new(), SessionId::new());
+    let blob = || BlobRef {
+        id: BlobId::new(),
+        size: 3,
+        sha256: ContentHash::of(b"abc"),
+    };
+    let (goes, stays) = (blob(), blob());
+    let output = |blob: &BlobRef| {
+        EventKind::ToolResult(ToolResult {
+            call: None,
+            is_error: false,
+            status: None,
+            preview: "log".into(),
+            lines: 1,
+            output: Some(Full::Blob(blob.clone())),
+        })
+    };
+    let mut store = Store::open_in_memory().unwrap();
+    let applied = store
+        .apply_batch(
+            &EventBatch {
+                from: Seq(1),
+                events: vec![
+                    event(gone, 0, output(&goes)),
+                    event(kept, 1, output(&stays)),
+                    tombstone(gone, 2),
+                ],
+            },
+            Utc::now(),
+        )
+        .unwrap();
+    assert_eq!(applied.blobs, [stays.id]);
+    assert_eq!(applied.dropped, [gone]);
+
+    let purged = store.purge_step().unwrap();
+    assert_eq!(purged.blobs, [goes.id]);
+    assert_eq!(purged.left, skywave_replica::Purge::Done);
+    assert!(store.blob(goes.id).unwrap().is_none());
+    assert!(store.blob(stays.id).unwrap().is_some());
+}
+
 #[test]
 fn a_ghost_session_never_appears() {
     let mut store = Store::open_in_memory().unwrap();
@@ -4174,7 +4248,7 @@ fn a_ghost_session_never_appears() {
         ],
     };
     let applied = store.apply_batch(&batch, Utc::now()).unwrap();
-    assert_eq!(applied.dropped, [(ghost, Vec::new())]);
+    assert_eq!(applied.dropped, [ghost]);
     assert_eq!(applied.cursor, Seq(3));
     let snapshot = store.load().unwrap();
     assert_eq!(snapshot.cursor, Seq(3));
@@ -4242,7 +4316,7 @@ fn cursor_stays_contiguous_after_local_delete() {
     let log = Log::new();
     let mut store = Store::open_in_memory().unwrap();
     store.apply_batch(&log.batch(1, 2), Utc::now()).unwrap();
-    store.delete_session_locally(log.a, at(2)).unwrap();
+    delete_session(&mut store, log.a, at(2)).unwrap();
 
     // Batches of only A's events still move the cursor, so the next batch
     // follows on and a gap is still a gap.
@@ -4385,9 +4459,7 @@ fn pairing_with_another_server_resets_the_replica_and_the_same_server_keeps_it()
         notable: 1,
     };
     store.set_read_mark(log.a, mark).unwrap();
-    store
-        .delete_session_locally(SessionId::new(), at(0))
-        .unwrap();
+    delete_session(&mut store, SessionId::new(), at(0)).unwrap();
     store.set_blob_policy(BlobPolicy::Eager).unwrap();
     let before = store.load().unwrap();
     assert_eq!(before.settings.server, every_fact());
@@ -4588,7 +4660,7 @@ fn alerted_approvals_are_kept_until_they_stop_pending() {
     assert_eq!(sorted(store.alerted().unwrap()), vec![z]);
 
     // Its session deleted here, it goes too.
-    store.delete_session_locally(b, Utc::now()).unwrap();
+    delete_session(&mut store, b, Utc::now()).unwrap();
     assert!(store.alerted().unwrap().is_empty());
 
     // As it does with a new server.
@@ -5848,7 +5920,7 @@ fn two_sessions_on_one_workdir_share_a_blob_and_deleting_one_keeps_it() {
     let (registered, _) = put(&mut store, &changes_ask(log.b), &changes(&[&shared]));
     assert!(registered.is_empty(), "the server named the same blob");
 
-    let blobs = store.delete_session_locally(log.a, Utc::now()).unwrap();
+    let blobs = delete_session(&mut store, log.a, Utc::now()).unwrap();
     assert_eq!(
         blobs,
         [log.blob.id],
@@ -5858,7 +5930,7 @@ fn two_sessions_on_one_workdir_share_a_blob_and_deleting_one_keeps_it() {
     let workdirs = store.load().unwrap().workdirs;
     assert_eq!(workdirs.keys().collect::<Vec<_>>(), [&changes_ask(log.b)]);
 
-    let blobs = store.delete_session_locally(log.b, Utc::now()).unwrap();
+    let blobs = delete_session(&mut store, log.b, Utc::now()).unwrap();
     assert_eq!(blobs, [shared.id]);
     assert_eq!(store.blob(shared.id).unwrap(), None);
     assert!(store.load().unwrap().workdirs.is_empty());
@@ -5895,7 +5967,7 @@ fn a_workdir_answer_for_a_deleted_or_unknown_session_writes_nothing() {
     let log = Log::new();
     let mut store = Store::open(&dir).unwrap();
     store.apply_batch(&log.batch(1, 7), Utc::now()).unwrap();
-    store.delete_session_locally(log.a, Utc::now()).unwrap();
+    delete_session(&mut store, log.a, Utc::now()).unwrap();
     let blob = diff_blob(1);
 
     for session in [log.a, SessionId::new()] {
@@ -6476,7 +6548,7 @@ fn safety_rules_outlive_a_deleted_session() {
             Utc::now(),
         )
         .unwrap();
-    store.delete_session_locally(a, Utc::now()).unwrap();
+    delete_session(&mut store, a, Utc::now()).unwrap();
     // The server still applies a rule logged in a session deleted here.
     store
         .apply_batch(
@@ -6841,7 +6913,7 @@ fn blob_fates_fold_purge_and_go_with_the_replica() {
         )
         .unwrap();
     assert_eq!(store.blob_fates().unwrap().len(), 1);
-    store.delete_session_locally(log.a, at(1)).unwrap();
+    delete_session(&mut store, log.a, at(1)).unwrap();
     assert!(store.blob_fates().unwrap().is_empty());
     assert!(
         store.blobs().unwrap().is_empty(),
@@ -7042,7 +7114,7 @@ fn a_failed_blob_keeps_its_reason_over_a_reopen() {
 
     store.set_blob_status(log.blob.id, &failed).unwrap();
     assert_eq!(rows(&conn), 1);
-    store.delete_session_locally(log.a, at(2)).unwrap();
+    delete_session(&mut store, log.a, at(2)).unwrap();
     assert!(store.blob(log.blob.id).unwrap().is_none());
     assert_eq!(rows(&conn), 0, "the failure went with the blob's row");
 }
@@ -7157,7 +7229,7 @@ fn the_failures_migration_keeps_a_populated_replica() {
     };
     store.set_blob_status(log.blob.id, &failed).unwrap();
     assert_eq!(store.blob(log.blob.id).unwrap().unwrap().status, failed);
-    store.delete_session_locally(log.a, at(2)).unwrap();
+    delete_session(&mut store, log.a, at(2)).unwrap();
     let conn = rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE)).unwrap();
     let rows: i64 = conn
         .query_row("SELECT count(*) FROM blob_failures", [], |r| r.get(0))
@@ -7331,7 +7403,7 @@ fn the_device_report_counts_events_blobs_and_attachments() {
     assert_eq!(b.blob_bytes, 0);
     assert!(a.event_bytes > 0 && b.event_bytes > 0);
 
-    store.delete_session_locally(log.b, at(2)).unwrap();
+    delete_session(&mut store, log.b, at(2)).unwrap();
     let after = device_report(&store, &dir).0;
     let sessions: Vec<SessionId> = after.sessions.iter().map(|s| s.session).collect();
     assert_eq!(sessions, [log.a], "a deleted session is not listed");
@@ -7355,8 +7427,8 @@ fn reclaiming_space_gives_free_pages_back() {
         },
     ));
     store.apply_batch(&batch, Utc::now()).unwrap();
-    store.delete_session_locally(log.a, at(2)).unwrap();
-    store.delete_session_locally(log.b, at(3)).unwrap();
+    delete_session(&mut store, log.a, at(2)).unwrap();
+    delete_session(&mut store, log.b, at(3)).unwrap();
 
     let before = device_report(&store, &dir).0;
     assert!(before.reclaimable > 0, "{before:?}");
@@ -7381,7 +7453,7 @@ fn store_with_free_pages(dir: &Path) -> Store {
         },
     ));
     store.apply_batch(&batch, Utc::now()).unwrap();
-    store.delete_session_locally(log.b, at(3)).unwrap();
+    delete_session(&mut store, log.b, at(3)).unwrap();
     store
 }
 
@@ -7431,7 +7503,7 @@ fn a_replica_of_an_older_build_can_give_its_space_back_too() {
         },
     );
     store.apply_batch(&batch, Utc::now()).unwrap();
-    store.delete_session_locally(log.a, at(3)).unwrap();
+    delete_session(&mut store, log.a, at(3)).unwrap();
     assert_eq!(store.reclaim_step().unwrap(), Reclaim::More);
 }
 

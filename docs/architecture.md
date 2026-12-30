@@ -1086,7 +1086,8 @@ nothing. The state machine (`Model`) does no I/O: the network tasks receive
 reads the core again once `Core::changes`, the core's count of changes, moved.
 Work for the owner alone goes to it straight, never through the engine: the
 core sends each `OwnerRequest` (a command was queued or taken back, a step of
-reading or reclaiming this device's storage) to the `owner` sink it was opened
+reading or reclaiming this device's storage, or of deleting what removed
+sessions left) to the `owner` sink it was opened
 with, and the owner hands it to `SyncInbox::serve`.
 
 The head runs what goes beside the core, and stops it before
@@ -1184,7 +1185,8 @@ no longer decodes rather than failing.
   D67), and what is this device's alone (D5: drafts per
   session and composer mode, composer modes, snippets, read marks, local
   deletes, alerted approvals). A schema migration backfills a new
-  projection from the stored events. `draft_attachments` keeps a session's
+  projection from the stored events, which may still hold those of a session
+  removed from this device (below). `draft_attachments` keeps a session's
   agent draft's images in order, and `attachments` each image once by
   sha256 (its bytes are the file under `<data>/attachments/`); a blank
   text leaves them, sending the message or deleting the session drops
@@ -1235,6 +1237,24 @@ no longer decodes rather than failing.
   rows, and back from a session returns to the list last shown, so
   archiving or unarchiving the open session doesn't move the user to another
   list; that list also shows when the open session is deleted.
+- **A session leaves this device** in two parts, removed here
+  (`Action::DeleteSessionsLocally`, all ticked sessions or none) or by the
+  server's `SessionDeleted`, since a long one's data takes a phone a second to
+  delete. The *hide* is one short transaction (`Store::hide_sessions`, or
+  inside the batch): a tombstone each in `deleted_sessions`, which stays for
+  good, and their summaries, shell commands, drafts, marks, workdir answers
+  and commands go, so the sessions show nowhere from then on. The *purge*
+  deletes their events with the turns, blob rows, fates and blob files those
+  name, 100 events a step (`Store::purge_step`). Each step is one
+  `OwnerRequest::PurgeDeleted`, which asks for the next (`Core::purge_step`),
+  so what else the owner has to do goes in between; one step is queued at a
+  time, however many sessions go meanwhile. A tombstoned session that still
+  has events is an unfinished purge: `Core::open` asks for a step without
+  looking, so one a killed app cut off goes on. Until its rows are gone,
+  whatever reads `events` or `turns` leaves out the tombstoned sessions
+  (`Store::session_events`, `Store::turns`; `Core::storage_view` drops them
+  from the storage report's scan). Only the last step counts as a change
+  (`Core::changes`).
 - **Worktrees** (D52): the replica's `sessions` table has a `worktree`
   column (the JSON `{repo, branch}` of the session's `SessionCreated`, NULL
   when it has none) and a `worktree_removed` column (set by
@@ -1515,7 +1535,8 @@ no longer decodes rather than failing.
   that made them, so a purge never overtakes a later request for the same
   id. A change that fails part way still hands over the requests of the
   steps it committed before (`Shared::update`): an action whose later
-  effect fails still reports the blobs an earlier local delete purged.
+  effect fails still reports the workdir blobs an earlier local delete
+  purged.
 
   A server delete or crop reaches every replica as the log's `BlobDeleted`
   or `BlobCropped`, whoever decided it. `apply_batch` keeps the blob's
@@ -1534,8 +1555,8 @@ no longer decodes rather than failing.
   pulled in one batch by a device not holding the original registers and
   purges the middle blob there.
 
-  Every purge (a batch's fates, a workdir refresh, a local session
-  delete) commits the rows first and removes the files after, so a crash
+  Every purge (a batch's fates, a workdir refresh, each step of a removed
+  session's) commits the rows first and removes the files after, so a crash
   in between leaves files without a row. As the server does (Blob GC),
   the device sweeps them on startup, before the downloader runs
   (`Seam::engine_start`, from the local blobs below, event and workdir
@@ -1592,8 +1613,8 @@ no longer decodes rather than failing.
   views never show the held blob's content: they resolve through the
   fate to `into`, `NotDownloaded` until the crop is made. The model folds the same fates from the
   batch, so it agrees with the store (and with the store after a
-  resync). Fates go with the events (a reset) and with their session's
-  local delete. The views resolve an event's blob through the fates, a
+  resync). Fates go with the events: at a reset, and in the purge of a
+  session removed from this device. The views resolve an event's blob through the fates, a
   crop of a crop step by step: deleted at any step is
   `FullView::Deleted { by }` (no blob, nothing to download); cropped is
   the last crop's blob with `BlobView::change = Cropped { kept, of, by }`,
@@ -1824,6 +1845,10 @@ no longer decodes rather than failing.
   queues the next on itself the same way (`Core::reclaim_step`), so what else
   it has to do goes in between. On the GUI the owner is the worker, which
   hands each step to the storage page, open or not (`StoragePage::reclaim_step`).
+  The purge of removed sessions goes to it the same way
+  (`StoragePage::purge_step`): its last step has the open screen read this
+  device's report again, which then offers the pages they left, and a scan
+  under way starts over.
   A full `VACUUM` would hold the one connection, and so every page, for
   seconds. A database needs `auto_vacuum = INCREMENTAL` for this: a new one is
   created with it, and one of an older build is rewritten by one `VACUUM` when

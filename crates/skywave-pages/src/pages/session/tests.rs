@@ -520,8 +520,8 @@ fn a_session_deleted_from_this_device_is_gone_once() {
     });
     f.open();
     f.core
-        .dispatch(Action::DeleteSessionLocally {
-            session_id: session,
+        .dispatch(Action::DeleteSessionsLocally {
+            session_ids: vec![session],
         })
         .unwrap();
     f.follow();
@@ -541,8 +541,8 @@ fn a_session_deleted_under_a_cover_is_gone_back_on_top() {
     f.open();
     f.call(|page, modules| page.cover(1, Instant::now(), modules));
     f.core
-        .dispatch(Action::DeleteSessionLocally {
-            session_id: session,
+        .dispatch(Action::DeleteSessionsLocally {
+            session_ids: vec![session],
         })
         .unwrap();
     assert_eq!(f.synced(), None, "closed under the cover");

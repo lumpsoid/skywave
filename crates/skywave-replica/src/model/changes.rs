@@ -8,7 +8,8 @@ use super::{ChangeCount, Touched};
 /// touched each session.
 #[derive(Debug, Default)]
 pub(crate) struct Changes {
-    /// Every change, which numbers them: the last one's number.
+    /// Every change, which numbers them: the last one's number. One that
+    /// touched nothing ([`Touched::Nothing`]) is not counted.
     all: u64,
     /// Those that only moved a running download's count of bytes.
     progress: u64,
@@ -23,8 +24,12 @@ pub(crate) struct Changes {
 impl Changes {
     /// Counts a change that touched `touched`.
     pub(crate) fn count(&mut self, touched: Touched) {
+        if touched == Touched::Nothing {
+            return;
+        }
         self.all += 1;
         match touched {
+            Touched::Nothing => {}
             Touched::Everything => {
                 self.everything = self.all;
                 self.sessions.clear();
