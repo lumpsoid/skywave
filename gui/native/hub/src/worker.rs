@@ -52,6 +52,8 @@ mod thread;
 mod usage;
 mod usage_limits;
 mod workdir;
+#[cfg(test)]
+mod workdir_cost;
 mod worktrees;
 
 #[doc(hidden)]

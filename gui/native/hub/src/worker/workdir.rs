@@ -168,7 +168,7 @@ fn pane_view(pane: WorkdirPane) -> (WorkdirPaneKind, String) {
     }
 }
 
-fn answer(screen: Result<Option<WorkdirScreen>, String>) -> Option<Out> {
+pub(super) fn answer(screen: Result<Option<WorkdirScreen>, String>) -> Option<Out> {
     let shown = match screen {
         Ok(screen) => WorkdirShown::Workdir {
             workdir: Box::new(view(screen?)),
