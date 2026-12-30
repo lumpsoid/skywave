@@ -104,10 +104,10 @@ pub enum StoragePageError {
     )]
     NotArchived { title: String },
     #[error(
-        "“{title}” was not removed: this device could not save the change. What is left to remove \
-         stays ticked; try again."
+        "No session was removed: this device could not save the change. What was ticked stays \
+         ticked; try again."
     )]
-    NotRemoved { title: String },
+    NoneRemoved,
     #[error(
         "“{title}” was not deleted: this device could not save the change. What is left to delete \
          stays ticked; try again."
@@ -260,7 +260,7 @@ impl StoragePage {
     }
 
     /// Removes from this device those of `sessions` that may still be removed,
-    /// then takes every tick away. `None` while closed.
+    /// all or none, then takes every tick away. `None` while closed.
     pub fn remove(&mut self, sessions: &[SessionId], modules: StorageModules<'_>) -> Answer {
         self.bulk(Bulk::Remove, sessions, modules)
     }
@@ -422,21 +422,22 @@ impl StoragePage {
         self.changed(core)
     }
 
-    /// Does `bulk` to those of `named` it is still allowed on. One that can't
-    /// be stored ends it there, with the rest still ticked.
+    /// Does `bulk` to those of `named` it is still allowed on. A change that
+    /// can't be stored ends it there, with the rest still ticked.
     fn bulk(&mut self, bulk: Bulk, named: &[SessionId], modules: StorageModules<'_>) -> Answer {
         let State::Open(opened) = &mut self.state else {
             return Ok(None);
         };
         let listed = sessions_of(&modules.core.storage_view(&self.storage));
-        let allowed = listed
+        let allowed: Vec<_> = listed
             .iter()
-            .filter(|(_, facts)| named.contains(&facts.session) && bulk.allows(facts));
-        for (row, facts) in allowed {
-            save(modules.core, bulk.action(facts.session), || {
-                bulk.failure(clean_line(&row.label))
-            })?;
-            opened.ticked.remove(&facts.session);
+            .filter(|(_, facts)| named.contains(&facts.session) && bulk.allows(facts))
+            .collect();
+        for change in bulk.changes(&allowed) {
+            save(modules.core, change.action, || change.failure)?;
+            for session in &change.sessions {
+                opened.ticked.remove(session);
+            }
         }
         opened.ticked.clear();
         Ok(self.answer(modules.core))
@@ -1016,6 +1017,34 @@ mod tests {
         assert_eq!(f.queued(), 0);
         let screen = f.call(|page, modules| page.tick(session, true, modules.core));
         assert_eq!(screen, before);
+    }
+
+    #[test]
+    fn a_removal_the_device_cannot_save_removes_none() {
+        let mut f = Fixture::new();
+        let sessions = [f.session(true), f.session(true)];
+        f.opened(report(&sessions, &[]));
+        f.call(|page, modules| page.tick(sessions[0], true, modules.core));
+        let before = f.call(|page, modules| page.tick(sessions[1], true, modules.core));
+        // The second one's tombstone is refused, the first one's is not.
+        let refused = format!(
+            "CREATE TRIGGER refused BEFORE INSERT ON deleted_sessions
+             WHEN NEW.session_id = '{}'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            sessions[1].0
+        );
+        f.core.db().run_sql(&refused).unwrap();
+        let failed = f.call(|page, modules| page.remove(&sessions, modules));
+        assert_eq!(failed, Err(StoragePageError::NoneRemoved));
+        let screen = f.call(|page, modules| page.tick(sessions[0], true, modules.core));
+        assert_eq!(screen, before, "both are there, and ticked");
+
+        f.core.db().run_sql("DROP TRIGGER refused").unwrap();
+        let screen = f.call(|page, modules| page.remove(&sessions, modules));
+        let screen = screen.unwrap().unwrap();
+        assert_eq!(screen.selection, None);
+        let stored = screen.rows.iter().filter_map(|row| row.session);
+        assert_eq!(stored.filter(|session| session.opens).count(), 0);
     }
 
     #[test]

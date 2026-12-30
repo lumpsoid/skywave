@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use skywave_present::storage::{Grouping, Row, SessionFacts, rows};
+use skywave_present::text::clean_line;
 use skywave_replica::{Action, SessionId, StorageView};
 
 use super::{StoragePageError, wording};
@@ -49,27 +50,49 @@ impl Bulk {
         }
     }
 
-    pub(super) fn action(self, session_id: SessionId) -> Action {
+    /// The changes that do it to `sessions`, in order: one for each, but a
+    /// single one that removes them all, or none.
+    pub(super) fn changes(self, sessions: &[&Listed]) -> Vec<Change> {
+        let each = |action: fn(SessionId) -> Action, failure: fn(String) -> StoragePageError| {
+            sessions
+                .iter()
+                .map(|(row, facts)| Change {
+                    sessions: vec![facts.session],
+                    action: action(facts.session),
+                    failure: failure(clean_line(&row.label)),
+                })
+                .collect()
+        };
         match self {
-            Bulk::Archive => Action::SetSessionArchived {
-                session_id,
-                archived: true,
-            },
-            Bulk::Remove => Action::DeleteSessionsLocally {
-                session_ids: vec![session_id],
-            },
-            Bulk::DeleteEverywhere => Action::DeleteSessionEverywhere { session_id },
+            Bulk::Archive => each(
+                |session_id| Action::SetSessionArchived {
+                    session_id,
+                    archived: true,
+                },
+                |title| StoragePageError::NotArchived { title },
+            ),
+            Bulk::Remove if sessions.is_empty() => Vec::new(),
+            Bulk::Remove => vec![Change {
+                sessions: ids(sessions),
+                action: Action::DeleteSessionsLocally {
+                    session_ids: ids(sessions),
+                },
+                failure: StoragePageError::NoneRemoved,
+            }],
+            Bulk::DeleteEverywhere => each(
+                |session_id| Action::DeleteSessionEverywhere { session_id },
+                |title| StoragePageError::NotDeleted { title },
+            ),
         }
     }
+}
 
-    /// That it could not be stored for the session called `title`.
-    pub(super) fn failure(self, title: String) -> StoragePageError {
-        match self {
-            Bulk::Archive => StoragePageError::NotArchived { title },
-            Bulk::Remove => StoragePageError::NotRemoved { title },
-            Bulk::DeleteEverywhere => StoragePageError::NotDeleted { title },
-        }
-    }
+/// One change of a [`Bulk`]: stored whole, or not at all.
+pub(super) struct Change {
+    pub(super) sessions: Vec<SessionId>,
+    pub(super) action: Action,
+    /// That it could not be stored.
+    pub(super) failure: StoragePageError,
 }
 
 /// One session's row, with what it stands for.
