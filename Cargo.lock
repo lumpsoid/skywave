@@ -928,7 +928,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hub"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "chrono",
@@ -2022,7 +2022,7 @@ checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
 
 [[package]]
 name = "skywave-claude-compat"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clap",
  "libc",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "skywave-pages"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "skywave-present"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "pulldown-cmark",
@@ -2062,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "skywave-proto"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "hex",
@@ -2074,7 +2074,7 @@ dependencies = [
 
 [[package]]
 name = "skywave-replica"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "chrono",
@@ -2097,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "skywave-replica-https"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "chrono",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "skywave-safety"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "brush-parser",
  "tempfile",
@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "skywave-sync"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "chrono",
@@ -2152,14 +2152,14 @@ dependencies = [
 
 [[package]]
 name = "skywave-testkit"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "skywave-tui"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64",
  "chrono",
@@ -2184,11 +2184,11 @@ dependencies = [
 
 [[package]]
 name = "skywave-version"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "skywaved"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "axum",
  "base64",

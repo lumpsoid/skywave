@@ -8,6 +8,40 @@ migrates the stored data (see the README).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
+The wire protocol is unchanged (v48): a 0.6.0 server works with this app.
+The app migrates its database on its first start, which can take a moment
+on a large one.
+
+### Changed
+
+- The app is faster and stays responsive on long sessions: its pages now
+  run on a worker beside the sync engine, and the session page, the
+  session list and the storage, workdir and crop pages redraw only what
+  changed.
+- The app opens faster: it no longer reads the whole event log to find the
+  shell history.
+- Removing sessions from the device returns at once; their data is purged
+  in steps in the background, and goes on after a restart if the app was
+  closed midway.
+- Freeing the device's space runs in steps, so the app stays usable while
+  it works.
+- Searching a session with many command outputs no longer stalls the app.
+- A running download no longer redraws the open session page several
+  times a second.
+
+### Fixed
+
+- After the server refused the device, connecting again could stay on
+  Connecting for good.
+- Trusting a command and approving it is saved as one step, so a failed
+  save no longer sends the trust rules without the approval.
+- The session list and the worktrees card no longer offer Remove worktree
+  while a removal is already on its way.
+- A session removed from the device or deleted elsewhere closes its open
+  page instead of showing its last screen.
+
 ## [0.6.0] - 2026-12-17
 
 This release changes the wire protocol (v48): upgrade the server and every
