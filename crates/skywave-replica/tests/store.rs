@@ -7409,6 +7409,46 @@ fn the_device_report_counts_events_blobs_and_attachments() {
     assert_eq!(sessions, [log.a], "a deleted session is not listed");
 }
 
+/// A blob counts in the device's report for what it has on the disk: whole
+/// once available, what its download got before that, else nothing.
+#[test]
+fn the_device_report_counts_what_each_blob_has_on_the_disk() {
+    let log = Log::new();
+    let (_tmp, dir) = data_dir();
+    let mut store = Store::open(&dir).unwrap();
+    store.apply_batch(&log.batch(1, 7), Utc::now()).unwrap();
+    let path = || std::path::PathBuf::from("blobs/x");
+    let failed = BlobStatus::Failed {
+        reason: "gone".into(),
+    };
+    let statuses = [
+        (
+            BlobStatus::Downloading {
+                got: 1,
+                path: path(),
+            },
+            1,
+        ),
+        (
+            BlobStatus::Stopped {
+                got: 2,
+                path: path(),
+            },
+            2,
+        ),
+        (BlobStatus::Available { path: path() }, log.blob.size),
+        (failed, 0),
+        (BlobStatus::NotDownloaded, 0),
+    ];
+    for (status, bytes) in statuses {
+        store.set_blob_status(log.blob.id, &status).unwrap();
+        let report = device_report(&store, &dir).0;
+        let of_session = |id| report.sessions.iter().find(|s| s.session == id).unwrap();
+        assert_eq!(report.blobs, bytes, "{status:?}");
+        assert_eq!(of_session(log.a).blob_bytes, bytes, "{status:?}");
+    }
+}
+
 #[test]
 fn reclaiming_space_gives_free_pages_back() {
     let log = Log::new();
