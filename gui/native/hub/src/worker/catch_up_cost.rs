@@ -334,7 +334,7 @@ impl std::fmt::Display for Summary {
 
 /// The server's log: `SESSIONS` sessions, [`AT_ONCE`] of them running at a
 /// time, their events interleaved, and the longest one through all of it.
-struct Server {
+pub(super) struct Server {
     ids: Vec<SessionId>,
     /// Where the longest session is in `ids`.
     longest_at: usize,
@@ -346,7 +346,7 @@ struct Server {
 }
 
 impl Server {
-    fn new() -> Server {
+    pub(super) fn new() -> Server {
         let ids: Vec<SessionId> = (0..SESSIONS).map(|_| SessionId::new()).collect();
         let mut server = Server {
             longest: Agent::on(ids[0]),
@@ -371,7 +371,7 @@ impl Server {
     }
 
     /// The next [`PULL`] events, or `None` at the log's end.
-    fn pull(&mut self) -> Option<Vec<Event>> {
+    pub(super) fn pull(&mut self) -> Option<Vec<Event>> {
         let count = PULL.min(EVENTS - self.sent);
         let events: Vec<Event> = (0..count).map(|_| self.next()).collect();
         (!events.is_empty()).then_some(events)

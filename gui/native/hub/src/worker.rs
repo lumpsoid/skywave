@@ -40,6 +40,9 @@ mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
 mod progress;
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod pull_cost;
 mod search;
 mod server_addresses;
 mod session;

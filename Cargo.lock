@@ -930,10 +930,18 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 name = "hub"
 version = "0.6.0"
 dependencies = [
+ "bytes",
  "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
  "rinf",
  "rustix 1.1.6",
+ "rustls",
+ "rustls-pki-types",
  "serde",
+ "serde_json",
  "skywave-pages",
  "skywave-present",
  "skywave-proto",
@@ -943,9 +951,11 @@ dependencies = [
  "skywave-version",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "zstd",
 ]
 
 [[package]]
