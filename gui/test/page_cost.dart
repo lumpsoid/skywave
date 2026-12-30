@@ -24,6 +24,7 @@ class PageCase<S, I> {
     required this.screen,
     required this.encode,
     required this.decode,
+    this.ahead,
   });
 
   final String name;
@@ -36,6 +37,11 @@ class PageCase<S, I> {
 
   final Uint8List Function(S shown) encode;
   final S Function(Uint8List bytes) decode;
+
+  /// Encodes what Rust sends the page once, ahead of its first screen, on a
+  /// second way out. What it gives decodes that and hands it to the page,
+  /// counted in the first screen's decoding.
+  final void Function() Function()? ahead;
 
   /// Measures the page ([_measure]).
   Future<void> measure(WidgetTester tester) => _measure(tester, this);
@@ -51,11 +57,11 @@ const _sessions = [332, 1000];
 final pageCases = <PageCase<dynamic, dynamic>>[
   // `SHOW_LINES` and `SHOW_BYTES` of the page's `text.rs` at once: 20,000
   // lines, 1 MiB. Then a file as long as most.
-  _workdir('file of 20,000 lines', _content(20000, _fileLine)),
-  _workdir('file of 1,000 lines', _content(1000, _fileLine)),
-  _workdir('diff of 20,000 lines', _content(20000, _diffLine), diff: true),
+  _workdir('file of 20,000 lines', _text(20000, _fileLine)),
+  _workdir('file of 1,000 lines', _text(1000, _fileLine)),
+  _workdir('diff of 20,000 lines', _text(20000, _diffLine), diff: true),
   // A minified file: no line is cut.
-  _workdir('file, one line of 100 KB', _content(1, _longLine)),
+  _workdir('file, one line of 100 KB', _text(1, _longLine)),
   // `WORKDIR_CHANGES_MAX`, `WORKDIR_LIST_MAX`.
   _workdir('500 changes', null, changes: _changes(500)),
   _workdir('directory of 1,000', null, entries: _entries(1000)),
@@ -102,17 +108,24 @@ WorkdirLine _diffLine(int i) {
   return WorkdirLine(kind: kind, text: text.padRight(51));
 }
 
-WorkdirContent _content(int lines, WorkdirLine Function(int i) line) =>
-    WorkdirContent(
-      blob: BlobFacts(
-        blobId: _id(1),
-        state: BlobStateKind.available,
-        label: 'downloaded · 1.0 MiB',
-        canDownload: false,
-      ),
-      localPath: '/data/user/0/skywave/blobs/${_id(1)}',
+WorkdirTextShown _text(int lines, WorkdirLine Function(int i) line) =>
+    WorkdirTextShown(
+      sessionId: _id(0),
+      blobId: _id(1),
       lines: [for (var i = 0; i < lines; i++) line(i)],
     );
+
+/// The diff or file whose text is [_text]'s.
+final _content = WorkdirContent(
+  blob: BlobFacts(
+    blobId: _id(1),
+    state: BlobStateKind.available,
+    label: 'downloaded · 1.0 MiB',
+    canDownload: false,
+  ),
+  localPath: '/data/user/0/skywave/blobs/${_id(1)}',
+  textBlob: _id(1),
+);
 
 List<WorkdirChangeRow> _changes(int files) => [
   for (var i = 0; i < files; i++)
@@ -137,16 +150,19 @@ List<WorkdirEntryRow> _entries(int files) => [
     ),
 ];
 
-/// The workdir page on [content], or on its lists. What changes is the count
-/// of a file downloading below the pane, sent once a second with all the rest.
+/// The workdir page on [text], or on its lists. What changes is the count of a
+/// file downloading below the pane, sent once a second with all the rest but
+/// the text.
 PageCase<WorkdirShown, WorkdirIntent> _workdir(
   String name,
-  WorkdirContent? content, {
+  WorkdirTextShown? text, {
   bool diff = false,
   List<WorkdirChangeRow> changes = const [],
   List<WorkdirEntryRow> entries = const [],
 }) {
-  final pane = switch ((content, diff)) {
+  final content = text == null ? null : _content;
+  final texts = StreamController<WorkdirTextShown>.broadcast(sync: true);
+  final pane = switch ((text, diff)) {
     (_?, true) => WorkdirPaneKind.diff,
     (_?, false) => WorkdirPaneKind.file,
     (null, _) when entries.isNotEmpty => WorkdirPaneKind.dir,
@@ -156,6 +172,7 @@ PageCase<WorkdirShown, WorkdirIntent> _workdir(
     'workdir, $name',
     page: (channel) => WorkdirPage(
       channel: channel,
+      text: texts.stream,
       link: silentLink(),
       sessionId: _id(0),
       onBack: () {},
@@ -198,6 +215,12 @@ PageCase<WorkdirShown, WorkdirIntent> _workdir(
     ),
     encode: (shown) => shown.bincodeSerialize(),
     decode: WorkdirShown.bincodeDeserialize,
+    ahead: text == null
+        ? null
+        : () {
+            final bytes = text.bincodeSerialize();
+            return () => texts.add(WorkdirTextShown.bincodeDeserialize(bytes));
+          },
   );
 }
 
@@ -507,7 +530,9 @@ Future<void> _measure<S, I>(WidgetTester tester, PageCase<S, I> page) async {
     }
     if (sends == _Sends.changed) n++;
     final bytes = page.encode(page.screen(n));
+    final ahead = sends == _Sends.first ? page.ahead?.call() : null;
     final decodeWatch = Stopwatch()..start();
+    ahead?.call();
     final screen = page.decode(bytes);
     decodeWatch.stop();
     final equalWatch = Stopwatch();

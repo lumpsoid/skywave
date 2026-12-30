@@ -355,6 +355,7 @@ pub(super) fn serialized(out: &Out) -> (&'static str, usize) {
         Out::Usage(shown) => ("Usage", rinf::serialize(shown)),
         Out::UsageLimits(shown) => ("UsageLimits", rinf::serialize(shown)),
         Out::Workdir(shown) => ("Workdir", rinf::serialize(shown)),
+        Out::WorkdirText(shown) => ("WorkdirText", rinf::serialize(shown)),
         Out::Worktrees(shown) => ("Worktrees", rinf::serialize(shown)),
         Out::BackgroundService(shown) => ("BackgroundService", rinf::serialize(shown)),
         Out::Probe(_) | Out::Echo(_) => return ("Probe", 0),

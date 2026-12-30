@@ -2433,12 +2433,16 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   `PressScreenKey` and `TypeOnScreen`; a request's dismiss is the row intent
   `Discard`. Dart draws what it gets and keeps the typed text until
   `text_rev` moves on, when the field empties.
-- **Workdir text** is part of the workdir page's screen (`WorkdirShown`), for
-  the diff or file pane shown: the page reads the head of its downloaded blob
-  once per blob (1 MiB or 20,000 lines, lower than the TUI's 4 MiB because
-  every line crosses to Dart), with a diff's line kinds from `diff_lines`. A
-  screen sent again, as on each step of a transfer, carries the lines again.
-  "Open" opens the whole file as plain text.
+- **Workdir text** is the workdir page's second signal, `WorkdirTextShown`
+  (D72), for the diff or file pane shown: the page reads the head of its
+  downloaded blob once per blob (1 MiB or 20,000 lines, lower than the TUI's
+  4 MiB because every line crosses to Dart), with a diff's line kinds from
+  `diff_lines`. The hub sends it before the first `WorkdirShown` that names its
+  blob (`WorkdirContent::text_blob`), and Dart keeps the last one, so a screen
+  sent again, as on each step of a transfer, carries no line.
+  `WorkdirPage::text_update` keeps which blob's text Dart holds; an `Open`
+  forgets it. Dart shows a text only while the screen names its blob. "Open"
+  opens the whole file as plain text.
 - **Crop lines** never travel whole. The crop page is a page on the worker
   (`skywave_pages::pages::crop::CropPage`, `CropIntent` and `CropShown`), over
   the session or the storage page it was opened from (`CropRoute`). It keeps

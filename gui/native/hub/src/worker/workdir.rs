@@ -1,11 +1,12 @@
 //! A session's workdir page's mapping: intents to calls of its controller, and
-//! its screen to [`WorkdirShown`].
+//! its screen to [`WorkdirShown`], after the [`WorkdirTextShown`] it names when
+//! Dart does not hold that text.
 
 use std::path::PathBuf;
 
 use skywave_pages::pages::workdir::{
     ChangeRow, CommitRow, Content, DownloadRow, EntryRow, Line, OpenFile, PaneBody, PushProposal,
-    PushRow, Text, WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
+    PushRow, Text, TextUpdate, WorkdirModules, WorkdirPage, WorkdirPageError, WorkdirScreen,
 };
 use skywave_present::workdir::DiffLine;
 use skywave_replica::{ContentHash, FileChange, WorkdirPane};
@@ -17,7 +18,7 @@ use crate::signals::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
     WorkdirPaneKind, WorkdirPushProposal, WorkdirPushRow, WorkdirScreen as WorkdirScreenView,
-    WorkdirShown,
+    WorkdirShown, WorkdirTextShown,
 };
 
 impl PageIntent for WorkdirIntent {
@@ -113,7 +114,7 @@ pub(crate) fn handle(
             .transpose()
             .map_err(|error| error.to_string()),
     };
-    answer(screen).into_iter().collect()
+    answer(page, screen)
 }
 
 /// Has the page follow the replica's change: what it shows asks for its
@@ -122,17 +123,15 @@ pub(crate) fn follow(shared: &mut Shared, page: &mut WorkdirPage) {
     page.follow(modules(shared));
 }
 
-/// The page if the replica's change, or the time passed, changed it. `None`
+/// The page if the replica's change, or the time passed, changed it. Nothing
 /// while closed. Asks for nothing.
-pub(crate) fn refresh(shared: &Shared, page: &mut WorkdirPage, clock: Clock) -> Option<Out> {
+pub(crate) fn refresh(shared: &Shared, page: &mut WorkdirPage, clock: Clock) -> Vec<Out> {
     if !page.is_open() {
-        return None;
+        return Vec::new();
     }
-    answer(
-        clock.run(|now| -> Result<_, WorkdirPageError> {
-            page.synced(&shared.core, now).transpose()
-        }),
-    )
+    let screen = clock
+        .run(|now| -> Result<_, WorkdirPageError> { page.synced(&shared.core, now).transpose() });
+    answer(page, screen)
 }
 
 fn modules(shared: &mut Shared) -> WorkdirModules<'_> {
@@ -168,14 +167,31 @@ fn pane_view(pane: WorkdirPane) -> (WorkdirPaneKind, String) {
     }
 }
 
-pub(super) fn answer(screen: Result<Option<WorkdirScreen>, String>) -> Option<Out> {
-    let shown = match screen {
-        Ok(screen) => WorkdirShown::Workdir {
-            workdir: Box::new(view(screen?)),
-        },
-        Err(message) => WorkdirShown::Failed { message },
+/// `screen` as Dart gets it: its text first when Dart does not hold it, so the
+/// text a screen names is always there.
+pub(super) fn answer(
+    page: &mut WorkdirPage,
+    screen: Result<Option<WorkdirScreen>, String>,
+) -> Vec<Out> {
+    let screen = match screen {
+        Ok(Some(screen)) => screen,
+        Ok(None) => return Vec::new(),
+        Err(message) => return vec![Out::Workdir(WorkdirShown::Failed { message })],
     };
-    Some(Out::Workdir(shown))
+    let text = page.text_update(&screen).map(text_shown);
+    let workdir = Box::new(view(screen));
+    text.into_iter()
+        .chain([Out::Workdir(WorkdirShown::Workdir { workdir })])
+        .collect()
+}
+
+fn text_shown(update: TextUpdate) -> Out {
+    Out::WorkdirText(WorkdirTextShown {
+        session_id: update.session.0.to_string(),
+        blob_id: update.blob.0.to_string(),
+        lines: lines(&update.text),
+        cut: update.text.cut.clone(),
+    })
 }
 
 fn view(screen: WorkdirScreen) -> WorkdirScreenView {
@@ -261,16 +277,15 @@ fn entry_row(row: EntryRow) -> WorkdirEntryRow {
 }
 
 fn content(content: Content) -> WorkdirContent {
-    let (lines, cut, error) = match content.text {
-        Some(Ok(text)) => (lines(&text), text.cut.clone(), None),
-        Some(Err(error)) => (Vec::new(), None, Some(error)),
-        None => (Vec::new(), None, None),
+    let (text_blob, error) = match content.text {
+        Some(Ok(_)) => (Some(content.blob.blob_id.0.to_string()), None),
+        Some(Err(error)) => (None, Some(error)),
+        None => (None, None),
     };
     WorkdirContent {
         blob: content.blob.into(),
         local_path: content.local_path.map(|path| path.display().to_string()),
-        lines,
-        cut,
+        text_blob,
         error,
     }
 }
@@ -369,7 +384,20 @@ mod tests {
         worker.answer(Request::Workdir(intent))
     }
 
-    /// The page's screen, the one answer in `outs`.
+    /// The text and the screen in `outs`, in that order and alone.
+    fn text_and_page(outs: Vec<Out>) -> (WorkdirTextShown, WorkdirScreenView) {
+        match <[Out; 2]>::try_from(outs) {
+            Ok(
+                [
+                    Out::WorkdirText(text),
+                    Out::Workdir(WorkdirShown::Workdir { workdir }),
+                ],
+            ) => (text, *workdir),
+            other => panic!("expected the text, then the page, got {other:?}"),
+        }
+    }
+
+    /// The page's screen, the one answer in `outs`: no text is sent.
     fn page(outs: Vec<Out>) -> WorkdirScreenView {
         match <[Out; 1]>::try_from(outs) {
             Ok([Out::Workdir(WorkdirShown::Workdir { workdir })]) => *workdir,
@@ -459,7 +487,7 @@ mod tests {
 
     #[test]
     fn a_diff_shows_its_lines_once_downloaded() {
-        let (mut synced, _) = opened();
+        let (mut synced, session) = opened();
         let dir = tempfile::tempdir().unwrap();
         let diff = blob();
         let shown = answered(
@@ -496,14 +524,19 @@ mod tests {
         );
         assert_eq!((shown.can_go_back, shown.can_go_up), (true, false));
         let content = shown.content.unwrap();
-        assert_eq!((content.lines.len(), content.local_path), (0, None));
+        assert_eq!((content.text_blob, content.local_path), (None, None));
 
         let path = downloaded(&synced, &dir, diff.id, "@@ -1 +1 @@\n-x\n+y\n");
-        let shown = page(synced.worker.answer(next_request()));
+        let (text, shown) = text_and_page(synced.worker.answer(next_request()));
         let content = shown.content.unwrap();
         assert_eq!(content.blob.state, BlobStateKind::Available);
+        assert_eq!(content.text_blob.as_ref(), Some(&text.blob_id));
+        assert_eq!(
+            (text.session_id, text.blob_id, text.cut),
+            (session.0.to_string(), diff.id.0.to_string(), None)
+        );
         assert_eq!(content.local_path, Some(path));
-        let lines: Vec<_> = content
+        let lines: Vec<_> = text
             .lines
             .iter()
             .map(|line| (line.kind, line.text.as_str()))
@@ -519,6 +552,68 @@ mod tests {
 
         let shown = page(answer(&mut synced.worker, WorkdirIntent::Back));
         assert_eq!(shown.pane, WorkdirPaneKind::Changes);
+    }
+
+    /// Shows the file at `path` and has it downloaded as `text`: what goes to
+    /// Dart once it is here.
+    fn shown_file(
+        synced: &mut Synced,
+        dir: &tempfile::TempDir,
+        path: &str,
+        text: &str,
+    ) -> Vec<Out> {
+        synced.requests.try_iter().for_each(drop);
+        page(answer(
+            &mut synced.worker,
+            show(WorkdirPaneKind::File, path),
+        ));
+        let content = blob();
+        answered(synced, Ok(file(path, &content)));
+        downloaded(synced, dir, content.id, text);
+        synced.worker.answer(next_request())
+    }
+
+    fn file(path: &str, content: &BlobRef) -> WorkdirAnswer {
+        WorkdirAnswer::File(FileResult::File {
+            at: chrono::Utc::now(),
+            path: path.into(),
+            size: content.size,
+            content: FileBody::Blob(content.clone()),
+        })
+    }
+
+    #[test]
+    fn a_text_goes_out_once_and_again_for_another_file_or_open() {
+        let (mut synced, session) = opened();
+        let dir = tempfile::tempdir().unwrap();
+        let (a, shown) = text_and_page(shown_file(&mut synced, &dir, "a.txt", "one\n"));
+        assert_eq!(shown.content.unwrap().text_blob.as_ref(), Some(&a.blob_id));
+
+        // Another file downloads: each step moves its row, and no text.
+        let download = WorkdirIntent::Download {
+            path: "big.bin".into(),
+        };
+        page(answer(&mut synced.worker, download));
+        let big = blob();
+        answered(&mut synced, Ok(file("big.bin", &big)));
+        let seam = synced.replica.core.seam();
+        let path = dir.path().join("part");
+        seam.blob_status(big.id, BlobStatus::Downloading { got: 40, path })
+            .unwrap();
+        let shown = page(synced.worker.answer(next_request()));
+        assert!(shown.downloads[0].label.contains("40"), "{shown:?}");
+        assert_eq!(shown.content.unwrap().text_blob.as_ref(), Some(&a.blob_id));
+
+        let (b, shown) = text_and_page(shown_file(&mut synced, &dir, "b.txt", "two\n"));
+        assert_ne!(a.blob_id, b.blob_id);
+        assert_eq!(b.lines[0].text, "two");
+        assert_eq!(shown.content.unwrap().text_blob, Some(b.blob_id));
+
+        // Dart opens the page again after the hub failed, holding nothing the
+        // hub knows of.
+        page(answer(&mut synced.worker, open(session)));
+        let outs = answer(&mut synced.worker, show(WorkdirPaneKind::File, "a.txt"));
+        assert_eq!(text_and_page(outs).0, a);
     }
 
     #[test]

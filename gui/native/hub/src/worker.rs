@@ -104,7 +104,7 @@ use crate::signals::{
     SessionInfoIntent, SessionInfoShown, SessionIntent, SessionShown, SessionsIntent,
     SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, TimelineShown,
     UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown,
-    WorktreesIntent, WorktreesShown,
+    WorkdirTextShown, WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, owner_requests, sync_reports};
@@ -184,6 +184,8 @@ pub(crate) enum Out {
     Usage(UsageShown),
     UsageLimits(UsageLimitsShown),
     Workdir(WorkdirShown),
+    /// The text the workdir page shows, apart from the rest of it (D72).
+    WorkdirText(WorkdirTextShown),
     Worktrees(WorktreesShown),
     /// Of no page: what the preferences ask of the background service.
     BackgroundService(BackgroundServiceShown),
@@ -215,6 +217,7 @@ impl Out {
             Out::Usage(shown) => shown.send_signal_to_dart(),
             Out::UsageLimits(shown) => shown.send_signal_to_dart(),
             Out::Workdir(shown) => shown.send_signal_to_dart(),
+            Out::WorkdirText(shown) => shown.send_signal_to_dart(),
             Out::Worktrees(shown) => shown.send_signal_to_dart(),
             Out::BackgroundService(shown) => shown.send_signal_to_dart(),
             // No Dart side.

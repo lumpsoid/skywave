@@ -12,6 +12,7 @@ mod screen;
 mod text;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::DateTime;
 use skywave_replica::{
@@ -22,7 +23,7 @@ pub use screen::{
     ChangeRow, CommitRow, Content, DownloadRow, DownloadStage, EntryRow, Fetch, PaneBody, PushRow,
     PushStage, WorkdirScreen,
 };
-pub use text::{Line, Text};
+pub use text::{Line, Text, TextUpdate};
 
 use opening::{Step, Wish};
 use text::ShownText;
@@ -106,6 +107,8 @@ struct Opened {
     /// The last directory shown, where the files open.
     last_dir: String,
     text: ShownText,
+    /// The blob whose text the head holds ([`WorkdirPage::text_update`]).
+    text_sent: Option<BlobId>,
     /// The content last asked for because its pane shows it. One the user
     /// stopped is not asked for again.
     wanted: Option<BlobId>,
@@ -137,6 +140,7 @@ impl WorkdirPage {
             pane: WorkdirPane::Changes,
             last_dir: String::new(),
             text: ShownText::default(),
+            text_sent: None,
             wanted: None,
             wish: None,
             files_opened: 0,
@@ -390,6 +394,28 @@ impl WorkdirPage {
         }
         open.shown = Some(next.clone());
         Some(next)
+    }
+
+    /// The text `screen` shows, to send ahead of it: only when the head does
+    /// not hold it, as it holds the last one given since the page opened. The
+    /// text can be a megabyte, and most screens change something else.
+    pub fn text_update(&mut self, screen: &WorkdirScreen) -> Option<TextUpdate> {
+        let State::Open(open) = &mut self.state else {
+            return None;
+        };
+        let PaneBody::Content(content) = &screen.body else {
+            return None;
+        };
+        let text = content.text.as_ref()?.as_ref().ok()?;
+        let blob = content.blob.blob_id;
+        if open.text_sent.replace(blob) == Some(blob) {
+            return None;
+        }
+        Some(TextUpdate {
+            session: screen.session,
+            blob,
+            text: Arc::clone(text),
+        })
     }
 
     /// Runs one intent of the user's on the open page and answers with its

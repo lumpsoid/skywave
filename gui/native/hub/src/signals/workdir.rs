@@ -74,6 +74,19 @@ pub enum WorkdirShown {
     },
 }
 
+/// The page's second way out: the text of the diff or file it shows, sent
+/// once, before the first `WorkdirShown` whose `WorkdirContent::text_blob`
+/// names it. Dart keeps the last one while the page is open; each `Open` has
+/// it sent again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, RustSignal)]
+pub struct WorkdirTextShown {
+    pub session_id: String,
+    pub blob_id: String,
+    pub lines: Vec<WorkdirLine>,
+    /// `cut short: 1.0 MiB of 3.2 MiB shown`, when the text is longer.
+    pub cut: Option<String>,
+}
+
 /// Which pane of the workdir page shows, or `Show` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SignalPiece)]
 pub enum WorkdirPaneKind {
@@ -269,7 +282,7 @@ pub struct WorkdirEntryRow {
     pub path: String,
 }
 
-/// The diff or file a pane shows: its blob and the head of its text. Only the
+/// The diff or file a pane shows: its blob, and which text shows. Only the
 /// pane shown carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, SignalPiece)]
 pub struct WorkdirContent {
@@ -277,10 +290,9 @@ pub struct WorkdirContent {
     /// The whole diff or file on this device, once downloaded: Dart opens it
     /// as plain text.
     pub local_path: Option<String>,
-    /// Empty until it is downloaded.
-    pub lines: Vec<WorkdirLine>,
-    /// `cut short: 1.0 MiB of 3.2 MiB shown`, when the text is longer.
-    pub cut: Option<String>,
+    /// The blob whose text shows, as `WorkdirTextShown` gave it: Dart shows
+    /// no other. `None` until it is downloaded, and when it can't be read.
+    pub text_blob: Option<String>,
     /// The downloaded file could not be read.
     pub error: Option<String>,
 }
