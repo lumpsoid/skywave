@@ -181,6 +181,61 @@ void main() {
     ]);
   });
 
+  testWidgets('a new screen builds again only the lines it changed', (
+    tester,
+  ) async {
+    Widget built(int line) => tester.widget(
+      find.descendant(
+        of: find.byKey(Key('crop-line-$line')),
+        matching: find.byType(InkWell),
+      ),
+    );
+    IconData? icon(int line) => tester
+        .widget<Icon>(
+          find.descendant(
+            of: find.byKey(Key('crop-line-$line')),
+            matching: find.byType(Icon),
+          ),
+        )
+        .icon;
+    await pump(tester, _ready(window: _window));
+    final before = [for (var line = 0; line < 3; line++) built(line)];
+
+    await show(
+      tester,
+      _ready(
+        window: CropWindow(
+          from: 0,
+          lines: [
+            _window.lines[0],
+            const CropLine(text: 'line 2', kept: true),
+            // Equal, but decoded again.
+            CropLine(text: 'line ${1 + 2}', kept: false),
+          ],
+        ),
+      ),
+    );
+    expect(built(0), same(before[0]));
+    expect(built(1), isNot(same(before[1])));
+    expect(icon(1), Icons.check_box);
+    expect(built(2), same(before[2]));
+
+    // The line tapped last is marked: it and the one before it build again.
+    await tester.tap(find.byKey(const Key('crop-line-2')));
+    await tester.pump();
+    final marked = built(2);
+    expect(marked, isNot(same(before[2])));
+    expect(built(0), same(before[0]));
+    await tester.tap(find.byKey(const Key('crop-line-0')));
+    await tester.pump();
+    expect(built(0), isNot(same(before[0])));
+    expect(built(2), isNot(same(marked)));
+    expect(sent, [
+      const CropIntentToggle(first: 2, last: 2),
+      const CropIntentToggle(first: 0, last: 0),
+    ]);
+  });
+
   testWidgets('a new hub is asked for the page and its window again', (
     tester,
   ) async {

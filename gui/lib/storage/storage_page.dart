@@ -10,6 +10,7 @@ import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/storage/storage_kind_bar.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
+import 'package:skywave_gui/ui/kept.dart';
 
 typedef StorageChannel = PageChannel<StorageShown, StorageIntent>;
 
@@ -234,36 +235,45 @@ class _StoragePageState extends State<StoragePage> {
           child: Text(status, style: muted),
         ),
       if (server != null)
-        _StoreCard(
-          header: 'Server',
-          scope: 'server',
-          store: server,
-          onReclaim: () => _send(const StorageIntentReclaimServer()),
+        Kept(
+          inputs: server,
+          build: () => _StoreCard(
+            header: 'Server',
+            scope: 'server',
+            store: server,
+            onReclaim: () => _send(const StorageIntentReclaimServer()),
+          ),
         ),
       // Without a report too, so that a failed first read is said.
       if (device != null || deviceStatus != null)
-        _StoreCard(
-          header: 'This device',
-          scope: 'device',
-          note: deviceStatus,
-          store: device,
-          onReclaim: () => _send(const StorageIntentReclaimDevice()),
+        Kept(
+          inputs: (device, deviceStatus),
+          build: () => _StoreCard(
+            header: 'This device',
+            scope: 'device',
+            note: deviceStatus,
+            store: device,
+            onReclaim: () => _send(const StorageIntentReclaimDevice()),
+          ),
         ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final grouping in StorageGroupingView.values)
-              ChoiceChip(
-                key: Key('storage-grouping-${grouping.name}'),
-                label: Text(storageGroupingLabel(grouping)),
-                selected: storage.grouping == grouping,
-                onSelected: (_) =>
-                    _send(StorageIntentPickGrouping(grouping: grouping)),
-              ),
-          ],
+        child: Kept(
+          inputs: storage.grouping,
+          build: () => Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final grouping in StorageGroupingView.values)
+                ChoiceChip(
+                  key: Key('storage-grouping-${grouping.name}'),
+                  label: Text(storageGroupingLabel(grouping)),
+                  selected: storage.grouping == grouping,
+                  onSelected: (_) =>
+                      _send(StorageIntentPickGrouping(grouping: grouping)),
+                ),
+            ],
+          ),
         ),
       ),
       if (storage.emptyLabel case final empty?)
@@ -271,7 +281,7 @@ class _StoragePageState extends State<StoragePage> {
           padding: const EdgeInsets.all(16),
           child: Text(empty, style: muted),
         ),
-      for (final row in storage.rows) _row(row),
+      for (final row in storage.rows) Kept(inputs: row, build: () => _row(row)),
     ];
   }
 
@@ -302,7 +312,7 @@ class _StoragePageState extends State<StoragePage> {
           if (row.target case final target?)
             BlobMenu(
               target: target,
-              onCrop: widget.onCrop,
+              onCrop: (target) => widget.onCrop(target),
               onDelete: (blobId) =>
                   _send(StorageIntentDeleteBlob(blobId: blobId)),
               onDiscard: (commandId) =>

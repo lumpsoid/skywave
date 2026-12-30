@@ -228,8 +228,9 @@ around each child it holds.
    same. `Kept` (`gui/lib/ui/kept.dart`) does that for any part: give it
    the values the part reads as `inputs`. The session list has one around
    its frame, its scope bar and each row and header, the session page
-   around its composer; `timeline_view.dart` keeps each row's widget by
-   its row object. `updateChild` then skips the subtree.
+   around its composer, the crop, storage and workdir pages around their
+   lines and rows, chips and cards; `timeline_view.dart` keeps each row's
+   widget by its row object. `updateChild` then skips the subtree.
 4. **Don't let a covered page rebuild for nothing.** It is not painted,
    but each `setState` builds it in full. Have it tell Rust it is covered,
    so nothing is sent until it opens again (`SessionsIntent::Cover`,

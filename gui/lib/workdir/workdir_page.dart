@@ -10,6 +10,7 @@ import 'package:skywave_gui/screen/readable_width.dart';
 import 'package:skywave_gui/session/look.dart';
 import 'package:skywave_gui/src/bindings/bindings.dart';
 import 'package:skywave_gui/ui/failure_note.dart';
+import 'package:skywave_gui/ui/kept.dart';
 import 'package:skywave_gui/workdir/workdir_files.dart';
 
 typedef WorkdirChannel = PageChannel<WorkdirShown, WorkdirIntent>;
@@ -317,28 +318,31 @@ class _WorkdirPageState extends State<WorkdirPage> {
     return [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-        child: Wrap(
-          spacing: 8,
-          children: [
-            ChoiceChip(
-              key: const Key('workdir-tab-changes'),
-              label: const Text('Changes'),
-              selected: onChanges,
-              onSelected: (_) => _show(WorkdirPaneKind.changes),
-            ),
-            ChoiceChip(
-              key: const Key('workdir-tab-commits'),
-              label: const Text('Commits'),
-              selected: onCommits,
-              onSelected: (_) => _show(WorkdirPaneKind.commits),
-            ),
-            ChoiceChip(
-              key: const Key('workdir-tab-files'),
-              label: const Text('Files'),
-              selected: !onChanges && !onCommits,
-              onSelected: (_) => _send(const WorkdirIntentShowFiles()),
-            ),
-          ],
+        child: Kept(
+          inputs: (onChanges, onCommits),
+          build: () => Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                key: const Key('workdir-tab-changes'),
+                label: const Text('Changes'),
+                selected: onChanges,
+                onSelected: (_) => _show(WorkdirPaneKind.changes),
+              ),
+              ChoiceChip(
+                key: const Key('workdir-tab-commits'),
+                label: const Text('Commits'),
+                selected: onCommits,
+                onSelected: (_) => _show(WorkdirPaneKind.commits),
+              ),
+              ChoiceChip(
+                key: const Key('workdir-tab-files'),
+                label: const Text('Files'),
+                selected: !onChanges && !onCommits,
+                onSelected: (_) => _send(const WorkdirIntentShowFiles()),
+              ),
+            ],
+          ),
         ),
       ),
       Padding(
@@ -421,43 +425,9 @@ class _ListPane extends StatelessWidget {
             onTap: () => send(const WorkdirIntentBack()),
           ),
         for (final entry in screen.entries)
-          ListTile(
-            dense: true,
-            leading: Icon(
-              entry.opens == WorkdirPaneKind.dir
-                  ? Icons.folder_outlined
-                  : Icons.description_outlined,
-            ),
-            title: Text(entry.name),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (entry.detail != null) Text(entry.detail!, style: muted),
-                if (entry.opens == WorkdirPaneKind.file)
-                  IconButton(
-                    key: ValueKey('workdir-open-${entry.path}'),
-                    tooltip: 'Open',
-                    icon: const Icon(Icons.open_in_new),
-                    onPressed: () =>
-                        send(WorkdirIntentOpenFile(path: entry.path)),
-                  ),
-                if (entry.opens == WorkdirPaneKind.file)
-                  IconButton(
-                    key: ValueKey('workdir-download-${entry.path}'),
-                    tooltip: 'Download',
-                    icon: const Icon(Icons.download_outlined),
-                    onPressed: () =>
-                        send(WorkdirIntentDownload(path: entry.path)),
-                  ),
-              ],
-            ),
-            onTap: () => send(
-              WorkdirIntentShow(
-                pane: entry.opens,
-                path: entry.path,
-                untracked: false,
-              ),
-            ),
+          Kept(
+            inputs: entry,
+            build: () => _EntryTile(entry: entry, send: send),
           ),
         if (wording != null)
           Padding(
@@ -688,6 +658,58 @@ class _PushesPanel extends StatelessWidget {
   }
 }
 
+/// One entry of a directory: a tap shows it; a file has its open and download
+/// buttons.
+class _EntryTile extends StatelessWidget {
+  const _EntryTile({required this.entry, required this.send});
+
+  final WorkdirEntryRow entry;
+  final _Send send;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(color: SkyColors.of(context).muted);
+    final detail = entry.detail;
+    return ListTile(
+      dense: true,
+      leading: Icon(
+        entry.opens == WorkdirPaneKind.dir
+            ? Icons.folder_outlined
+            : Icons.description_outlined,
+      ),
+      title: Text(entry.name),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (detail != null) Text(detail, style: muted),
+          if (entry.opens == WorkdirPaneKind.file)
+            IconButton(
+              key: ValueKey('workdir-open-${entry.path}'),
+              tooltip: 'Open',
+              icon: const Icon(Icons.open_in_new),
+              onPressed: () => send(WorkdirIntentOpenFile(path: entry.path)),
+            ),
+          if (entry.opens == WorkdirPaneKind.file)
+            IconButton(
+              key: ValueKey('workdir-download-${entry.path}'),
+              tooltip: 'Download',
+              icon: const Icon(Icons.download_outlined),
+              onPressed: () => send(WorkdirIntentDownload(path: entry.path)),
+            ),
+        ],
+      ),
+      onTap: () => send(
+        WorkdirIntentShow(
+          pane: entry.opens,
+          path: entry.path,
+          untracked: false,
+        ),
+      ),
+    );
+  }
+}
+
 /// One changed file: its mark coloured by how it changed, its path, its
 /// line counts.
 class _ChangeTile extends StatelessWidget {
@@ -805,12 +827,6 @@ class _TextPane extends StatelessWidget {
     final blob = content.blob;
     final error = content.error;
     final cut = text?.cut;
-    final base = theme.textTheme.bodySmall!.copyWith(
-      fontFamily: monoFamily,
-      fontFamilyFallback: monoFallback,
-      height: 1.35,
-      color: theme.colorScheme.onSurface,
-    );
     final numbered = screen.pane == WorkdirPaneKind.file;
     final lines = text?.lines ?? const <WorkdirLine>[];
     final width = '${lines.length}'.length;
@@ -858,29 +874,53 @@ class _TextPane extends StatelessWidget {
               itemCount: lines.length,
               itemBuilder: (context, i) {
                 final line = lines[i];
-                final selectable = _SelectableLine(
-                  text: line.text,
-                  style: _style(line.kind, base, colors),
-                );
-                if (!numbered) {
-                  return selectable;
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SelectionContainer.disabled(
-                      child: Text(
-                        '${'${i + 1}'.padLeft(width)}  ',
-                        style: base.copyWith(color: colors.muted),
-                      ),
-                    ),
-                    Expanded(child: selectable),
-                  ],
+                final number = numbered ? '${i + 1}'.padLeft(width) : null;
+                return Kept(
+                  inputs: (line, number),
+                  build: () => _TextLine(line: line, number: number),
                 );
               },
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// One line of a diff, coloured by its kind, or of a file, after its
+/// [number].
+class _TextLine extends StatelessWidget {
+  const _TextLine({required this.line, required this.number});
+
+  final WorkdirLine line;
+
+  /// Padded to the width of the file's last; null in a diff.
+  final String? number;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = SkyColors.of(context);
+    final base = theme.textTheme.bodySmall!.copyWith(
+      fontFamily: monoFamily,
+      fontFamilyFallback: monoFallback,
+      height: 1.35,
+      color: theme.colorScheme.onSurface,
+    );
+    final selectable = _SelectableLine(
+      text: line.text,
+      style: _style(line.kind, base, colors),
+    );
+    final number = this.number;
+    if (number == null) return selectable;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SelectionContainer.disabled(
+          child: Text('$number  ', style: base.copyWith(color: colors.muted)),
+        ),
+        Expanded(child: selectable),
       ],
     );
   }
