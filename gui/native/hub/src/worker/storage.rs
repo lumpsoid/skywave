@@ -120,6 +120,12 @@ pub(crate) fn reclaim_step(shared: &Shared, page: &mut StoragePage, req: u64) ->
     outs(page.reclaim_step(req, &shared.core))
 }
 
+/// Takes one step of deleting what removed sessions left, the page open or
+/// not. At its end an open page reads this device's report again.
+pub(crate) fn purge_step(shared: &Shared, page: &mut StoragePage) -> Vec<Out> {
+    outs(page.purge_step(&shared.core))
+}
+
 /// Has the page follow the replica's change: a blob of its report gone since
 /// its last look asks for the reports again. Before the follows.
 pub(crate) fn follow(shared: &Shared, page: &mut StoragePage) {
@@ -486,6 +492,24 @@ mod tests {
             "{outs:?}"
         );
         assert!(!row(&storage(outs)).session.as_ref().unwrap().opens);
+    }
+
+    #[test]
+    fn the_end_of_a_purge_has_the_open_page_read_this_device_again() {
+        let mut f = Fixture::new();
+        let session_ids = f.session_ids();
+        f.ask(StorageIntent::Remove { session_ids });
+        let asked: Vec<_> = f.synced.owner.try_iter().collect();
+        assert_eq!(asked, [OwnerRequest::PurgeDeleted]);
+
+        let step = Request::Owner(OwnerRequest::PurgeDeleted);
+        // The numbers before stay until the new ones are read.
+        assert_eq!(f.synced.worker.answer(step), []);
+        let asked: Vec<_> = f.synced.owner.try_iter().collect();
+        let [OwnerRequest::DeviceStorage { req }] = asked[..] else {
+            panic!("expected this device's report asked for, got {asked:?}");
+        };
+        f.read_device(req);
     }
 
     #[test]

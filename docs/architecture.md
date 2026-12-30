@@ -1845,6 +1845,10 @@ no longer decodes rather than failing.
   queues the next on itself the same way (`Core::reclaim_step`), so what else
   it has to do goes in between. On the GUI the owner is the worker, which
   hands each step to the storage page, open or not (`StoragePage::reclaim_step`).
+  The purge of removed sessions goes to it the same way
+  (`StoragePage::purge_step`): its last step has the open screen read this
+  device's report again, which then offers the pages they left, and a scan
+  under way starts over.
   A full `VACUUM` would hold the one connection, and so every page, for
   seconds. A database needs `auto_vacuum = INCREMENTAL` for this: a new one is
   created with it, and one of an older build is rewritten by one `VACUUM` when

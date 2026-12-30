@@ -19,7 +19,8 @@ use skywave_present::storage::{self, SessionFacts, row_target, rows};
 use skywave_present::text::clean_line;
 use skywave_replica::{
     Action, Ask, BlobCommand, BlobId, CommandId, Core, DeviceScanStep, DeviceStatus, DeviceStorage,
-    OwnerRequest, SessionId, Storage, StorageReport, StorageStatus, StorageView, TransportError,
+    OwnerRequest, Purge, SessionId, Storage, StorageReport, StorageStatus, StorageView,
+    TransportError,
 };
 
 use crate::pieces::BlobTargetView;
@@ -369,6 +370,27 @@ impl StoragePage {
         }
     }
 
+    /// Takes one step of deleting what removed sessions left, the page open or
+    /// not ([`Core::purge_step`]). The last one has an open page read this
+    /// device's report again: the one shown, or being read, is from before
+    /// that. A step that fails ends the purge until the next removal or start,
+    /// and is only logged: the sessions are gone for the user already. `None`
+    /// while closed, and when the screen is the one already shown.
+    pub fn purge_step(&mut self, core: &Core) -> Option<StorageScreen> {
+        match core.purge_step() {
+            Ok(Purge::More) => return None,
+            Ok(Purge::Done) => {}
+            Err(error) => {
+                tracing::warn!(%error, "cannot delete what removed sessions left");
+                return None;
+            }
+        }
+        if self.is_open() {
+            request(core, self.storage.device_changed());
+        }
+        self.changed(core)
+    }
+
     /// This device's reclaim `req` stopped halfway: the screen says why. An
     /// older one changes nothing. `None` while closed.
     fn device_reclaim_failed(
@@ -605,7 +627,9 @@ mod tests {
     use skywave_proto::{
         BlobStorage, BlobUse, ContextId, Event, EventBatch, EventKind, SessionStorage,
     };
-    use skywave_replica::{DeviceId, PairedCredentials, PairedLink, Request, Seam, Seq};
+    use skywave_replica::{
+        DeviceId, DeviceScan, PairedCredentials, PairedLink, Request, Seam, Seq,
+    };
 
     use super::*;
 
@@ -1017,6 +1041,55 @@ mod tests {
         assert_eq!(f.queued(), 0);
         let screen = f.call(|page, modules| page.tick(session, true, modules.core));
         assert_eq!(screen, before);
+    }
+
+    #[test]
+    fn the_end_of_a_purge_has_an_open_page_read_this_device_again() {
+        let mut f = Fixture::new();
+        let sessions = [f.session(true), f.session(true)];
+        f.opened(report(&sessions, &[]));
+        f.call(|page, modules| page.remove(&sessions[..1], modules))
+            .unwrap();
+        assert_eq!(f.asked(), [], "not before the purge ends");
+        let screen = f.call(|page, modules| page.purge_step(modules.core));
+        let asked = f.asked();
+        let [Ask::Owner(OwnerRequest::DeviceStorage { req })] = asked[..] else {
+            panic!("expected this device's report asked for, got {asked:?}");
+        };
+        assert_eq!(screen, None, "the one before stays until it is read");
+
+        // One that ends while the report is read starts that over: its steps
+        // are asked for already.
+        f.call(|page, modules| page.device_step(req, modules.core));
+        f.asked();
+        f.call(|page, modules| page.remove(&sessions[1..], modules))
+            .unwrap();
+        f.call(|page, modules| page.purge_step(modules.core));
+        assert_eq!(f.asked(), []);
+        assert_eq!(
+            f.page.storage.device_scan(req),
+            Some(&mut DeviceScan::default())
+        );
+    }
+
+    #[test]
+    fn a_purge_goes_on_with_the_page_closed_and_reads_nothing() {
+        let mut f = Fixture::new();
+        let session = f.session(true);
+        f.opened(report(&[session], &[]));
+        f.call(|page, modules| page.remove(&[session], modules))
+            .unwrap();
+        f.page.close(1);
+        assert_eq!(f.call(|page, modules| page.purge_step(modules.core)), None);
+        assert_eq!(f.asked(), []);
+        // A scan sizes every event there is, a removed session's too.
+        let mut scan = DeviceScan::default();
+        let left = loop {
+            if let DeviceScanStep::Done(left) = f.core.device_scan_step(&mut scan).unwrap() {
+                break left;
+            }
+        };
+        assert_eq!(left.sessions, []);
     }
 
     #[test]
