@@ -324,6 +324,7 @@ class ScreenNavigator extends StatelessWidget {
             key: ValueKey((at, route)),
             child: WorkdirPage(
               channel: channels.workdir,
+              text: channels.workdirText,
               link: link,
               sessionId: sessionId,
               onBack: () => routes.back(route),

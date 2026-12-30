@@ -5,8 +5,8 @@
 //! cargo test --release -p hub --lib workdir_cost -- --ignored --nocapture
 //! ```
 //!
-//! The page's text is at most 20,000 lines or 1 MiB, and each screen carries
-//! all of it, whatever changed. Per case, through the real
+//! The page's text is at most 20,000 lines or 1 MiB, and goes out once, ahead
+//! of the first screen that shows it. Per case, through the real
 //! [`Worker::answer`](super::Worker::answer) until its signals are serialized
 //! as rinf does:
 //!
@@ -15,7 +15,7 @@
 //! - `an event`: an agent's message, which has the page look and send nothing.
 //!
 //! Then the parts of `sent again` alone: the page's `controller`, the `mapping`
-//! to the signal, and its `serializing`.
+//! to the signals, and their `serializing`.
 
 use std::fmt::Write;
 use std::time::{Duration, Instant};
@@ -96,10 +96,12 @@ fn measure(lines: usize) {
         let screen = screen.unwrap().unwrap();
         assert_eq!(screen.session, session);
         let started = Instant::now();
-        let out = workdir::answer(Ok(Some(screen)));
+        let outs = workdir::answer(&mut worker.pages.workdir, Ok(Some(screen)));
         let mapped = started.elapsed();
         let started = Instant::now();
-        out.as_ref().map(serialized);
+        for out in &outs {
+            serialized(out);
+        }
         if n >= WARM_UP {
             controller.push(shown);
             mapping.push(mapped);

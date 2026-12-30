@@ -29,6 +29,7 @@ typedef _Send = void Function(WorkdirIntent intent);
 class WorkdirPage extends StatefulWidget {
   const WorkdirPage({
     required this.channel,
+    required this.text,
     required this.link,
     required this.sessionId,
     required this.onBack,
@@ -38,6 +39,10 @@ class WorkdirPage extends StatefulWidget {
   });
 
   final WorkdirChannel channel;
+
+  /// The text of the diff or file shown, sent once ahead of the first screen
+  /// that names it, so that no other screen carries it.
+  final Stream<WorkdirTextShown> text;
   final AppBarLink link;
 
   /// How files are opened, saved and picked on this device.
@@ -66,9 +71,13 @@ class _WorkdirPageState extends State<WorkdirPage> {
   final int _visit = ++_visits;
 
   late final StreamSubscription<WorkdirShown> _subscription;
+  late final StreamSubscription<WorkdirTextShown> _texts;
 
   /// The last screen Rust sent; null before the answer to `Open`.
   WorkdirScreen? _screen;
+
+  /// The last text Rust sent, shown while the screen names its blob.
+  WorkdirTextShown? _text;
 
   /// Why the last thing the user asked for failed, shown until the next.
   String? _failure;
@@ -85,6 +94,7 @@ class _WorkdirPageState extends State<WorkdirPage> {
   void initState() {
     super.initState();
     _subscription = widget.channel.shown.listen(_onShown);
+    _texts = widget.text.listen(_onText);
     widget.channel.epoch.addListener(_open);
     _open();
   }
@@ -95,6 +105,7 @@ class _WorkdirPageState extends State<WorkdirPage> {
     widget.channel.epoch.removeListener(_open);
     widget.channel.send(WorkdirIntentClose(visit: _visit));
     unawaited(_subscription.cancel());
+    unawaited(_texts.cancel());
     super.dispose();
   }
 
@@ -108,6 +119,12 @@ class _WorkdirPageState extends State<WorkdirPage> {
         sessionId: widget.sessionId,
       ),
     );
+  }
+
+  /// Keeps the text for the screen that names it, which comes next and draws
+  /// it.
+  void _onText(WorkdirTextShown text) {
+    if (text.sessionId == widget.sessionId) _text = text;
   }
 
   void _onShown(WorkdirShown shown) {
@@ -289,6 +306,7 @@ class _WorkdirPageState extends State<WorkdirPage> {
   }
 
   List<Widget> _children(BuildContext context, WorkdirScreen screen) {
+    final text = _text;
     final theme = Theme.of(context);
     final colors = SkyColors.of(context);
     final fetch = screen.fetchLabel;
@@ -354,6 +372,7 @@ class _WorkdirPageState extends State<WorkdirPage> {
           WorkdirPaneKind.dir => _ListPane(screen: screen, send: _send),
           WorkdirPaneKind.diff || WorkdirPaneKind.file => _TextPane(
             screen: screen,
+            text: text?.blobId == screen.content?.textBlob ? text : null,
             onOpen: _openText,
             send: _send,
           ),
@@ -751,11 +770,15 @@ class _CommitTile extends StatelessWidget {
 class _TextPane extends StatelessWidget {
   const _TextPane({
     required this.screen,
+    required this.text,
     required this.onOpen,
     required this.send,
   });
 
   final WorkdirScreen screen;
+
+  /// The text the screen names, or null while it names none.
+  final WorkdirTextShown? text;
 
   /// Opens the whole file on this device, of a path in the workdir.
   final void Function(String source, String path) onOpen;
@@ -781,7 +804,7 @@ class _TextPane extends StatelessWidget {
     }
     final blob = content.blob;
     final error = content.error;
-    final cut = content.cut;
+    final cut = text?.cut;
     final base = theme.textTheme.bodySmall!.copyWith(
       fontFamily: monoFamily,
       fontFamilyFallback: monoFallback,
@@ -789,7 +812,7 @@ class _TextPane extends StatelessWidget {
       color: theme.colorScheme.onSurface,
     );
     final numbered = screen.pane == WorkdirPaneKind.file;
-    final lines = content.lines;
+    final lines = text?.lines ?? const <WorkdirLine>[];
     final width = '${lines.length}'.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

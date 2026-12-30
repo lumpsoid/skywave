@@ -35,6 +35,7 @@ class PageChannels {
     required this.usage,
     required this.usageLimits,
     required this.workdir,
+    required this.workdirText,
     required this.worktrees,
   });
 
@@ -57,5 +58,9 @@ class PageChannels {
   final UsageChannel usage;
   final UsageLimitsChannel usageLimits;
   final WorkdirChannel workdir;
+
+  /// The workdir page's second way out: the text of the diff or file it shows
+  /// (D72).
+  final Stream<WorkdirTextShown> workdirText;
   final WorktreesChannel worktrees;
 }

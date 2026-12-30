@@ -61,6 +61,7 @@ PageChannels silentChannels({
   usage: silentChannel(),
   usageLimits: silentChannel(),
   workdir: silentChannel(),
+  workdirText: const Stream.empty(),
   worktrees: silentChannel(),
 );
 

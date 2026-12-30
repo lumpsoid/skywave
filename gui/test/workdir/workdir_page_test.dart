@@ -79,17 +79,20 @@ void main() {
   );
 
   late StreamController<WorkdirShown> shown;
+  late StreamController<WorkdirTextShown> texts;
   late ValueNotifier<int> epoch;
   late List<bool> inside;
   late int backs;
   setUp(() {
     shown = StreamController.broadcast(sync: true);
+    texts = StreamController.broadcast(sync: true);
     epoch = ValueNotifier(3);
     inside = [];
     backs = 0;
   });
   tearDown(() {
     unawaited(shown.close());
+    unawaited(texts.close());
     epoch.dispose();
   });
 
@@ -104,6 +107,7 @@ void main() {
             send: sent.add,
             epoch: epoch,
           ),
+          text: texts.stream,
           link: silentLink(),
           sessionId: 's-1',
           onBack: () => backs++,
@@ -115,10 +119,28 @@ void main() {
     return sent;
   }
 
-  /// Shows the page with [s] on it, and drops the `Open` it sends.
-  Future<List<WorkdirIntent>> pump(WidgetTester tester, WorkdirScreen s) async {
+  WorkdirTextShown textOf(
+    String blobId,
+    List<WorkdirLine> lines, {
+    String? cut,
+    String sessionId = 's-1',
+  }) => WorkdirTextShown(
+    sessionId: sessionId,
+    blobId: blobId,
+    lines: lines,
+    cut: cut,
+  );
+
+  /// Shows the page with [s] on it, after the [text] it names, and drops the
+  /// `Open` it sends.
+  Future<List<WorkdirIntent>> pump(
+    WidgetTester tester,
+    WorkdirScreen s, {
+    WorkdirTextShown? text,
+  }) async {
     final sent = await place(tester);
     sent.clear();
+    if (text != null) texts.add(text);
     shown.add(WorkdirShownWorkdir(workdir: s));
     await tester.pump();
     return sent;
@@ -353,14 +375,14 @@ void main() {
             canDownload: false,
           ),
           localPath: '/data/blobs/b',
-          lines: [
-            WorkdirLine(kind: WorkdirLineKind.hunk, text: '@@ -1 +1 @@'),
-            WorkdirLine(kind: WorkdirLineKind.removed, text: '---x'),
-            WorkdirLine(kind: WorkdirLineKind.added, text: '+new'),
-          ],
-          cut: 'cut short: 1.0 MiB of 3.0 MiB shown',
+          textBlob: 'b-1',
         ),
       ),
+      text: textOf('b-1', const [
+        WorkdirLine(kind: WorkdirLineKind.hunk, text: '@@ -1 +1 @@'),
+        WorkdirLine(kind: WorkdirLineKind.removed, text: '---x'),
+        WorkdirLine(kind: WorkdirLineKind.added, text: '+new'),
+      ], cut: 'cut short: 1.0 MiB of 3.0 MiB shown'),
     );
     for (final text in [
       '@@ -1 +1 @@',
@@ -399,7 +421,6 @@ void main() {
             label: 'download failed: offline · 812 B',
             canDownload: true,
           ),
-          lines: [],
         ),
       ),
     );
@@ -423,16 +444,68 @@ void main() {
             canDownload: false,
           ),
           localPath: '/data/blobs/b',
-          lines: [
-            WorkdirLine(kind: WorkdirLineKind.plain, text: 'fn main() {}'),
-            WorkdirLine(kind: WorkdirLineKind.plain, text: '-not a diff'),
-          ],
+          textBlob: 'b-3',
         ),
       ),
+      text: textOf('b-3', const [
+        WorkdirLine(kind: WorkdirLineKind.plain, text: 'fn main() {}'),
+        WorkdirLine(kind: WorkdirLineKind.plain, text: '-not a diff'),
+      ]),
     );
     expect(find.text('fn main() {}'), findsOneWidget);
     expect(find.text('1  '), findsOneWidget);
     expect(find.text('2  '), findsOneWidget);
+  });
+
+  testWidgets('only the text the screen names is shown, and it stays for the '
+      'next screens', (tester) async {
+    WorkdirTextShown line(String blobId, String text, {String? sessionId}) =>
+        textOf(blobId, [
+          WorkdirLine(kind: WorkdirLineKind.plain, text: text),
+        ], sessionId: sessionId ?? 's-1');
+    WorkdirShown naming(String? blobId, {String header = 'a.txt'}) =>
+        WorkdirShownWorkdir(
+          workdir: screen(
+            pane: WorkdirPaneKind.file,
+            path: 'a.txt',
+            header: header,
+            content: WorkdirContent(
+              blob: const BlobFacts(
+                blobId: 'b-1',
+                state: BlobStateKind.available,
+                label: 'downloaded',
+                canDownload: false,
+              ),
+              textBlob: blobId,
+            ),
+          ),
+        );
+    await place(tester);
+    texts.add(line('b-1', 'one'));
+    shown.add(naming('b-1'));
+    await tester.pump();
+    expect(find.text('one'), findsOneWidget);
+
+    shown.add(naming('b-1', header: 'a.txt  4 B'));
+    await tester.pump();
+    expect(find.text('a.txt  4 B', findRichText: true), findsOneWidget);
+    expect(find.text('one'), findsOneWidget);
+
+    texts.add(line('b-9', 'of another page', sessionId: 's-2'));
+    shown.add(naming('b-1'));
+    await tester.pump();
+    expect(find.text('one'), findsOneWidget);
+
+    shown.add(naming(null));
+    await tester.pump();
+    expect(find.text('one'), findsNothing);
+    shown.add(naming('b-2'));
+    await tester.pump();
+    expect(find.text('one'), findsNothing);
+    texts.add(line('b-2', 'two'));
+    shown.add(naming('b-2'));
+    await tester.pump();
+    expect(find.text('two'), findsOneWidget);
   });
 
   // A file of two lines with a blank one between, and the clipboard writes.
@@ -467,13 +540,14 @@ void main() {
             canDownload: false,
           ),
           localPath: '/data/blobs/b',
-          lines: [
-            WorkdirLine(kind: WorkdirLineKind.plain, text: 'fn main() {}'),
-            WorkdirLine(kind: WorkdirLineKind.plain, text: ''),
-            WorkdirLine(kind: WorkdirLineKind.plain, text: '-not a diff'),
-          ],
+          textBlob: 'b-3',
         ),
       ),
+      text: textOf('b-3', const [
+        WorkdirLine(kind: WorkdirLineKind.plain, text: 'fn main() {}'),
+        WorkdirLine(kind: WorkdirLineKind.plain, text: ''),
+        WorkdirLine(kind: WorkdirLineKind.plain, text: '-not a diff'),
+      ]),
     );
     return copied;
   }

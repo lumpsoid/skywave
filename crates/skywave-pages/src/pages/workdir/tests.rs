@@ -472,3 +472,69 @@ fn the_text_shown_is_a_diffs_lines_by_kind_or_a_files_plain_ones() {
     assert_eq!(kinds, expected);
     assert_eq!(text.cut, None);
 }
+
+/// Shows the file at `path`, whose content `blob` is on the device as `text`.
+fn show_a_file(f: &mut Fixture, path: &str, blob: &BlobRef, text: &str) -> WorkdirScreen {
+    f.asked();
+    let pane = WorkdirPane::File { path: path.into() };
+    f.on(|page, modules| page.show(pane, modules, NOW));
+    f.answer(Ok(file(path, blob)));
+    let local = f._dir.path().join(blob.id.0.to_string());
+    std::fs::write(&local, text).unwrap();
+    let here = skywave_replica::BlobStatus::Available { path: local };
+    f.seam.blob_status(blob.id, here).unwrap();
+    f.synced().unwrap().unwrap()
+}
+
+#[test]
+fn the_head_is_given_a_text_once_until_another_or_the_next_open() {
+    let mut f = Fixture::new();
+    let shown = f.open();
+    assert_eq!(f.page.text_update(&shown), None, "a list has no text");
+    let (a, b) = (blob(), blob());
+
+    let shown = show_a_file(&mut f, "a.txt", &a, "one\ntwo\n");
+    let update = f.page.text_update(&shown).unwrap();
+    assert_eq!((update.session, update.blob), (f.session, a.id));
+    assert_eq!(update.text.lines.len(), 2);
+    let shown = f.on(|page, m| page.download("b.txt".into(), m, NOW));
+    assert_eq!(f.page.text_update(&shown), None, "the head holds it");
+
+    // From a list back to the same file: the head still holds it.
+    let shown = f.on(|page, m| page.back(m, NOW));
+    assert_eq!(f.page.text_update(&shown), None);
+    let pane = WorkdirPane::File {
+        path: "a.txt".into(),
+    };
+    let shown = f.on(|page, m| page.show(pane.clone(), m, NOW));
+    assert!(shown.content().unwrap().text.is_some());
+    assert_eq!(f.page.text_update(&shown), None);
+
+    let shown = show_a_file(&mut f, "b.txt", &b, "three\n");
+    assert_eq!(f.page.text_update(&shown).unwrap().blob, b.id);
+    let shown = f.on(|page, m| page.show(pane.clone(), m, NOW));
+    assert_eq!(f.page.text_update(&shown).unwrap().blob, a.id);
+
+    f.open();
+    let shown = f.on(|page, m| page.show(pane, m, NOW));
+    assert_eq!(f.page.text_update(&shown).unwrap().blob, a.id);
+}
+
+#[test]
+fn a_text_that_cannot_be_read_is_an_error_on_the_screen_alone() {
+    let mut f = Fixture::new();
+    f.open();
+    let gone = blob();
+    let path = f._dir.path().join(gone.id.0.to_string());
+    let shown = show_a_file(&mut f, "a.txt", &gone, "one\n");
+    assert!(f.page.text_update(&shown).is_some());
+
+    f.open();
+    std::fs::remove_file(path).unwrap();
+    let pane = WorkdirPane::File {
+        path: "a.txt".into(),
+    };
+    let shown = f.on(|page, m| page.show(pane, m, NOW));
+    assert!(shown.content().unwrap().text.clone().unwrap().is_err());
+    assert_eq!(f.page.text_update(&shown), None);
+}

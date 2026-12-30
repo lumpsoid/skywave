@@ -47,7 +47,8 @@
 //! - [`usage_limits`]: the usage limits page's own channel
 //!   (`UsageLimitsIntent` in, `UsageLimitsShown` out).
 //! - [`workdir`]: a session's workdir page's own channel (`WorkdirIntent` in,
-//!   `WorkdirShown` out).
+//!   `WorkdirShown` out), and its second way out, `WorkdirTextShown`: the
+//!   text of the diff or file shown, once per blob (D72).
 //! - [`worktrees`]: the worktrees page's own channel (`WorktreesIntent` in,
 //!   `WorktreesShown` out).
 //!
@@ -146,6 +147,7 @@ pub use workdir::{
     WorkdirChangeKind, WorkdirChangeRow, WorkdirCommitRow, WorkdirContent, WorkdirDownloadRow,
     WorkdirEntryRow, WorkdirIntent, WorkdirLine, WorkdirLineKind, WorkdirOpenedFile,
     WorkdirPaneKind, WorkdirPushProposal, WorkdirPushRow, WorkdirScreen, WorkdirShown,
+    WorkdirTextShown,
 };
 pub use worktrees::{
     WorktreeRepoView, WorktreeSessionView, WorktreeTagView, WorktreeView, WorktreesIntent,

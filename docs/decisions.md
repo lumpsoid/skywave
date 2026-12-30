@@ -2278,6 +2278,15 @@ replaces most of D24; each says how.
   2,000 events and 7.2 to 15.3 at 10,000 over three runs (was 16.1, 16.8
   and 29.7); the earlier 25 to 28 ms counted the semantics pass that
   `testWidgets` turns on.
+- **The workdir page's text has a signal of its own** (7e2d04, the user,
+  2026-12-30): the second output split, as the timeline's: `WorkdirPage` stays
+  one controller with one intent channel, and the text of the diff or file
+  shown leaves `WorkdirShown` for `WorkdirTextShown`, sent whole, once per blob
+  shown, before the screen that names it. C2's conditions held: the text is up
+  to 1.26 MB, a download's count moves the screen once a second and never the
+  text, and the lines were one field. Decoding them with every screen took
+  20 to 24 ms on the OnePlus 6 (e485f04c). No window of lines and no diff: the
+  cut ends the repeated decoding, and a selection still spans the whole text.
 - **Ordering.** rinf orders signals only within a type, so:
   - `DraftEdited` names the `draft_rev` its composer was filled at; an edit
     on an older revision changes nothing. This stops a late keystroke from

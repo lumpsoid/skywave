@@ -135,6 +135,9 @@ Future<void> main() async {
           send: (intent) => intent.sendSignalToRust(),
           epoch: boot.epoch,
         ),
+        workdirText: WorkdirTextShown.rustSignalStream.map(
+          (pack) => pack.message,
+        ),
         worktrees: WorktreesChannel(
           shown: WorktreesShown.rustSignalStream.map((pack) => pack.message),
           send: (intent) => intent.sendSignalToRust(),

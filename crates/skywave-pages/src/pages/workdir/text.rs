@@ -6,7 +6,7 @@ use std::sync::Arc;
 use skywave_present::format::bytes;
 use skywave_present::text::clean_line;
 use skywave_present::workdir::{DiffLine, diff_lines};
-use skywave_replica::{BlobId, BlobState, WorkdirBody, WorkdirView, read_head};
+use skywave_replica::{BlobId, BlobState, SessionId, WorkdirBody, WorkdirView, read_head};
 
 use super::screen::shown_blob;
 
@@ -23,6 +23,15 @@ pub struct Text {
     pub lines: Vec<Line>,
     /// `cut short: 1.0 MiB of 3.2 MiB shown`, when there is more.
     pub cut: Option<String>,
+}
+
+/// The text of one blob, for the head to keep until the next: every screen
+/// that shows it names the blob and nothing more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextUpdate {
+    pub session: SessionId,
+    pub blob: BlobId,
+    pub text: Arc<Text>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
