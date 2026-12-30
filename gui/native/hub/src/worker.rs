@@ -442,7 +442,9 @@ impl Worker {
             Request::Owner(OwnerRequest::DeviceStorage { req }) => {
                 storage::device_step(shared, &mut pages.storage, req)
             }
-            Request::Owner(request @ OwnerRequest::OutboxChanged) => {
+            Request::Owner(
+                request @ (OwnerRequest::OutboxChanged | OwnerRequest::PurgeDeleted),
+            ) => {
                 self.inbox.serve(request);
                 Vec::new()
             }

@@ -18,13 +18,13 @@ use skywave_proto::{
     ToolDisplay, ToolKind, ToolResult,
 };
 use skywave_replica::{
-    Action, AppScreenView, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
-    ContentHash, Core, CoreError, Delivery, DeviceRef, Draft, Entry, FailReason, Fingerprint,
-    FullView, ImageType, Link, OutboxStatus, Outgoing, OwnerRequest, PairUri, PairedCredentials,
-    PairedLink, PairingStatus, Pause, Query, Request, Route, RunWhen, Screen, ScreenAction,
-    ScreenDevice, ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot, Seam, SearchStep,
-    ServerAddress, SessionView, SettingsView, ShellAlert, ShellEnd, ShellRun, ShellRunState,
-    ShellView, Store, StoreError, TimelineItem,
+    Action, AppScreenView, Ask, Attention, BlobState, BlobStatus, CaptureFormat, ComposerMode,
+    ContentHash, Core, CoreError, Delivery, DeviceRef, DeviceScanStep, Draft, Entry, FailReason,
+    Fingerprint, FullView, ImageType, Link, OutboxStatus, Outgoing, OwnerRequest, PairUri,
+    PairedCredentials, PairedLink, PairingStatus, Pause, Purge, Query, Request, Route, RunWhen,
+    Screen, ScreenAction, ScreenDevice, ScreenImage, ScreenOutcome, ScreenRequestState, ScreenShot,
+    Seam, SearchStep, ServerAddress, SessionView, SettingsView, ShellAlert, ShellEnd, ShellRun,
+    ShellRunState, ShellView, Storage, Store, StoreError, TimelineItem,
 };
 use skywave_replica::{AttachedFile, AttachedImage};
 use skywave_replica::{
@@ -1066,9 +1066,13 @@ fn deleted_session_stays_gone_after_restart() {
 
     core.dispatch(Action::Navigate(Route::ArchivedSessions))
         .unwrap();
-    core.dispatch(Action::DeleteSessionLocally { session_id: gone })
-        .unwrap();
-    assert_eq!(drain(&requests), vec![Request::BlobsPurged(vec![blob.id])]);
+    core.dispatch(Action::DeleteSessionsLocally {
+        session_ids: vec![gone],
+    })
+    .unwrap();
+    assert_eq!(drain(&requests), [], "its blob goes with its events");
+    assert_eq!(core.purge_step().unwrap(), Purge::Done);
+    assert_eq!(drain(&requests), [Request::BlobsPurged(vec![blob.id])]);
     assert!(!done.exists() && !part.exists(), "its files are gone");
     let listed = |core: &Core| match core.screen() {
         Screen::SessionList(list) => (list.sessions.len(), list.other_count),
@@ -2949,6 +2953,19 @@ fn sql(dir: &Path, statements: &str) {
         .unwrap();
 }
 
+/// How many events of session `id` the database in `dir` holds, a deleted
+/// session's too, which no read of the replica gives.
+fn events_held(dir: &Path, id: SessionId) -> i64 {
+    rusqlite::Connection::open(dir.join(skywave_replica::DB_FILE))
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM events WHERE session_id = ?1",
+            [id.0.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
 fn unreadable_reason(dir: &Path) -> String {
     match Core::open_detached(dir) {
         Err(CoreError::ReplicaUnreadable { reason }) => reason,
@@ -3127,14 +3144,282 @@ fn a_session_with_an_event_that_no_longer_decodes_can_be_deleted() {
     core.dispatch(Action::OpenSession(r.sid)).unwrap_err();
     core.dispatch(Action::Navigate(Route::ArchivedSessions))
         .unwrap();
-    core.dispatch(Action::DeleteSessionLocally { session_id: r.sid })
-        .unwrap();
+    core.dispatch(Action::DeleteSessionsLocally {
+        session_ids: vec![r.sid],
+    })
+    .unwrap();
+    assert_eq!(core.purge_step().unwrap(), Purge::Done);
     // Its blob is unknown without the event: it stays, until a reset.
-    assert_eq!(drain(&requests), vec![Request::BlobsPurged(vec![])]);
+    assert_eq!(drain(&requests), []);
+    assert_eq!(events_held(dir, r.sid), 0);
     let store = Store::open(dir).unwrap();
     assert!(store.session(r.sid).unwrap().is_none());
     assert!(store.session_events(r.sid).unwrap().is_empty());
     assert!(store.load().unwrap().deleted.contains(&r.sid));
+}
+
+/// A log of two sessions, each in a "fox" workdir: the first of `events` messages and one tool output,
+/// archived, with a shell run and a turn's usage; the second of a "fox"
+/// message and a shell run of its own.
+fn a_long_session_and_another(
+    seam: &Seam,
+    device: DeviceId,
+    events: usize,
+) -> (SessionId, SessionId, BlobId) {
+    let (gone, kept) = (SessionId::new(), SessionId::new());
+    let blob = BlobRef {
+        id: BlobId::new(),
+        size: 3,
+        sha256: ContentHash::of(b"abc"),
+    };
+    let message = |text: &str| EventKind::UserMessage {
+        device_id: device,
+        text: text.into(),
+        attachments: Vec::new(),
+    };
+    let mut log = vec![event(gone, 0, created("/srv/fox-gone"))];
+    log.extend((0..events).map(|_| event(gone, 1, message("a fox"))));
+    log.extend([
+        event(
+            gone,
+            2,
+            EventKind::ToolResult(ToolResult {
+                call: None,
+                is_error: false,
+                status: None,
+                preview: "log".into(),
+                lines: 1,
+                output: Some(Full::Blob(blob.clone())),
+            }),
+        ),
+        event(gone, 3, requested("ls gone", device)),
+        event(
+            gone,
+            4,
+            EventKind::TurnUsage(skywave_proto::TurnUsage::default()),
+        ),
+        event(
+            gone,
+            5,
+            EventKind::SessionArchived {
+                archived: true,
+                by: device,
+            },
+        ),
+        event(kept, 6, created("/srv/fox-kept")),
+        event(kept, 7, message("a fox")),
+        event(kept, 8, requested("ls kept", device)),
+    ]);
+    seam.apply_events(&EventBatch {
+        from: Seq(1),
+        events: log,
+    })
+    .unwrap();
+    (gone, kept, blob.id)
+}
+
+/// What the owner was asked to purge, of all it was asked.
+fn purges(owner: &Receiver<OwnerRequest>) -> usize {
+    owner
+        .try_iter()
+        .filter(|request| *request == OwnerRequest::PurgeDeleted)
+        .count()
+}
+
+#[test]
+fn a_purge_cut_off_by_a_restart_is_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, seam, _requests, me) = paired_core(dir.path());
+    let owner = seam.take_owner_requests().unwrap();
+    // More than two steps' worth.
+    let (gone, kept, blob) = a_long_session_and_another(&seam, me, 1_200);
+    let held = events_held(dir.path(), kept);
+    core.dispatch(Action::DeleteSessionsLocally {
+        session_ids: vec![gone],
+    })
+    .unwrap();
+    assert_eq!(purges(&owner), 1);
+    let whole = events_held(dir.path(), gone);
+    assert_eq!(core.purge_step().unwrap(), Purge::More);
+    assert_eq!(purges(&owner), 1, "a step asks for the next");
+    let left = events_held(dir.path(), gone);
+    assert!(0 < left && left < whole, "{left} of {whole}");
+    drop((core, seam));
+
+    // Who opens it without an owner is asked for nothing.
+    let detached = Core::open_detached(dir.path()).unwrap();
+    assert_eq!(purges(&detached.seam().take_owner_requests().unwrap()), 0);
+    drop(detached);
+
+    let (sender, owner) = std::sync::mpsc::channel();
+    let (core, _start) = Core::open(
+        dir.path(),
+        |_| {},
+        move |ask| {
+            let _ = sender.send(ask);
+        },
+    )
+    .unwrap();
+    let mut steps = 0;
+    while purges(&owner) == 1 {
+        let _ = core.purge_step().unwrap();
+        steps += 1;
+    }
+    assert!(steps > 1, "{steps} steps");
+    assert_eq!(events_held(dir.path(), gone), 0);
+    assert_eq!(core.seam().blob(blob).unwrap(), None);
+    assert_eq!(events_held(dir.path(), kept), held, "the other one's stay");
+    drop(core);
+
+    // With nothing left, the start's one step is the last.
+    let (sender, owner) = std::sync::mpsc::channel();
+    let (core, _start) = Core::open(
+        dir.path(),
+        |_| {},
+        move |ask| {
+            let _ = sender.send(ask);
+        },
+    )
+    .unwrap();
+    assert_eq!(purges(&owner), 1);
+    assert_eq!(core.purge_step().unwrap(), Purge::Done);
+    assert_eq!(purges(&owner), 0);
+}
+
+#[test]
+fn sessions_deleted_during_a_purge_join_its_one_chain_of_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, seam, _requests, me) = paired_core(dir.path());
+    let owner = seam.take_owner_requests().unwrap();
+    let (first, second, _) = a_long_session_and_another(&seam, me, 600);
+    let from = Seq(seam.cursor().unwrap().0 + 1);
+    seam.apply_events(&EventBatch {
+        from,
+        events: vec![event(
+            second,
+            9,
+            EventKind::SessionArchived {
+                archived: true,
+                by: me,
+            },
+        )],
+    })
+    .unwrap();
+    for id in [first, second] {
+        core.dispatch(Action::DeleteSessionsLocally {
+            session_ids: vec![id],
+        })
+        .unwrap();
+    }
+    assert_eq!(purges(&owner), 1, "one step for both");
+    assert_eq!(core.purge_step().unwrap(), Purge::More);
+    assert_eq!(purges(&owner), 1);
+    while core.purge_step().unwrap() == Purge::More {
+        assert_eq!(purges(&owner), 1);
+    }
+    assert_eq!(purges(&owner), 0);
+    assert_eq!(events_held(dir.path(), first), 0);
+    assert_eq!(events_held(dir.path(), second), 0);
+}
+
+#[test]
+fn a_deleted_session_shows_nowhere_before_its_events_are_purged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, seam, _requests, me) = paired_core(dir.path());
+    let (gone, kept, _) = a_long_session_and_another(&seam, me, 3);
+    // Read before the delete: a storage report, and a search halfway.
+    let before = device_storage(&core);
+    let mut under_way = core.search(Query::new("fox"), None);
+    assert_eq!(core.search_step(&mut under_way), SearchStep::More);
+    // Positive control: all of it shows the session until then.
+    let shown = where_shown(&core, gone, kept, &before);
+    assert_eq!(
+        shown,
+        ["info", "search", "storage", "usage", "shell history"]
+    );
+
+    core.dispatch(Action::DeleteSessionsLocally {
+        session_ids: vec![gone],
+    })
+    .unwrap();
+
+    assert!(events_held(dir.path(), gone) > 0, "not purged yet");
+    assert_eq!(where_shown(&core, gone, kept, &before), [""; 0]);
+    let after = device_storage(&core);
+    assert_eq!(where_shown(&core, gone, kept, &after), [""; 0]);
+    let found = loop {
+        if let SearchStep::Done(found) = core.search_step(&mut under_way) {
+            break found;
+        }
+    };
+    let hits: Vec<_> = found.hits.iter().map(|hit| hit.session).collect();
+    assert_eq!(
+        hits,
+        [kept, kept],
+        "its name and its message, of one session"
+    );
+
+    drop((core, seam));
+    let core = Core::open_detached(dir.path()).unwrap();
+    assert!(events_held(dir.path(), gone) > 0, "not purged yet");
+    let after = device_storage(&core);
+    assert_eq!(where_shown(&core, gone, kept, &after), [""; 0]);
+}
+
+/// This device's storage report, read to its end.
+fn device_storage(core: &Core) -> Storage {
+    let mut storage = Storage::default();
+    let req = storage
+        .open(false)
+        .into_iter()
+        .find_map(|ask| match ask {
+            Ask::Owner(OwnerRequest::DeviceStorage { req }) => Some(req),
+            _ => None,
+        })
+        .unwrap();
+    loop {
+        let scan = storage.device_scan(req).unwrap();
+        if let DeviceScanStep::Done(report) = core.device_scan_step(scan).unwrap() {
+            storage.device_read(req, Ok(report));
+            return storage;
+        }
+    }
+}
+
+/// Every place that shows session `id` of [`a_long_session_and_another`], the
+/// other one being `kept`, given the storage report `storage`.
+fn where_shown(
+    core: &Core,
+    id: SessionId,
+    kept: SessionId,
+    storage: &Storage,
+) -> Vec<&'static str> {
+    let device = core.storage_view(storage).device.unwrap();
+    let usage = core.usage();
+    let history = core.session_composer(kept).unwrap().shell_history;
+    [
+        ("info", core.session_info(id).unwrap().is_some()),
+        (
+            "search",
+            search(core, "fox", None)
+                .hits
+                .iter()
+                .any(|hit| hit.session == id),
+        ),
+        ("storage", device.sessions.iter().any(|s| s.session == id)),
+        (
+            "usage",
+            usage.turns.iter().any(|turn| turn.session_id == id)
+                || usage.sessions.iter().any(|session| session.id == id),
+        ),
+        (
+            "shell history",
+            history.iter().any(|command| command == "ls gone"),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(place, shown)| shown.then_some(place))
+    .collect()
 }
 
 fn created(workdir: &str) -> EventKind {

@@ -55,7 +55,9 @@ impl Bulk {
                 session_id,
                 archived: true,
             },
-            Bulk::Remove => Action::DeleteSessionLocally { session_id },
+            Bulk::Remove => Action::DeleteSessionsLocally {
+                session_ids: vec![session_id],
+            },
             Bulk::DeleteEverywhere => Action::DeleteSessionEverywhere { session_id },
         }
     }

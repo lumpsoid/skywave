@@ -343,8 +343,8 @@ where
             let (offered, action) = match from {
                 DeleteFrom::ThisDevice => (
                     row.deletable,
-                    Action::DeleteSessionLocally {
-                        session_id: session,
+                    Action::DeleteSessionsLocally {
+                        session_ids: vec![session],
                     },
                 ),
                 DeleteFrom::Everywhere => (

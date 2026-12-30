@@ -1436,8 +1436,8 @@ mod tests {
         synced
             .replica
             .core
-            .dispatch(Action::DeleteSessionLocally {
-                session_id: session,
+            .dispatch(Action::DeleteSessionsLocally {
+                session_ids: vec![session],
             })
             .unwrap();
         let outs = synced.worker.answer(next_request());

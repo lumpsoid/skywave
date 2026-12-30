@@ -125,9 +125,11 @@ pub(crate) enum Effect {
     /// Read a session's events from the replica to learn its waiting
     /// approvals (the Approvals screen).
     LoadApprovals(SessionId),
-    /// Delete the session from this device's replica, then from the model
-    /// ([`Model::session_deleted`]), and remove its blobs' files.
-    DeleteLocally(SessionId),
+    /// Delete the sessions from this device, all or none: hide them in the
+    /// replica ([`Store::hide_sessions`](crate::Store::hide_sessions)), then in
+    /// the model ([`Model::sessions_deleted`]), and ask for the purge of what
+    /// they leave.
+    DeleteLocally(Vec<SessionId>),
     /// Clear the replica after the server's log lost events it holds
     /// ([`Store::reset_for_lost_history`](crate::Store::reset_for_lost_history)),
     /// then the model ([`Model::history_reset`]), and remove the blob files.
@@ -1423,14 +1425,16 @@ impl Model {
                 }
                 self.enqueue(CommandKind::SetEffort { session_id, effort }, Vec::new())
             }
-            Action::DeleteSessionLocally { session_id } => {
-                if !self
-                    .summary(session_id)
-                    .is_some_and(|s| self.deletable(s, &self.commands_of(s.id)))
-                {
+            Action::DeleteSessionsLocally { mut session_ids } => {
+                let commands = CommandsBySession::new(&self.outbox);
+                session_ids.retain(|id| {
+                    self.summary(*id)
+                        .is_some_and(|s| self.deletable(s, commands.of(s.id)))
+                });
+                if session_ids.is_empty() {
                     return Vec::new();
                 }
-                vec![Effect::DeleteLocally(session_id)]
+                vec![Effect::DeleteLocally(session_ids)]
             }
             Action::DeleteSessionEverywhere { session_id } => {
                 if !self
@@ -3127,38 +3131,64 @@ impl Model {
         sent || self.device() == Some(device_id)
     }
 
-    /// Mirrors [`Store::delete_session_locally`](crate::Store::delete_session_locally),
-    /// which returned `blobs`: the session goes for good, with what this
-    /// device kept for it. If it was on screen, the list last shown shows
-    /// instead, as back would return to.
-    pub(crate) fn session_deleted(&mut self, id: SessionId, blobs: &[BlobId]) {
-        self.deleted.insert(id);
-        self.sessions.retain(|s| s.id != id);
-        self.turns.retain(|t| t.session_id != id);
-        self.drafts.retain(|(session, _), _| *session != id);
-        self.draft_images.remove(&id);
-        self.draft_files.remove(&id);
-        self.composer_modes.remove(&id);
-        self.read_marks.remove(&id);
+    /// Mirrors [`Store::hide_sessions`](crate::Store::hide_sessions): the
+    /// sessions go for good, with what this device kept for them. If one was on
+    /// screen, the list last shown shows instead, as back would return to.
+    pub(crate) fn sessions_deleted(&mut self, ids: &[SessionId]) {
+        let gone: HashSet<SessionId> = ids.iter().copied().collect();
+        self.sessions.retain(|s| !gone.contains(&s.id));
+        self.turns.retain(|t| !gone.contains(&t.session_id));
+        self.drafts
+            .retain(|(session, _), _| !gone.contains(session));
         // Unanswered ones too, as the store drops them.
         self.outbox
-            .retain(|e| command_session(&e.command.kind) != Some(id));
-        for blob in blobs {
-            self.forget_blob(*blob);
-            self.fates.remove(blob);
+            .retain(|e| command_session(&e.command.kind).is_none_or(|id| !gone.contains(&id)));
+        for &id in &gone {
+            self.draft_images.remove(&id);
+            self.draft_files.remove(&id);
+            self.composer_modes.remove(&id);
+            self.read_marks.remove(&id);
+            self.workdirs.forget(id);
         }
-        self.workdirs.forget(id);
         self.forget_resolved_alerts();
         if matches!(&self.place,
             Place::Session { id: shown, .. }
             | Place::SessionInfo { id: shown, .. }
-            | Place::Workdir { id: shown, .. } if *shown == id)
+            | Place::Workdir { id: shown, .. } if gone.contains(shown))
         {
             self.place = match self.last_list {
                 ListKind::Active => Place::session_list(),
                 ListKind::Archived => Place::Archived,
                 ListKind::All => Place::All,
             };
+        }
+        self.deleted.extend(gone);
+    }
+
+    /// Whether session `id` was deleted from this device, or on the server.
+    pub(crate) fn deleted(&self, id: SessionId) -> bool {
+        self.deleted.contains(&id)
+    }
+
+    /// The shell commands of the sessions left, newest first, as the store has
+    /// them.
+    pub(crate) fn shell_history_read(&mut self, commands: Vec<String>) {
+        self.shell_history = ShellHistory::new(commands);
+    }
+
+    /// A purge step deleted what named these blobs: their fates go.
+    pub(crate) fn fates_purged(&mut self, blobs: &[BlobId]) {
+        for blob in blobs {
+            self.fates.remove(blob);
+        }
+    }
+
+    /// The purge of deleted sessions ended: an open storage screen reads this
+    /// device again, as its report is from before that.
+    pub(crate) fn purge_ended(&mut self) -> Option<OwnerRequest> {
+        match self.place {
+            Place::Storage(_) => self.storage.device_changed(),
+            _ => None,
         }
     }
 
@@ -4164,7 +4194,14 @@ impl Model {
 
     /// What `storage` was answered, with what the replica knows of it.
     pub(crate) fn storage_view(&self, storage: &Storage) -> StorageView {
-        let (status, report, device) = storage.shown();
+        let (status, report, mut device) = storage.shown();
+        // A deleted session keeps its events until the purge reaches them, and
+        // the report may be from before.
+        if let Some(device) = &mut device {
+            device
+                .sessions
+                .retain(|s| !self.deleted.contains(&s.session));
+        }
         let commands = CommandsBySession::new(&self.outbox);
         let sessions = report
             .iter()
@@ -4508,7 +4545,7 @@ impl Model {
         archived && !message
     }
 
-    /// Whether [`Action::DeleteSessionLocally`] may remove the session: it
+    /// Whether [`Action::DeleteSessionsLocally`] may remove the session: it
     /// is archived, and nothing about it is still open here — no pending
     /// approval, no running turn, no command of this device unsettled. An
     /// undeliverable one is settled: it is never sent again. `commands` are
@@ -9312,7 +9349,7 @@ mod tests {
                 by: me,
             }],
         );
-        f.model.session_deleted(gone, &[]);
+        f.model.sessions_deleted(&[gone]);
         f.dispatch(Action::Navigate(Route::Settings));
         let logged = SafetyRuleView {
             words: git.clone(),
@@ -10844,19 +10881,19 @@ mod tests {
         // Opened from the active list, deleted from another device.
         f.dispatch(Action::Navigate(Route::SessionList));
         f.open(a);
-        f.model.session_deleted(a, &[]);
+        f.model.sessions_deleted(&[a]);
         assert_eq!(f.list_view().kind, ListKind::Active);
 
         queued(&f.dispatch(archive(b, true)));
         f.dispatch(Action::Navigate(Route::AllSessions));
         f.open(b);
-        f.model.session_deleted(b, &[]);
+        f.model.sessions_deleted(&[b]);
         assert_eq!(f.list_view().kind, ListKind::All);
 
         queued(&f.dispatch(archive(c, true)));
         f.dispatch(Action::Navigate(Route::ArchivedSessions));
         f.open(c);
-        f.model.session_deleted(c, &[]);
+        f.model.sessions_deleted(&[c]);
         assert_eq!(f.list_view().kind, ListKind::Archived);
     }
 
@@ -11138,7 +11175,7 @@ mod tests {
         assert_eq!(archived, vec![(gone, true), (kept, false)]);
         assert_eq!(view.deleted, 0);
 
-        f.model.session_deleted(gone, &[]);
+        f.model.sessions_deleted(&[gone]);
         let view = usage(&f);
         assert_eq!(view.turns.len(), 1);
         assert_eq!(view.sessions.len(), 1);
@@ -11146,7 +11183,9 @@ mod tests {
     }
 
     fn delete(session_id: SessionId) -> Action {
-        Action::DeleteSessionLocally { session_id }
+        Action::DeleteSessionsLocally {
+            session_ids: vec![session_id],
+        }
     }
 
     /// Whether the archived list offers to delete the session, and whether
@@ -11180,12 +11219,15 @@ mod tests {
         f.model
             .command_result(command, CommandResult::Accepted { seq: Seq(3) }, minute(1));
         assert!(deletable(&mut f, gone));
-        assert_eq!(f.dispatch(delete(gone)), vec![Effect::DeleteLocally(gone)]);
+        assert_eq!(
+            f.dispatch(delete(gone)),
+            vec![Effect::DeleteLocally(vec![gone])]
+        );
 
         // As the core does once the store deleted it: it is gone, with its
         // answered commands, and opened, its list shows instead.
         f.open(gone);
-        f.model.session_deleted(gone, &[]);
+        f.model.sessions_deleted(&[gone]);
         assert!(f.model.outbox.is_empty());
         assert_eq!(f.list_view().kind, ListKind::Archived);
         assert_eq!(lists(&mut f), (vec![kept], vec![]));
@@ -11322,7 +11364,7 @@ mod tests {
         };
         let alerted = f.model.apply_batch(&batch);
         assert_eq!(f.model.cursor, Seq(from.0 + 3), "the batch is folded");
-        f.model.session_deleted(gone, &[]);
+        f.model.sessions_deleted(&[gone]);
         assert!(alerted.is_empty(), "nothing after the tombstone alerts");
         assert!(
             !f.model.blobs.contains_key(&blob.id),
@@ -17233,7 +17275,7 @@ mod tests {
         let again = adopting_session(&mut f, "c1");
         let running = f.session("/srv/run");
         let deleted = f.session("/srv/gone");
-        f.model.session_deleted(deleted, &[]);
+        f.model.sessions_deleted(&[deleted]);
         let unpulled = SessionId::new();
 
         let req = list_conversations(&mut f).unwrap();
@@ -19827,7 +19869,7 @@ mod tests {
             let (req, ask) = asked(f.dispatch(Action::OpenWorkdir { session_id: other }));
             answer(&mut f, req, ask.clone(), changes(Vec::new()));
             let (req, ask) = asked(f.dispatch(Action::OpenWorkdir { session_id: id }));
-            f.model.session_deleted(id, &[]);
+            f.model.sessions_deleted(&[id]);
             assert_eq!(shown(&f.model.screen()), "active list");
             assert!(!f.model.workdir_awaited(req, &ask), "its read is forgotten");
             // Another session's reads stay.
@@ -20682,8 +20724,8 @@ mod tests {
                 })
                 .unwrap();
             live.core
-                .dispatch(Action::DeleteSessionLocally {
-                    session_id: live.session,
+                .dispatch(Action::DeleteSessionsLocally {
+                    session_ids: vec![live.session],
                 })
                 .unwrap();
             let content = blob(4);

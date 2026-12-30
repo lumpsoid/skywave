@@ -2067,8 +2067,11 @@ impl App {
         if let Some(row) = self.delete_row() {
             let id = row.id;
             self.ui.delete = None;
-            return matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
-                .then_some(Action::DeleteSessionLocally { session_id: id });
+            return matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')).then_some(
+                Action::DeleteSessionsLocally {
+                    session_ids: vec![id],
+                },
+            );
         }
         if let Some(action) = self.answer_confirm(key.code) {
             return action;
