@@ -2641,7 +2641,12 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   while nothing is queued its thread waits until `Worker::next_wake` (the session page's draft, once its
   typing paused, or a download's count the pages have not shown yet), then answers `Request::Wake` with that instant. Before it
   waits, it takes the work `Worker::due_step` names (a step of the search
-  page's search), one step per turn, so anything queued goes first. Its panic is
+  page's search), then a step of a long job (this device's storage read or
+  reclaimed, or removed sessions purged), one step per turn. A job asks for its
+  next step while it answers the last one, so the thread sets those steps aside
+  as they come off the queue. The order, each turn (`Turns` in
+  `worker/thread.rs`): what is queued, a due wake, a search step, a job's step.
+  Closing the hub drops the steps set aside. Its panic is
   caught on its thread and fails the hub like the engine's. Each
   page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`
