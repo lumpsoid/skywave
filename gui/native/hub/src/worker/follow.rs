@@ -19,6 +19,15 @@ use super::{
     session, session_info, sessions, settings, storage, usage, usage_limits, workdir, worktrees,
 };
 
+/// Which of the pages open on one session a change of the replica may move:
+/// those whose session it touched (D73). Each builds its session's whole
+/// timeline to look, so it is left alone by a change of other sessions only.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SessionPagesMoved {
+    pub(crate) session: bool,
+    pub(crate) session_info: bool,
+}
+
 /// The pages a request changes besides its own, one field each.
 #[derive(Debug, Default)]
 pub(crate) struct Followers {
@@ -53,8 +62,9 @@ impl Followers {
     /// replica holds looks again. The pairing and server addresses pages show
     /// what an attempt to pair or a switch came to, and the worktrees page
     /// what it was last answered, which sync's reports bring. The session page
-    /// looks only when `session_moved`: what changed may be of its session.
-    pub(crate) fn replica_changed(&mut self, session_moved: bool) {
+    /// and the session info page look only when `moved` says so: what changed
+    /// may be of their session.
+    pub(crate) fn replica_changed(&mut self, moved: SessionPagesMoved) {
         self.approvals = true;
         self.crop = true;
         self.link = true;
@@ -63,8 +73,8 @@ impl Followers {
         self.settings = true;
         self.storage = true;
         self.usage = true;
-        self.session |= session_moved;
-        self.session_info = true;
+        self.session |= moved.session;
+        self.session_info |= moved.session_info;
         self.usage_limits = true;
         self.workdir = true;
     }
@@ -198,7 +208,10 @@ pub(crate) fn followers(request: &Request) -> Followers {
         },
         Request::OnScreen(_) => {
             let mut followers = Followers::default();
-            followers.replica_changed(true);
+            followers.replica_changed(SessionPagesMoved {
+                session: true,
+                session_info: true,
+            });
             followers
         }
         Request::Notifications(NotificationsIntent::Turn { .. }) => Followers {
@@ -699,7 +712,7 @@ fn owned(request: OwnerRequest) -> Followers {
 }
 
 /// Every page that shows what the replica holds, as the link writes it, but the
-/// session page: it looks when its session moved
+/// session page and the session info page: each looks when its session moved
 /// ([`Followers::replica_changed`]).
 fn replica_wide() -> Followers {
     Followers {
@@ -711,7 +724,6 @@ fn replica_wide() -> Followers {
         settings: true,
         storage: true,
         usage: true,
-        session_info: true,
         usage_limits: true,
         workdir: true,
         worktrees: true,
@@ -932,6 +944,7 @@ mod tests {
             pairing: true,
             server_addresses: true,
             session: true,
+            session_info: true,
             ..replica_wide()
         };
         let clock = synced.worker.clock.read();

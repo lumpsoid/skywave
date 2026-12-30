@@ -6,9 +6,10 @@
 //! cargo test --release -p hub --lib open_page_cost -- --ignored --nocapture
 //! ```
 //!
-//! While one of these pages is open, every change to the replica, most often
-//! a working agent's event, has it build its screen again, whether the change
-//! shows on it or not: the session info, usage, worktrees and storage pages.
+//! While one of these pages is open, a change to the replica, most often a
+//! working agent's event, has it build its screen again, whether the change
+//! shows on it or not: the usage, worktrees and storage pages at every change,
+//! the session info page at those that may be of its session (perf-35).
 //! The alerts look at every change too, with no page open.
 //!
 //! The replica is the size of the real one ([`caught_up`]: 135k events, 332

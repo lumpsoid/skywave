@@ -96,6 +96,7 @@ use skywave_replica::{
     SyncReport,
 };
 
+use self::follow::SessionPagesMoved;
 use self::progress::ProgressFloor;
 use crate::signals::{
     AlertShown, ApprovalsIntent, ApprovalsShown, BackgroundServiceShown, Booted, CropIntent,
@@ -506,22 +507,25 @@ impl Worker {
         let seen = self.seen_changes.replace(count);
         let since = seen.map_or(ChangedSince::More, |seen| count.since(seen));
         let changed = since == ChangedSince::More;
-        // The session page builds its whole timeline to look, so it is left
-        // alone while only other sessions changed (D73). A closed one has
-        // no rows, and may still have a draft or a move to settle.
-        let session_moved = match (seen, pages.session.open_on()) {
+        // A closed page has no session to be left alone for, and the session
+        // page may still have a draft or a move to settle.
+        let moved_on = |open: Option<SessionId>| match (seen, open) {
             (Some(seen), Some(open)) => shared.core.session_touched_since(open, seen),
             (None, _) | (_, None) => true,
         };
+        let moved = SessionPagesMoved {
+            session: moved_on(pages.session.open_on()),
+            session_info: moved_on(pages.session_info.open_on()),
+        };
         if changed {
-            followers.replica_changed(session_moved);
-            follow::changed(shared, pages, now, session_moved);
+            followers.replica_changed(moved);
+            follow::changed(shared, pages, now, moved.session);
         }
         // Only downloads' counts moved: the pages that show them look, at
         // most once a second, and nothing else follows. A change that left
         // the session page alone moved no count and showed none, so one
         // that waits goes on waiting.
-        let counts = if session_moved {
+        let counts = if moved.session {
             since
         } else {
             ChangedSince::Nothing

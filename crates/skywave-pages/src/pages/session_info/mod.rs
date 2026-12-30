@@ -99,6 +99,17 @@ impl SessionInfoPage {
         matches!(self.state, State::Open { .. })
     }
 
+    /// The session the page is open on; `None` while closed. All its screen
+    /// shows of the replica is of that session or the usage limits, which touch
+    /// every session, so a change that did not touch it
+    /// ([`Core::session_touched_since`]) moves nothing on it.
+    pub fn open_on(&self) -> Option<SessionId> {
+        match self.state {
+            State::Open { session, .. } => Some(session),
+            State::Closed => None,
+        }
+    }
+
     /// Asks for the usage limits again, keeping those shown until the answer.
     /// While they are asked for already, nothing changes. `None` while closed.
     pub fn refresh_limits(
