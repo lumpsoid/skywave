@@ -25,6 +25,9 @@ mod boot_cost;
 #[cfg(test)]
 mod catch_up_cost;
 #[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod commit_cost;
+#[cfg(test)]
 mod composer_cost;
 pub(crate) mod crop;
 mod follow;
@@ -37,6 +40,9 @@ mod pairing;
 #[cfg(test)]
 pub(crate) mod probe;
 mod progress;
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod pull_cost;
 mod search;
 mod server_addresses;
 mod session;

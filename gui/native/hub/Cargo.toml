@@ -49,6 +49,18 @@ tempfile.workspace = true
 # the blob_fsync_cost probe's file writes.
 tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread", "test-util"] }
 
-# The boot_cost probe's cold starts: `fadvise`, which std doesn't have.
+# The probes' calls that std doesn't have: `fadvise` (boot_cost's cold starts)
+# and a thread's CPU time (pull_cost).
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dev-dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["time"] }
+# pull_cost's server. skywaved, the real one, doesn't cross-compile for Android.
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server"] }
+hyper-util.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+serde_json.workspace = true
+tokio-rustls.workspace = true
+zstd.workspace = true
