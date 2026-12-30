@@ -123,7 +123,8 @@ pub(crate) enum Request {
     /// The sync engine brings something, or asks what to do next.
     Sync(SyncReport),
     /// The core asks its owner for work of its own: the outbox's next
-    /// command, or a step of reading or reclaiming this device's storage.
+    /// command, or a step of reading or reclaiming this device's storage, or of
+    /// deleting what removed sessions left.
     Owner(OwnerRequest),
     /// A minute passed: what says how long ago something was may be out of
     /// date.

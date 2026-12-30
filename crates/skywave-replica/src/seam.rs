@@ -4,8 +4,8 @@
 //!
 //! Work flows out as [`Request`]s on one channel ([`Seam::take_requests`]).
 //! Work for the replica's owner alone (the outbox's next command, a step of
-//! reading or reclaiming this device's storage) skips the engine: it goes
-//! straight to the owner as an [`OwnerRequest`]. Results come back as [`SyncReport`](crate::SyncReport)s, which the
+//! reading or reclaiming this device's storage, or of deleting what removed
+//! sessions left) skips the engine: it goes straight to the owner as an [`OwnerRequest`]. Results come back as [`SyncReport`](crate::SyncReport)s, which the
 //! replica's owner ([`SyncInbox`](crate::SyncInbox)) writes through the
 //! [`Seam`] methods, each of which persists first, then updates the model and
 //! counts a change ([`Core::changes`](crate::Core::changes)). The engine and
