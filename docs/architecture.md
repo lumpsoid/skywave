@@ -1895,8 +1895,8 @@ no longer decodes rather than failing.
   (`PageAnswer::Worktrees`) goes from the worker to the page and is not
   stored; opening the page drops the last list. The list stays
   during a refresh and after a failed one, with a status line that says why
-  it is old. The worker sends the page's list again after what sync brings
-  (`worker/follow.rs`). An intent that fails, such as a removal the
+  it is old. After what sync brings (`worker/follow.rs`) the worker sends the
+  page's list again if it differs from the one shown. An intent that fails, such as a removal the
   device could not save, is `WorktreesShown::Failed`: the page shows it
   above the list until the user's next intent. The controller
   orders the page: a repository with a linked (non-main) worktree first, then

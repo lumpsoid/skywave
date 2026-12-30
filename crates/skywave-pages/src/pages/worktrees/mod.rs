@@ -69,6 +69,8 @@ struct Opened {
     list: Option<WorktreeList>,
     /// The sessions whose worktree was removed at the last look.
     gone: HashSet<SessionId>,
+    /// The screen last answered with; `None` until the open's.
+    shown: Option<WorktreesScreen>,
 }
 
 /// Where the list stands.
@@ -88,13 +90,14 @@ impl WorktreesPage {
     /// Opens the page for `visit` with no list, and asks for one.
     pub fn open(&mut self, visit: u32, core: &Core) -> WorktreesScreen {
         let sessions = core.worktree_sessions();
-        let opened = Opened {
+        let mut opened = Opened {
             visit,
             status: ask(&mut self.last_req, core),
             list: None,
             gone: removed(&sessions),
+            shown: None,
         };
-        let screen = opened.screen(&sessions);
+        let screen = opened.answer(&sessions);
         self.state = State::Open(opened);
         screen
     }
@@ -120,7 +123,7 @@ impl WorktreesPage {
                 opened.status = ask(&mut self.last_req, core);
             }
         }
-        Some(opened.screen(&core.worktree_sessions()))
+        Some(opened.answer(&core.worktree_sessions()))
     }
 
     /// Queues the removal of `session`'s worktree, stored before this returns.
@@ -131,13 +134,13 @@ impl WorktreesPage {
         session: SessionId,
         modules: WorktreesModules<'_>,
     ) -> Result<Option<WorktreesScreen>, WorktreesPageError> {
-        let State::Open(opened) = &self.state else {
+        let State::Open(opened) = &mut self.state else {
             return Ok(None);
         };
         let sessions = modules.core.worktree_sessions();
         let screen = opened.screen(&sessions);
         let Some(offered) = screen.offered(session) else {
-            return Ok(Some(screen));
+            return Ok(Some(opened.answer(&sessions)));
         };
         let removal = Action::RemoveWorktree {
             session_id: session,
@@ -148,7 +151,7 @@ impl WorktreesPage {
                 title: offered.title.clone(),
             });
         }
-        Ok(Some(opened.screen(&modules.core.worktree_sessions())))
+        Ok(Some(opened.answer(&modules.core.worktree_sessions())))
     }
 
     /// Takes the server's answer to request `req`. A failure keeps the list
@@ -176,7 +179,7 @@ impl WorktreesPage {
                 }
             };
         }
-        Some(opened.screen(&core.worktree_sessions()))
+        Some(opened.answer(&core.worktree_sessions()))
     }
 
     /// Follows the replica's change: a worktree removed since the last look,
@@ -194,16 +197,28 @@ impl WorktreesPage {
     }
 
     /// The screen after the replica changed, as [`WorktreesPage::follow`]
-    /// left the page. `None` while closed. Asks for nothing.
-    pub fn synced(&self, core: &Core) -> Option<WorktreesScreen> {
-        let State::Open(opened) = &self.state else {
+    /// left the page. `None` while closed, and when it is the one already
+    /// shown. Asks for nothing.
+    pub fn synced(&mut self, core: &Core) -> Option<WorktreesScreen> {
+        let State::Open(opened) = &mut self.state else {
             return None;
         };
-        Some(opened.screen(&core.worktree_sessions()))
+        let sessions = core.worktree_sessions();
+        if opened.shown.as_ref() == Some(&opened.screen(&sessions)) {
+            return None;
+        }
+        Some(opened.answer(&sessions))
     }
 }
 
 impl Opened {
+    /// The screen as it stands, taken as shown.
+    fn answer(&mut self, sessions: &[WorktreeSession]) -> WorktreesScreen {
+        let screen = self.screen(sessions);
+        self.shown = Some(screen.clone());
+        screen
+    }
+
     fn screen(&self, sessions: &[WorktreeSession]) -> WorktreesScreen {
         WorktreesScreen {
             status: wording::status_line(&self.status, self.list.is_some()),
@@ -601,7 +616,7 @@ mod tests {
             Err(WorktreesPageError::RemovalNotSaved { title })
         );
         assert_eq!(f.removals(), 0);
-        assert_eq!(f.synced(), Some(before));
+        assert_eq!(f.synced(), None, "the list stays as shown");
     }
 
     #[test]
@@ -656,6 +671,45 @@ mod tests {
         assert!(f.asked().is_empty());
         f.page.follow(&f.core);
         assert_eq!(f.asked().len(), 1);
+    }
+
+    #[test]
+    fn a_change_that_shows_on_no_worktree_sends_nothing() {
+        let mut f = Fixture::new();
+        let session = f.session_in("feat-x");
+        f.open_listing(&[FEAT_X]);
+        let said = EventKind::AgentMessage {
+            parent: None,
+            text: "Done.".into(),
+            full: None,
+        };
+        f.log(session, said);
+        assert_eq!(f.synced(), None);
+        // Positive control: one that shows on a row.
+        let renamed = EventKind::SessionRenamed {
+            name: Some("Offline sync".into()),
+            by: f.me,
+        };
+        f.log(session, renamed);
+        let screen = f.synced().unwrap();
+        let title = &screen.repos[0].worktrees[0].sessions[0].title;
+        assert_eq!(title, "Offline sync");
+        assert_eq!(f.synced(), None, "it was sent already");
+    }
+
+    #[test]
+    fn what_an_intent_answered_is_not_sent_again() {
+        let mut f = Fixture::new();
+        let session = f.session_in("feat-x");
+        f.open();
+        assert_eq!(f.synced(), None, "after the open");
+        let req = f.asked()[0];
+        f.listed(req, Ok(list(&[FEAT_X]))).unwrap();
+        assert_eq!(f.synced(), None, "after the list");
+        f.refresh().unwrap();
+        assert_eq!(f.synced(), None, "after a refresh");
+        f.remove(session).unwrap().unwrap();
+        assert_eq!(f.synced(), None, "after a removal");
     }
 
     #[test]

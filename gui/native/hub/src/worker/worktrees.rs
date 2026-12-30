@@ -75,7 +75,7 @@ pub(crate) fn follow(shared: &Shared, page: &mut WorktreesPage) {
 }
 
 /// The worktrees screen after the replica changed, for a follow; `None` while
-/// closed. Asks for nothing.
+/// closed and when it is the one already shown. Asks for nothing.
 pub(crate) fn refresh(shared: &Shared, page: &mut WorktreesPage) -> Option<Out> {
     page.synced(&shared.core).map(shown).map(Out::Worktrees)
 }
@@ -331,7 +331,7 @@ mod tests {
         asked(&synced);
 
         let outbox_changed = Request::Owner(OwnerRequest::OutboxChanged);
-        assert_eq!(synced.worker.answer(outbox_changed), outs);
+        assert_eq!(synced.worker.answer(outbox_changed), [], "shown already");
         let stopped = Request::Sync(SyncReport::LinkStopped { number: 9 });
         assert_eq!(synced.worker.answer(stopped), []);
     }
