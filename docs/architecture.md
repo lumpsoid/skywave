@@ -1113,10 +1113,11 @@ The head runs what goes beside the core, and stops it before
   blob written `Downloading` into the same file) move only the pages that
   label a download with its count, at most once a second (the worker's
   `ProgressFloor`, perf-19). The downloader still writes each count every
-  250 ms, for resume. The session page, which builds its whole timeline to
-  look, is left alone, its follow and its refresh, while
-  `Core::session_touched_since` says no change was of the session it is open
-  on (D73). Every write counts as touching every session but one:
+  250 ms, for resume. The session page and the session info page, which build
+  their session's whole timeline to look, are left alone, follow and refresh,
+  while `Core::session_touched_since` says no change was of the session each is
+  open on (D73); the info page's ages of the usage limits then move with the
+  minute alone. Every write counts as touching every session but one:
   `Seam::apply_events` names the sessions of the batch's new events and of
   this device's accepted commands whose seq the cursor passed. The batch
   touches everything when an event shows in other sessions too
@@ -1124,8 +1125,8 @@ The head runs what goes beside the core, and stops it before
   command, a deleted session, a deleted or cropped blob), when it gives a
   session another title (a moved context names the session at its other end),
   or when such a command is of no one session (an approval's answer). A
-  download's count that waits to show keeps waiting while the page is left
-  alone. The TUI's loop compares `Core::changes` after each
+  download's count that waits to show keeps waiting while the session page is
+  left alone. The TUI's loop compares `Core::changes` after each
   message and after its own idle saves, and reads the core into its
   `Snapshot` when it moved.
 

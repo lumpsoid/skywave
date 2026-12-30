@@ -123,7 +123,11 @@ pub(super) fn info_field(field: Field) -> InfoFieldView {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use skywave_proto::{Event, EventBatch, EventKind};
+    use std::cell::Cell;
+
+    use skywave_proto::{
+        Event, EventBatch, EventKind, LimitWindow, ModelChoice, UsageLimit, UsageLimitsResult,
+    };
     use skywave_replica::{
         ContextId, LinkReport, PageAnswer, PairedLink, Request as CoreRequest, Seq, SessionId,
         SyncReport, TransportError,
@@ -162,7 +166,11 @@ mod tests {
 
     /// An online worker with one session, and no page open.
     fn synced() -> (Synced, SessionId) {
-        let mut synced = Synced::new();
+        online(Synced::new())
+    }
+
+    /// `synced`, its worker online with one session.
+    fn online(mut synced: Synced) -> (Synced, SessionId) {
         synced.report(LinkReport::Hello(hello()));
         synced.report(LinkReport::Shown(PairedLink::Online { latency_ms: 5 }));
         let session = SessionId::new();
@@ -269,6 +277,79 @@ mod tests {
             );
         }
         assert_eq!(reads(&synced).len(), 1);
+    }
+
+    thread_local! {
+        static NOW: Cell<i64> = const { Cell::new(0) };
+    }
+
+    /// Another session's event leaves the page alone (D73): the limits' new
+    /// age, which any look would show, waits for the minute to pass. The
+    /// page's own session's event, one every session shows and the limits'
+    /// answer move it.
+    #[test]
+    fn another_sessions_event_leaves_the_page_alone() {
+        let read_at = chrono::Utc::now();
+        NOW.set(read_at.timestamp());
+        let mut synced = Synced::new();
+        synced.worker = synced.replica.worker(WallClock(|| Ok(NOW.get())));
+        let (mut synced, session) = online(synced);
+        let created = EventKind::SessionCreated {
+            workdir: "/srv/other".into(),
+            context_name: "start".into(),
+            from: None,
+            worktree: None,
+        };
+        let other = SessionId::new();
+        synced.report(logged(other, 2, created));
+        answer(&mut synced.worker, open(session));
+        let asked = reads(&synced);
+        let [req] = asked[..] else {
+            panic!("expected one read, got {asked:?}");
+        };
+        let message = || EventKind::AgentMessage {
+            parent: None,
+            text: "I read the module.".into(),
+            full: None,
+        };
+        let core = synced.replica.core.clone();
+        let mut an_hour_later = |request| {
+            NOW.set(NOW.get() + 3_600);
+            let outs = synced.worker.answer(request);
+            outs.iter().any(|out| matches!(out, Out::SessionInfo(_)))
+        };
+
+        let report = SyncReport::Answer {
+            req,
+            answer: PageAnswer::UsageLimits(Ok(UsageLimitsResult::Read {
+                at: read_at,
+                limits: vec![UsageLimit {
+                    window: LimitWindow::Weekly,
+                    scope: None,
+                    percent: Some(22),
+                    severity: None,
+                    resets_at: None,
+                }],
+            })),
+        };
+        assert!(an_hour_later(Request::Sync(report)), "the limits' answer");
+        let changes = core.changes();
+        let batch = logged(other, 3, message());
+        assert!(!an_hour_later(linked(batch)), "another session's event");
+        assert!(core.changes() > changes, "the replica took it");
+        assert!(an_hour_later(Request::Tick), "a minute");
+        let batch = logged(session, 4, message());
+        assert!(an_hour_later(linked(batch)), "its own event");
+        let models = vec![ModelChoice {
+            id: "large".into(),
+            label: "Large".into(),
+            detail: None,
+            resolved: None,
+            efforts: Vec::new(),
+        }];
+        let batch = logged(other, 5, EventKind::ModelsOffered { models });
+        assert!(an_hour_later(linked(batch)), "one every session shows");
+        assert!(an_hour_later(Request::OnScreen(true)), "back on screen");
     }
 
     #[test]

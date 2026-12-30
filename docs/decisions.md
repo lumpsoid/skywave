@@ -2422,7 +2422,8 @@ Measured on the OnePlus 6 with prototypes, medians.
   to 5.7 ms.
 - **The replica says which session a change touched**, as a version per
   session and one for everything else, beside `Core::change_count`. The
-  worker leaves the session page alone while its session's has not moved.
+  worker leaves the session page alone while its session's has not moved, and
+  the session info page while its own has not (perf-35 `b8056e`).
   Until then an event in any other session builds the open session's whole
   timeline to send nothing: 101 ms at 10,000 events, 5.6 ms without. A write
   counts as touching everything unless its path says otherwise. A batch
