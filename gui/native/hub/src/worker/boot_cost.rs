@@ -55,7 +55,7 @@ const ROUNDS: usize = 5;
 
 /// Whether the page cache holds the replica when it is opened.
 #[derive(Debug, Clone, Copy)]
-enum Cache {
+pub(super) enum Cache {
     Cold,
     Warm,
 }
@@ -186,7 +186,7 @@ fn upgrades(killed: &Killed) {
 
 /// A replica's data dir as a killed app left it. Its store stays open, so
 /// that nothing folds the log in.
-struct Killed {
+pub(super) struct Killed {
     dir: tempfile::TempDir,
     _store: Store,
 }
@@ -239,7 +239,7 @@ fn commits() -> WorkdirAnswer {
 
 impl Killed {
     /// A copy of the data dir `from`, with what this device read of `sessions`.
-    fn of(from: &Path, sessions: &[SessionId]) -> Killed {
+    pub(super) fn of(from: &Path, sessions: &[SessionId]) -> Killed {
         let dir = tempfile::tempdir().unwrap();
         copy_files(from, dir.path());
         let mut store = Store::open(dir.path()).unwrap();
@@ -278,7 +278,7 @@ impl Killed {
     }
 
     /// A data dir of its own to boot from, in the page cache or not.
-    fn copy(&self, cache: Cache) -> tempfile::TempDir {
+    pub(super) fn copy(&self, cache: Cache) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         copy_files(self.dir.path(), dir.path());
         settle(dir.path(), cache);
@@ -315,7 +315,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 /// Writes `dir`'s files out, then drops them from the page cache for a cold
 /// boot (only what is written out can go), or reads them into it.
-fn settle(dir: &Path, cache: Cache) {
+pub(super) fn settle(dir: &Path, cache: Cache) {
     for path in files(dir) {
         let file = File::open(&path).unwrap();
         file.sync_all().unwrap();

@@ -48,6 +48,9 @@ mod settings;
 mod start;
 mod stay_connected;
 mod storage;
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod storage_steps_cost;
 mod thread;
 mod usage;
 mod usage_limits;
