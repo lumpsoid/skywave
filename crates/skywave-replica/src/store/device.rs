@@ -38,7 +38,7 @@ enum Scan {
 struct Sizing {
     /// The report but for its sessions.
     totals: DeviceStorage,
-    /// What each blob holds on disk, by id.
+    /// What each blob with a file here holds on disk, by id.
     blob_disk: HashMap<BlobId, u64>,
     /// The last event sized.
     after: Seq,
@@ -91,7 +91,8 @@ impl Store {
         Ok(DeviceScanStep::More)
     }
 
-    /// The report without its sessions, and what each blob holds on disk.
+    /// The report without its sessions, and what each blob with a file here
+    /// holds on disk.
     fn device_totals(
         &self,
         data_dir: &Path,
@@ -165,9 +166,15 @@ fn events_after(conn: &Connection, after: Seq) -> rusqlite::Result<EventRows> {
     rows.collect()
 }
 
-/// What each blob holds on disk, by id.
+/// What each blob with a file here holds on disk, by id. Any other blob the
+/// log names holds nothing, and its row is not read: there are tens of
+/// thousands. `INDEXED BY` makes a query the index can't serve an error, not
+/// a scan of every blob.
 fn blobs_on_disk(conn: &Connection) -> rusqlite::Result<HashMap<BlobId, u64>> {
-    let mut stmt = conn.prepare(&format!("SELECT {ID}, {SIZE}, {STATE}, {GOT} FROM {BLOBS}"))?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ID}, {SIZE}, {STATE}, {GOT} FROM {BLOBS} INDEXED BY {LOCAL_BLOBS}
+         WHERE {STATE} <> 'not_downloaded' OR {GOT} IS NOT NULL"
+    ))?;
     let rows = stmt.query_map([], |row| {
         Ok((BlobId(uuid_col(row, 0)?), blob_on_disk(row)?))
     })?;
