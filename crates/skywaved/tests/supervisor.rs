@@ -3008,6 +3008,118 @@ async fn recovery_on_a_large_log() {
     supervisor.shutdown().await.unwrap();
 }
 
+/// Times what an agent's event costs the server over a log as long as the
+/// maintainer's; run by hand, with `TMPDIR` on the disk to measure
+/// (`TMPDIR=$PWD/.scratch cargo test --release -p skywaved --test supervisor
+/// -- --ignored --nocapture appends_on_a_large_log`). It prints and asserts
+/// nothing about time:
+///
+/// - `append`: [`EventLog::append`] alone, with the synced commit it ships
+///   with and with none, which is the most that batching commits could save.
+///   One after another, as in a burst, and apart, as most events come.
+/// - `supervised`: a burst of a running agent's, from one event's timestamp
+///   to the next: all the supervisor does for an event.
+#[tokio::test]
+#[ignore = "timing, not a check: run by hand"]
+async fn appends_on_a_large_log() {
+    const SEEDED: usize = 150_000;
+    const BURST: usize = 1_000;
+    const APART: usize = 50;
+    const APART_BY: Duration = Duration::from_millis(50);
+    // JSON as long as the maintainer's median event: 0.7-0.8 KB.
+    let inline = "x".repeat(400);
+    // Past what an event holds inline, so its result keeps it as a blob.
+    let long = "x".repeat(8_000);
+
+    let mut f = Fixture::new();
+    let (session, context) = (f.session_id, f.current());
+    let synchronous = |f: &Fixture, mode: &str| {
+        let conn = f.storage.db.conn();
+        conn.pragma_update(None, "synchronous", mode).unwrap();
+    };
+    let result = |preview: &str| {
+        EventKind::ToolResult(ToolResult {
+            call: Some(CallId::new()),
+            is_error: false,
+            status: None,
+            preview: preview.into(),
+            lines: 1,
+            output: None,
+        })
+    };
+    let append = |f: &mut Fixture| {
+        let kind = result(&inline);
+        let started = std::time::Instant::now();
+        f.log
+            .append(&mut f.storage.db, session, context, kind)
+            .unwrap();
+        started.elapsed()
+    };
+
+    synchronous(&f, "OFF");
+    for _ in 0..SEEDED {
+        append(&mut f);
+    }
+    // On the disk before the first figure, or a checkpoint in it syncs it all.
+    synchronous(&f, "FULL");
+    append(&mut f);
+    let conn = f.storage.db.conn();
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    for mode in ["FULL", "OFF"] {
+        synchronous(&f, mode);
+        let burst = (0..BURST).map(|_| append(&mut f)).collect();
+        eprintln!("append, {mode}, in a burst: {}", spread(burst));
+        let mut apart = Vec::new();
+        for _ in 0..APART {
+            tokio::time::sleep(APART_BY).await;
+            apart.push(append(&mut f));
+        }
+        eprintln!("append, {mode}, {APART_BY:?} apart: {}", spread(apart));
+    }
+
+    for (what, output) in [("inline", &inline), ("with a blob", &long)] {
+        let steps = (0..BURST).map(|_| Step::tool_result(output.clone()));
+        let agent = FakeAgent::new(FakeScript::new().turn(steps));
+        let supervisor = f.start(&agent).await;
+        let sent = f.send("go");
+        // The message, `AgentWorking`, the results, `Idle`.
+        let last = Seq(sent.0 + BURST as u64 + 2);
+        while f.log.head() < last {
+            let head = f.log.head();
+            assert!(
+                f.log.wait_after(head, WAIT).await > head,
+                "stuck at {head:?}"
+            );
+        }
+        supervisor.shutdown().await.unwrap();
+        let mut at = Vec::new();
+        let mut after = Seq(sent.0 + 1);
+        while at.len() < BURST {
+            let batch = f.log.read(&f.storage.db, after, 5000).unwrap();
+            after = Seq(after.0 + batch.events.len() as u64);
+            at.extend(batch.events.into_iter().map(|event| event.at));
+        }
+        at.truncate(BURST);
+        let gaps = at.windows(2).map(|w| (w[1] - w[0]).to_std().unwrap());
+        eprintln!("supervised, {what}: {}", spread(gaps.collect()));
+    }
+}
+
+/// The median, the 99th percentile and the largest of `times`, and how many
+/// a second their mean makes.
+fn spread(mut times: Vec<Duration>) -> String {
+    times.sort_unstable();
+    let rate = times.len() as f64 / times.iter().sum::<Duration>().as_secs_f64();
+    let at = |percent: usize| times[(times.len() - 1) * percent / 100];
+    format!(
+        "median {:.2?}, p99 {:.2?}, max {:.2?}; {rate:.0} a second",
+        at(50),
+        at(99),
+        at(100),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Stopping one task
 
