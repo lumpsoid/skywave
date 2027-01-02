@@ -1397,6 +1397,72 @@ async fn crash_mid_turn_then_next_message_resumes() {
     supervisor.shutdown().await.unwrap();
 }
 
+/// An adapter's task that panics closes the event stream with no `Exited`.
+/// The supervisor settles the session as for any exit, and names the message
+/// the agent still owed, which no one counted as unsent.
+#[tokio::test]
+async fn an_event_stream_that_just_ends_is_an_exit() {
+    let mut f = Fixture::new();
+    let gate = Gate::new();
+    let agent = FakeAgent::new(FakeScript::new().turn([
+        // Asked, and never waited for: the stream ends with it open.
+        Step::Emit(AdapterEvent::ApprovalRequested {
+            request: "req-1".into(),
+            call: None,
+            tool: "write".into(),
+            input: json!({ "path": "notes.txt" }),
+            suggestions: Vec::new(),
+            task: None,
+            shell: None,
+        }),
+        Step::Wait(gate.clone()),
+        Step::Vanish,
+    ]));
+    let supervisor = f.start(&agent).await;
+
+    f.send("first");
+    f.wait_count("approval", 1, is_approval_requested).await;
+    let id = f.approval_id();
+    f.send("owed");
+    wait_message(&agent, f.session_id, "owed").await;
+    gate.open();
+    let kinds = f.wait_count("errored", 1, is_errored).await;
+    assert_eq!(
+        kinds[kinds.len() - 2..],
+        [
+            EventKind::ApprovalCancelled {
+                id,
+                reason: "agent exited".into()
+            },
+            state(SessionState::Errored {
+                message: format!("agent exited: event stream ended; {ONE_UNSENT}")
+            }),
+        ]
+    );
+    assert!(!f.turn_context().0, "no turn is left open");
+
+    f.send("again");
+    let kinds = f.wait_count("idle", 1, is_idle).await;
+    assert!(kinds.contains(&EventKind::AgentMessage {
+        parent: None,
+        text: "echo: again".into(),
+        full: None,
+    }));
+    assert_eq!(
+        agent.inputs(f.session_id),
+        [
+            f.started(false),
+            message("first"),
+            message("owed"),
+            f.started(true),
+            message("again"),
+        ],
+        "a new agent, and the owed message is not sent again"
+    );
+    assert!(owed_rows(&f).is_empty());
+    supervisor.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn failed_turn_keeps_the_agent_running() {
     let mut f = Fixture::new();
