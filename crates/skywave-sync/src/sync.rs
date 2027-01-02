@@ -2402,6 +2402,32 @@ mod tests {
         link.abort();
     }
 
+    /// The user's Retry, as the core asks it of the engine.
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_asked_of_the_engine_ends_the_links_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let seam = paired_seam(dir.path());
+        let (server, _slept, config) = long_waits();
+        let engine = TestEngine::spawn(&seam, FakeConnector::link(server.clone()), config);
+        let links = engine.owner.links.clone();
+
+        hellos(&server, 1).await;
+        while attempts(&links.lock().unwrap()) != [1] {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Let the link reach its wait: no press is kept for a later one.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let pressed = tokio::time::Instant::now();
+        engine.requests.send(Request::RetryNow).unwrap();
+        hellos(&server, 2).await;
+        let waited = pressed.elapsed();
+        assert!(
+            waited < Backoff::MAX / 2,
+            "retried {waited:?} after the press"
+        );
+        engine.task.abort();
+    }
+
     /// `resume` restarts the link from `Connecting` at once, so a head that
     /// resumes after a sleep never sits on a passed `retry_at`.
     #[tokio::test(start_paused = true)]
