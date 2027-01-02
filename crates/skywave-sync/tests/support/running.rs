@@ -38,16 +38,17 @@ impl Shown {
     }
 }
 
-/// Sends what `core` shows now and returns its link. Reads the core under the
-/// channel's lock: of two threads that send, the later one also read later, so
-/// no stale view replaces a newer one.
-fn publish(views: &watch::Sender<Shown>, core: &Core) -> Link {
-    let mut link = None;
+/// Sends what `core` shows now. Reads the core under the channel's lock: of
+/// two threads that send, the later one also read later, so no stale view
+/// replaces a newer one. Records the link in `links`, if given, before any
+/// waiter wakes, so a wait that sees a view finds its link there too.
+fn publish(views: &watch::Sender<Shown>, core: &Core, links: Option<&Mutex<Vec<Link>>>) {
     views.send_modify(|shown| {
         *shown = Shown::read(core);
-        link = Some(shown.link.clone());
+        if let Some(links) = links {
+            links.lock().unwrap().push(shown.link.clone());
+        }
     });
-    link.unwrap()
 }
 
 /// What the owner thread is told: by the engine, by the core, or to stop.
@@ -98,7 +99,7 @@ impl Running {
                     continue;
                 }
                 changes = now;
-                seen.lock().unwrap().push(publish(&shown, &reader));
+                publish(&shown, &reader, Some(&seen));
             }
         });
         let engine = SyncEngine::start(
@@ -134,7 +135,7 @@ impl Running {
     /// Sends what `core` shows now, after a change made outside the owner
     /// (a dispatch).
     pub(crate) fn show(&self, core: &Core) {
-        publish(&self.views, core);
+        publish(&self.views, core, None);
     }
 
     /// The link as the core showed it at open, then after every report the
