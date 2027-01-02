@@ -146,9 +146,10 @@ class RouteStack extends ChangeNotifier {
   /// closing it. Only the [back] given last is taken out again: a
   /// page in its exit animation leaves the one that took its place alone.
   ///
-  /// On the bottom page this decides whether back leaves the app, so a
-  /// change there is told to listeners, after the call: a page that goes
-  /// calls this while the widget tree is locked.
+  /// This decides whether back leaves the app on the bottom page, and whether
+  /// Android's back swipe may pop another one, so a change is told to
+  /// listeners, after the call: a page that goes calls this while the widget
+  /// tree is locked.
   void setBackInside(
     AppRoute route,
     VoidCallback back, {
@@ -160,7 +161,7 @@ class RouteStack extends ChangeNotifier {
     } else if (_backInside[route] == back) {
       _backInside.remove(route);
     }
-    if (had != _backInside.containsKey(route) && route == _routes.firstOrNull) {
+    if (had != _backInside.containsKey(route)) {
       scheduleMicrotask(notifyListeners);
     }
   }

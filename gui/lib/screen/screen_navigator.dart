@@ -66,6 +66,8 @@ class ScreenNavigator extends StatelessWidget {
               : repair.notice.value;
           final top = notice != null ? pages.first : pages.last;
           final bottom = top == pages.first;
+          // A dialog lies over the whole navigator, which can't tell.
+          final uncovered = ModalRoute.isCurrentOf(context) ?? true;
           return PopScope(
             canPop: bottom && !routes.goesBackInside(top),
             onPopInvokedWithResult: (didPop, _) {
@@ -80,9 +82,17 @@ class ScreenNavigator extends StatelessWidget {
                   )
                 else
                   for (final (at, route) in pages.indexed)
-                    ..._pages(link, at, route, top: at == pages.length - 1),
+                    _page(
+                      link,
+                      at,
+                      route,
+                      top: at == pages.length - 1,
+                      canPop:
+                          at == 0 || uncovered && !routes.goesBackInside(route),
+                    ),
               ],
-              onDidRemovePage: (_) {},
+              // Android's back swipe popped the page on top by itself.
+              onDidRemovePage: (_) => routes.close(top),
             ),
           );
         },
@@ -114,8 +124,28 @@ class ScreenNavigator extends StatelessWidget {
     onDismiss: () => repair.onDismiss(notice.title),
   );
 
-  /// The pages of [route], the entry [at] of the stack.
-  List<Page<void>> _pages(
+  /// The page of [route], the entry [at] of the stack. Android's back swipe
+  /// pops it without asking [RouteStack] only while [canPop]; otherwise the
+  /// swipe is a system back.
+  Page<void> _page(
+    AppBarLink link,
+    int at,
+    AppRoute route, {
+    required bool top,
+    required bool canPop,
+  }) => MaterialPage(
+    key: switch (route) {
+      // Not its place in the stack, which changes when a hit opens another
+      // session than the one under it: what was typed stays.
+      SearchRoute(:final sessionId) => ValueKey((SearchRoute, sessionId)),
+      _ => ValueKey((at, route)),
+    },
+    canPop: canPop,
+    child: _content(link, at, route, top: top),
+  );
+
+  /// What the page of [route], the entry [at] of the stack, shows.
+  Widget _content(
     AppBarLink link,
     int at,
     AppRoute route, {
@@ -124,228 +154,142 @@ class ScreenNavigator extends StatelessWidget {
     void close() => routes.close(route);
     switch (route) {
       case SessionListRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, SessionListRoute)),
-            child: SessionListPage(
-              link: link,
-              channel: channels.sessions,
-              onBackInside: (back, {required active}) =>
-                  routes.setBackInside(route, back, active: active),
-              onTop: top,
-              onOpenSession: _openSession,
-              onSearch: () => routes.open(const SearchRoute(), from: route),
-              onSettings: () => routes.open(const SettingsRoute(), from: route),
-              onWorktrees: () =>
-                  routes.open(const WorktreesRoute(), from: route),
-            ),
-          ),
-        ];
+        return SessionListPage(
+          link: link,
+          channel: channels.sessions,
+          onBackInside: (back, {required active}) =>
+              routes.setBackInside(route, back, active: active),
+          onTop: top,
+          onOpenSession: _openSession,
+          onSearch: () => routes.open(const SearchRoute(), from: route),
+          onSettings: () => routes.open(const SettingsRoute(), from: route),
+          onWorktrees: () => routes.open(const WorktreesRoute(), from: route),
+        );
       case SessionRoute(:final sessionId):
-        return [
-          MaterialPage(
-            key: ValueKey((at, route)),
-            child: _sessionPage(
-              link,
-              route,
-              sessionId,
-              top: top,
-              subagent: null,
-              onBack: close,
-            ),
-          ),
-        ];
+        return _sessionPage(
+          link,
+          route,
+          sessionId,
+          top: top,
+          subagent: null,
+          onBack: close,
+        );
       case SubagentRoute(:final sessionId, :final call):
         // Over its session's page, which stays: its composer keeps what was
         // typed in it, and back pops to it.
-        return [
-          MaterialPage(
-            key: ValueKey((at, route)),
-            child: _sessionPage(
-              link,
-              route,
-              sessionId,
-              top: top,
-              subagent: call,
-              onBack: close,
-            ),
-          ),
-        ];
+        return _sessionPage(
+          link,
+          route,
+          sessionId,
+          top: top,
+          subagent: call,
+          onBack: close,
+        );
       case ApprovalsRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, ApprovalsRoute)),
-            child: ApprovalsPage(
-              channel: channels.approvals,
-              link: link,
-              onBack: close,
-              onOpenSession: _openSession,
-            ),
-          ),
-        ];
+        return ApprovalsPage(
+          channel: channels.approvals,
+          link: link,
+          onBack: close,
+          onOpenSession: _openSession,
+        );
       case CropRoute(:final blobId, :final title):
-        return [
-          MaterialPage(
-            key: ValueKey((at, route)),
-            child: CropPage(
-              channel: channels.crop,
-              link: link,
-              blobId: blobId,
-              title: title,
-              onBack: close,
-              onSent: () => routes.drop(route),
-            ),
-          ),
-        ];
+        return CropPage(
+          channel: channels.crop,
+          link: link,
+          blobId: blobId,
+          title: title,
+          onBack: close,
+          onSent: () => routes.drop(route),
+        );
       case NotificationsRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, NotificationsRoute)),
-            child: NotificationsPage(
-              channel: channels.notifications,
-              onBack: close,
-            ),
-          ),
-        ];
+        return NotificationsPage(
+          channel: channels.notifications,
+          onBack: close,
+        );
       case PairingRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, PairingRoute)),
-            child: PairingPage(
-              link: link,
-              channel: channels.pairing,
-              // The bottom page of a device never paired has no back.
-              onBack: at == 0 ? null : close,
-              onPaired: routes.paired,
-              scan: platformScanQr,
-            ),
-          ),
-        ];
+        return PairingPage(
+          link: link,
+          channel: channels.pairing,
+          // The bottom page of a device never paired has no back.
+          onBack: at == 0 ? null : close,
+          onPaired: routes.paired,
+          scan: platformScanQr,
+        );
       case SearchRoute(:final sessionId):
-        return [
-          MaterialPage(
-            // Not its place in the stack, which changes when a hit opens
-            // another session than the one under it: what was typed stays.
-            key: ValueKey((SearchRoute, sessionId)),
-            child: SearchPage(
-              channel: channels.search,
-              link: link,
-              sessionId: sessionId,
-              onTop: top,
-              onBack: close,
-              onOpenHit: _openHit,
-            ),
-          ),
-        ];
+        return SearchPage(
+          channel: channels.search,
+          link: link,
+          sessionId: sessionId,
+          onTop: top,
+          onBack: close,
+          onOpenHit: _openHit,
+        );
       case ServerAddressesRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, ServerAddressesRoute)),
-            child: ServerAddressesPage(
-              channel: channels.serverAddresses,
-              link: link,
-              onBack: close,
-            ),
-          ),
-        ];
+        return ServerAddressesPage(
+          channel: channels.serverAddresses,
+          link: link,
+          onBack: close,
+        );
       case SessionInfoRoute(:final sessionId):
-        return [
-          MaterialPage(
-            key: ValueKey((at, route)),
-            child: InfoPage(
-              channel: channels.sessionInfo,
-              link: link,
-              sessionId: sessionId,
-              onBack: close,
-            ),
-          ),
-        ];
+        return InfoPage(
+          channel: channels.sessionInfo,
+          link: link,
+          sessionId: sessionId,
+          onBack: close,
+        );
       case SettingsRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, SettingsRoute)),
-            child: SettingsPage(
-              channel: channels.settings,
-              link: link,
-              onBack: close,
-              onNotifications: () =>
-                  routes.open(const NotificationsRoute(), from: route),
-              onRepair: () => routes.open(const PairingRoute(), from: route),
-              onServerAddresses: () =>
-                  routes.open(const ServerAddressesRoute(), from: route),
-              onStorage: () => routes.open(const StorageRoute(), from: route),
-              onUsage: () => routes.open(const UsageRoute(), from: route),
-            ),
-          ),
-        ];
+        return SettingsPage(
+          channel: channels.settings,
+          link: link,
+          onBack: close,
+          onNotifications: () =>
+              routes.open(const NotificationsRoute(), from: route),
+          onRepair: () => routes.open(const PairingRoute(), from: route),
+          onServerAddresses: () =>
+              routes.open(const ServerAddressesRoute(), from: route),
+          onStorage: () => routes.open(const StorageRoute(), from: route),
+          onUsage: () => routes.open(const UsageRoute(), from: route),
+        );
       case StorageRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, StorageRoute)),
-            child: StoragePage(
-              channel: channels.storage,
-              link: link,
-              onBack: close,
-              onOpenSession: _openSession,
-              onCrop: (target) => routes.open(
-                CropRoute(target.blobId, target.title),
-                from: route,
-              ),
-            ),
-          ),
-        ];
+        return StoragePage(
+          channel: channels.storage,
+          link: link,
+          onBack: close,
+          onOpenSession: _openSession,
+          onCrop: (target) =>
+              routes.open(CropRoute(target.blobId, target.title), from: route),
+        );
       case UsageLimitsRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, UsageLimitsRoute)),
-            child: LimitsPage(
-              channel: channels.usageLimits,
-              link: link,
-              onBack: close,
-            ),
-          ),
-        ];
+        return LimitsPage(
+          channel: channels.usageLimits,
+          link: link,
+          onBack: close,
+        );
       case UsageRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, UsageRoute)),
-            child: UsagePage(
-              channel: channels.usage,
-              link: link,
-              onBack: close,
-              onLimits: () =>
-                  routes.open(const UsageLimitsRoute(), from: route),
-            ),
-          ),
-        ];
+        return UsagePage(
+          channel: channels.usage,
+          link: link,
+          onBack: close,
+          onLimits: () => routes.open(const UsageLimitsRoute(), from: route),
+        );
       case WorkdirRoute(:final sessionId):
-        return [
-          MaterialPage(
-            key: ValueKey((at, route)),
-            child: WorkdirPage(
-              channel: channels.workdir,
-              text: channels.workdirText,
-              link: link,
-              sessionId: sessionId,
-              onBack: () => routes.back(route),
-              onBackInside: (back, {required active}) =>
-                  routes.setBackInside(route, back, active: active),
-              files: platformWorkdirFiles,
-            ),
-          ),
-        ];
+        return WorkdirPage(
+          channel: channels.workdir,
+          text: channels.workdirText,
+          link: link,
+          sessionId: sessionId,
+          onBack: () => routes.back(route),
+          onBackInside: (back, {required active}) =>
+              routes.setBackInside(route, back, active: active),
+          files: platformWorkdirFiles,
+        );
       case WorktreesRoute():
-        return [
-          MaterialPage(
-            key: ValueKey((at, WorktreesRoute)),
-            child: WorktreesPage(
-              channel: channels.worktrees,
-              link: link,
-              onBack: close,
-              onOpenSession: _openSession,
-            ),
-          ),
-        ];
+        return WorktreesPage(
+          channel: channels.worktrees,
+          link: link,
+          onBack: close,
+          onOpenSession: _openSession,
+        );
     }
   }
 
