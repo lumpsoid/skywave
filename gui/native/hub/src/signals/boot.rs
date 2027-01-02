@@ -36,7 +36,7 @@ pub enum StartPageView {
 /// page and may send [`Boot`] again to retry. `unreadable`: the local data is
 /// from another build or damaged, so retrying alone fails again; Dart offers a
 /// [`Boot`] with `reset_replica` too.
-#[derive(Debug, Serialize, RustSignal)]
+#[derive(Debug, PartialEq, Serialize, RustSignal)]
 pub struct BootFailed {
     pub message: String,
     pub unreadable: bool,
@@ -53,7 +53,7 @@ pub struct BootFailed {
 /// the last one Dart saw, and each page's channel drops its intents until an
 /// `Open` of the current epoch: those sent before were meant for the hub
 /// that failed.
-#[derive(Debug, Serialize, RustSignal)]
+#[derive(Debug, PartialEq, Serialize, RustSignal)]
 pub struct HubFailed {
     pub message: String,
     pub epoch: u32,
