@@ -1339,6 +1339,76 @@ mod tests {
         }
     }
 
+    /// Pairs the core in `dir` with the server at `address`, with
+    /// certificates a connection can be made with.
+    #[cfg(target_os = "linux")]
+    async fn pair(dir: &Path, address: std::net::SocketAddr) {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::default()
+            .self_signed(&key)
+            .unwrap();
+        let credentials = skywave_replica::PairedCredentials {
+            device_id: skywave_proto::DeviceId::new(),
+            device_key_pem: key.serialize_pem(),
+            device_cert_pem: cert.pem(),
+            ca_cert_pem: cert.pem(),
+        };
+        let hub = reopen(dir).await;
+        hub.core
+            .seam()
+            .pairing_succeeded(&address.to_string().parse().unwrap(), credentials)
+            .unwrap();
+        hub.close();
+    }
+
+    /// On a phone: leaving the app closes its connection, and coming back
+    /// opens one. The server here never answers, so a connection ends only
+    /// when the app ends it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "current_thread")]
+    async fn leaving_the_app_drops_the_link_and_coming_back_connects_again() {
+        use tokio::io::AsyncReadExt;
+        const SOON: Duration = Duration::from_secs(10);
+
+        let dir = tempfile::tempdir().unwrap();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        pair(dir.path(), server.local_addr().unwrap()).await;
+
+        let (_boot_dart, boot) = rinf::signal_channel();
+        let (app, lifecycle) = rinf::signal_channel();
+        let ins = LoopIntents { boot, lifecycle };
+        let (stopping, stopped) = oneshot::channel();
+        let mut stop = Stop::new(stopped);
+        let pages = PageIntents::receivers();
+        let mut recovery = booted_once(dir.path());
+        recovery.holders = Awake::new(Target::Mobile);
+        let hub = reopen(dir.path()).await;
+
+        let user = async {
+            let connected = async || {
+                let accepted = tokio::time::timeout(SOON, server.accept()).await;
+                accepted.expect("the app connects").unwrap().0
+            };
+            let mut link = connected().await;
+            app.send(pack(LifecycleIntent::Backgrounded));
+            let closed = async {
+                let mut sent = Vec::new();
+                // A reset is as closed as an end.
+                let _ = link.read_to_end(&mut sent).await;
+            };
+            tokio::time::timeout(SOON, closed)
+                .await
+                .expect("the app let go of its connection");
+
+            app.send(pack(LifecycleIntent::Foregrounded));
+            connected().await;
+            stopping.send(()).unwrap();
+        };
+        let (served, ()) =
+            tokio::join!(serve(hub, &ins, &pages, 0, &mut recovery, &mut stop), user);
+        assert!(matches!(served, Served::Stopped));
+    }
+
     /// Each report reaches its holder; what that calls is `Awake`'s.
     #[test]
     fn a_lifecycle_report_moves_its_holder() {
