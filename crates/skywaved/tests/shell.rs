@@ -20,7 +20,7 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -1238,6 +1238,60 @@ async fn a_low_disk_pauses_a_runs_output_and_loses_none_of_it() {
     assert!(done.exists());
     let blob = finished.output.expect("a blob");
     assert_eq!(f.blob(&blob), all.as_bytes());
+    runner.shutdown().await.unwrap();
+}
+
+/// A disk whose first reading panics. The first to read it is the watcher of
+/// the first run with output, as it stores that.
+#[derive(Default)]
+struct PanicsOnce(AtomicBool);
+
+impl FreeSpace for PanicsOnce {
+    fn free(&self) -> std::io::Result<u64> {
+        assert!(self.0.swap(true, Ordering::SeqCst), "injected panic");
+        Ok(u64::MAX)
+    }
+}
+
+/// A panic in the task watching a run costs that run only: it is `Lost` at
+/// once, nothing of it is left running, and the session's next run starts.
+#[tokio::test]
+async fn a_run_whose_watcher_panics_is_lost_and_the_next_one_starts() {
+    let mut f = Fixture::new();
+    // Only the runner's log has the disk: a command sent reads it too.
+    let disk = Disk::new(Arc::new(PanicsOnce::default()), 1);
+    let log = f.log.clone().with_disk(disk);
+    let mut runner = ShellRunner::start(&f.data, log, f.config()).await.unwrap();
+    let held = f.fifo("held");
+    let ready = f.fifo("ready");
+    let gate = f.fifo("gate");
+    // Every process of the group holds `held` open until it ends.
+    let run = f.run(&format!(
+        "exec 4> '{}'; echo ready > '{}'; cat '{}'; echo out; sleep 1000",
+        held.display(),
+        ready.display(),
+        gate.display()
+    ));
+    let next = f.run("echo next");
+    let group_ended = tokio::spawn(async move { read_fifo(&held).await });
+    assert_eq!(read_fifo(&ready).await, "ready\n");
+    assert!(!f.has_started(next), "it waits for the first");
+
+    // The output makes the watcher read the disk.
+    open_gate(&gate).await;
+    let finished = f.finished(run).await;
+    assert_eq!(finished.end, ShellEnd::Lost, "{finished:?}");
+    assert_eq!(finished.started_at, Some(f.started_at(run)));
+    assert_eq!(finished.output, None);
+    group_ended.await.expect("the group is gone");
+
+    let finished = f.finished(next).await;
+    assert_eq!(finished.end, exited(0));
+    assert_eq!(finished.preview, "next");
+    let left: Vec<_> = std::fs::read_dir(f.data.join("shell")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+    let failed = tokio::time::timeout(Duration::from_millis(200), runner.failed()).await;
+    assert!(failed.is_err(), "the runner goes on");
     runner.shutdown().await.unwrap();
 }
 

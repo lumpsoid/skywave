@@ -851,7 +851,8 @@ the daemon's appends, which would otherwise stop `serve` (below).
   output that cannot become a blob is logged `truncated` without one.
   On start, runs left running are finished `Lost` and queued ones run; if
   the runner fails, `serve` stops rather than accept runs nothing would
-  start.
+  start. A panic in the task that watches one run costs only that run: its
+  process group is killed, it is finished `Lost`, and the next one starts.
 - **Screen runner** (D65): a sibling of the shell runner in
   `crates/skywaved/src/screen/`: `mod.rs` the config and its validation,
   `backend.rs` the `ScreenBackend` trait, `android.rs` the adb backend (the
