@@ -19,6 +19,18 @@ For Android release builds, put `gui/android/key.properties` in place (see
 
 - `scripts/check.sh` before pushing: the same gates as CI, in CI's order,
   stopping at the first failure. `--no-gui` skips the Flutter head.
+- After a change to how the GUI and the hub are wired together (`main.dart`,
+  `gui/lib/boot/`, `gui/native/hub/src/{lib,run,boot}.rs`, a new page), and
+  before a release, run the app's real `main()` on the real hub. By hand: CI
+  builds no app. It needs no server, and keeps its data in a temporary
+  directory, never in yours:
+
+  ```sh
+  (cd gui && flutter test integration_test/main_test.dart -d linux)
+  # without a window on your desktop (needs Xvfb):
+  (cd gui && GDK_BACKEND=x11 xvfb-run -a flutter test integration_test/main_test.dart -d linux)
+  ```
+
 - Every user-visible change adds a line to `CHANGELOG.md` under
   `[Unreleased]` (Added, Changed, Fixed, Removed).
 - A wire change bumps `PROTOCOL_VERSION` once per batch and adds a
