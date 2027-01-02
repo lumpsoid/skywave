@@ -3,6 +3,14 @@ import 'dart:io';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
+/// Hands the file at [path] to the system. Tests replace it: on a desktop the
+/// real one starts a program.
+typedef SystemOpen = Future<OpenResult> Function(
+  String path, {
+  String? type,
+  String? uti,
+});
+
 /// Opens a downloaded file, at [source] on this device, with the system's
 /// default handler for a file named [name]; throws with the reason when the
 /// system cannot open it.
@@ -19,13 +27,14 @@ typedef OpenWorkdirFile = Future<void> Function({
 Future<void> platformOpenWorkdirFile({
   required String source,
   required String name,
+  SystemOpen open = OpenFilex.open,
 }) async {
   final temp = await getTemporaryDirectory();
   final blob = source.split(Platform.pathSeparator).last;
   final dir = await Directory('${temp.path}/open/$blob')
       .create(recursive: true);
   final copy = await File(source).copy('${dir.path}/$name');
-  final result = await OpenFilex.open(copy.path);
+  final result = await open(copy.path);
   if (result.type != ResultType.done) {
     throw Exception(result.message);
   }
@@ -37,8 +46,11 @@ typedef OpenTextFile = Future<void> Function(String source);
 
 /// The system's text viewer. A blob has no extension, so Android and iOS are
 /// told that it is text.
-Future<void> platformOpenTextFile(String source) async {
-  final result = await OpenFilex.open(
+Future<void> platformOpenTextFile(
+  String source, {
+  SystemOpen open = OpenFilex.open,
+}) async {
+  final result = await open(
     source,
     type: 'text/plain',
     uti: 'public.plain-text',
