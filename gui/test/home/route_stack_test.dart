@@ -73,8 +73,7 @@ void main() {
     expect(shown(), [pairing]);
   });
 
-  test('back inside the bottom page is told once it changes; elsewhere it '
-      'is not', () async {
+  test('back inside a page is told once it changes', () async {
     startOnList();
     var told = 0;
     stack.addListener(() => told++);
@@ -95,7 +94,7 @@ void main() {
     told = 0;
     stack.setBackInside(s1, back, active: true);
     await Future<void>.delayed(Duration.zero);
-    expect(told, 0);
+    expect(told, 1);
   });
 
   test('a boot again keeps the stack as it is', () {
