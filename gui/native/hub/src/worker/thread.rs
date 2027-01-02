@@ -29,7 +29,7 @@ impl WorkerThread {
     /// `requests`. The caller makes the two, as the engine and the core report
     /// to the queue ([`sync_reports`], [`owner_requests`]) before there is a
     /// worker. Every signal the worker
-    /// answers with goes to `emit`. A panic is caught there and its message sent to `failed`,
+    /// answers with goes to `emit`. A panic anywhere on the thread is caught there and its message sent to `failed`,
     /// and nothing queued after it is answered. What is answered next is
     /// [`Turns`]'s to say.
     pub(crate) fn start(
@@ -43,17 +43,18 @@ impl WorkerThread {
         let thread = thread::Builder::new()
             .name("skywave-hub-worker".into())
             .spawn(move || {
-                while let Some(request) = turns.next(&worker) {
-                    let answered = catch_unwind(AssertUnwindSafe(|| {
+                // All the thread does, the wait for a request too: the hub
+                // takes a thread that ends in silence for a working one.
+                let ended = catch_unwind(AssertUnwindSafe(|| {
+                    while let Some(request) = turns.next(&worker) {
                         worker.answer(request).into_iter().for_each(&emit);
-                    }));
-                    if let Err(payload) = answered {
-                        let message = panic_message(payload.as_ref());
-                        tracing::error!("the worker panicked: {message}");
-                        // The hub task is gone during shutdown.
-                        let _ = failed.send(message);
-                        return;
                     }
+                }));
+                if let Err(payload) = ended {
+                    let message = panic_message(payload.as_ref());
+                    tracing::error!("the worker panicked: {message}");
+                    // The hub task is gone during shutdown.
+                    let _ = failed.send(message);
                 }
             })?;
         Ok(WorkerThread { queue, thread })
@@ -133,7 +134,8 @@ impl Turns {
             Turn::Wait(None) => self.requests.blocking_recv(),
             Turn::Wait(Some(wake)) => self
                 .timer
-                .block_on(time::timeout_at(wake.into(), self.requests.recv()))
+                // Made inside the block: a timeout made outside a runtime panics.
+                .block_on(async { time::timeout_at(wake.into(), self.requests.recv()).await })
                 .unwrap_or_else(|_elapsed| Some(Request::Wake(Instant::now()))),
         }
     }
@@ -466,6 +468,36 @@ mod tests {
 
         drop(queue);
         assert!(turns.next(&worker).is_none());
+    }
+
+    /// With nothing queued the thread sleeps until the wake, here the save of
+    /// a draft whose typing paused.
+    #[test]
+    fn a_wake_comes_by_itself_while_nothing_is_queued() {
+        let mut synced = Synced::new();
+        synced.report(LinkReport::Hello(hello()));
+        let session = SessionId::new();
+        log(&mut synced, session, 1, vec![created()]);
+        let (_queue, requests) = unbounded_channel();
+        let mut turns = Turns::new(requests).unwrap();
+
+        let due = type_draft(&mut synced.worker, session);
+        let woken = turns.next(&synced.worker);
+        assert!(
+            matches!(woken, Some(Request::Wake(at)) if at >= due),
+            "{woken:?}"
+        );
+    }
+
+    /// The hub must hear of it: a thread that ends in silence leaves pages
+    /// that answer nothing.
+    #[test]
+    fn a_panic_between_two_requests_is_reported() {
+        let replica = Replica::new();
+        let (thread, _outs, failed) = started(&replica);
+        thread.send(Request::Probe(ProbeIntent::PanicWaiting));
+        assert_eq!(failed.blocking_recv().unwrap(), "the wait blew up");
+        thread.stop();
     }
 
     #[test]
