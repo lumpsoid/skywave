@@ -614,7 +614,12 @@ pub(crate) fn followers(request: &Request) -> Followers {
             ..Followers::default()
         },
         #[cfg(test)]
-        Request::Probe(ProbeIntent::Open { .. } | ProbeIntent::Close | ProbeIntent::Panic)
+        Request::Probe(
+            ProbeIntent::Open { .. }
+            | ProbeIntent::Close
+            | ProbeIntent::Panic
+            | ProbeIntent::PanicWaiting,
+        )
         | Request::Echo(EchoIntent::Open | EchoIntent::Close) => Followers::default(),
     }
 }

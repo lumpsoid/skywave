@@ -11,6 +11,8 @@
 //! The head that opens the core starts the [`SyncEngine`] from what the core
 //! opened with, and suspends, resumes and stops it.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 mod downloader;
 #[cfg(test)]
 mod fakes;

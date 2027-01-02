@@ -241,6 +241,12 @@ cargo test --workspace
   panic; integration test roots and `skywave-testkit` allow those at the
   crate root. An `expect` outside tests sits under
   `#[expect(clippy::expect_used, reason = "<why it holds>")]`.
+- `block_on` is banned outside tests (`disallowed-methods` in `clippy.toml`):
+  its argument is made before the runtime is entered, where a tokio timer
+  panics. Write `block_on(async { .. })`, under an `#[expect]` that says why
+  it is safe. The lint is off in the table, as `#[tokio::test]` expands to
+  `block_on`; a crate that depends on tokio turns it on at its root with
+  `#![cfg_attr(not(test), warn(clippy::disallowed_methods))]`.
 - Unsafe code: `unsafe_code` is `deny`, not the arch file's `forbid`, since
   an inheriting crate can't relax a `forbid`. `skywaved` allows it crate-wide
   (libc for process groups, the shell host, rlimits, free space, socket

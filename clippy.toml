@@ -1,3 +1,8 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
+# Checked outside tests, by the crates that depend on tokio (CLAUDE.md, Gates).
+disallowed-methods = [
+  { path = "tokio::runtime::Runtime::block_on", reason = "its argument is made before the runtime is entered, where a tokio timer, socket or spawn panics: make the future inside, `block_on(async { .. })`" },
+  { path = "tokio::runtime::Handle::block_on", reason = "its argument is made before the runtime is entered, where a tokio timer, socket or spawn panics: make the future inside, `block_on(async { .. })`" },
+]

@@ -469,6 +469,10 @@ fn unaimed() -> BackendError {
     BackendError("no capture to aim at".to_owned())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an async fn does nothing before it is polled"
+)]
 fn run_thread<B: ScreenBackend>(
     data_dir: PathBuf,
     log: EventLog,

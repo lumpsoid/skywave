@@ -19,6 +19,9 @@ expect_used = "warn"
 panic = "warn"
 dbg_macro = "warn"
 todo = "warn"
+# On in the crates that depend on tokio, at their root and outside tests:
+# `#[tokio::test]` expands to the banned `block_on`.
+disallowed_methods = "allow"
 
 [workspace.dependencies]
 skywave-proto = { path = "crates/skywave-proto" }

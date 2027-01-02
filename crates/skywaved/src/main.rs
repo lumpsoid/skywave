@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -169,6 +171,10 @@ fn run(cli: Cli) -> skywaved::Result<()> {
                     context: "starting the async runtime".into(),
                     source,
                 })?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "an async fn does nothing before it is polled"
+            )]
             let exit = runtime.block_on(serve(&config, &mut storage, identity, log_file))?;
             if exit == Exit::Restart {
                 // Everything `serve` held goes before the new one starts:

@@ -544,6 +544,8 @@ impl Worker {
     /// [`Request::Wake`]: a draft whose typing paused, a read mark, or a
     /// download's count the pages have not shown. `None` while nothing waits.
     pub(crate) fn next_wake(&self, now: Instant) -> Option<Instant> {
+        #[cfg(test)]
+        self.pages.probe.next_wake();
         let session = session::next_wake(&self.shared, &self.pages.session, now);
         session.into_iter().chain(self.progress.next_wake()).min()
     }

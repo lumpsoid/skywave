@@ -11,17 +11,24 @@ use super::{Clock, Out, Shared};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProbeIntent {
-    Open { epoch: u32 },
+    Open {
+        epoch: u32,
+    },
     Close,
     Add,
     Panic,
+    /// Panics between two requests: when the worker is next asked what is due.
+    PanicWaiting,
 }
 
 impl PageIntent for ProbeIntent {
     fn opened_at(&self) -> Option<u32> {
         match self {
             ProbeIntent::Open { epoch } => Some(*epoch),
-            ProbeIntent::Close | ProbeIntent::Add | ProbeIntent::Panic => None,
+            ProbeIntent::Close
+            | ProbeIntent::Add
+            | ProbeIntent::Panic
+            | ProbeIntent::PanicWaiting => None,
         }
     }
 }
@@ -35,6 +42,14 @@ pub(crate) enum ProbeShown {
 #[derive(Debug, Default)]
 pub(crate) struct ProbePage {
     open: bool,
+    panics_waiting: bool,
+}
+
+impl ProbePage {
+    /// Nothing is ever due here; panics once [`ProbeIntent::PanicWaiting`] came.
+    pub(crate) fn next_wake(&self) {
+        assert!(!self.panics_waiting, "the wait blew up");
+    }
 }
 
 /// Answers one probe intent. An add counts while the page is closed too, but
@@ -56,6 +71,10 @@ pub(crate) fn handle(
         }
         ProbeIntent::Add => raise(&shared.core.db()),
         ProbeIntent::Panic => panic!("a page blew up"),
+        ProbeIntent::PanicWaiting => {
+            page.panics_waiting = true;
+            Ok(())
+        }
     };
     if !page.open {
         return Vec::new();
