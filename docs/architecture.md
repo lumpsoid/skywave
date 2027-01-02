@@ -2648,7 +2648,8 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   as they come off the queue. The order, each turn (`Turns` in
   `worker/thread.rs`): what is queued, a due wake, a search step, a job's step.
   Closing the hub drops the steps set aside. Its panic is
-  caught on its thread and fails the hub like the engine's. Each
+  caught on its thread and fails the hub like the engine's; so does its
+  thread ending without a word while the hub's loop runs. Each
   page's Dart channel reaches it through `worker/forward.rs`, which
   drops the page's intents until an `Open` with the current `HubFailed`
   epoch. In
