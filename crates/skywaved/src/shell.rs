@@ -920,6 +920,10 @@ fn preview_tail(text: &str) -> String {
     text[start..].to_owned()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an async fn does nothing before it is polled"
+)]
 fn run_thread(
     data_dir: PathBuf,
     log: EventLog,

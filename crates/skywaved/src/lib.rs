@@ -3,6 +3,7 @@
 //! The binary is a thin CLI over this library so later server pieces and
 //! integration tests share one implementation.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![allow(
     unsafe_code,
     reason = "the daemon calls libc for what std lacks (process groups, the \

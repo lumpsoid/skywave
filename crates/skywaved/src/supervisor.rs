@@ -2343,6 +2343,10 @@ struct Prepared {
     asked: HashSet<Option<CommandId>>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an async fn does nothing before it is polled"
+)]
 fn run_thread<A: AgentAdapter>(
     adapter: A,
     data_dir: PathBuf,

@@ -132,9 +132,12 @@ impl Turns {
             Turn::Answer(request) => Some(request),
             Turn::Closed => None,
             Turn::Wait(None) => self.requests.blocking_recv(),
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the timeout is made in the async block"
+            )]
             Turn::Wait(Some(wake)) => self
                 .timer
-                // Made inside the block: a timeout made outside a runtime panics.
                 .block_on(async { time::timeout_at(wake.into(), self.requests.recv()).await })
                 .unwrap_or_else(|_elapsed| Some(Request::Wake(Instant::now()))),
         }

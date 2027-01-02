@@ -7,6 +7,8 @@
 //! - [`HttpsTransport`]: the v1 API over mTLS, for a paired device.
 //! - [`pair`]: the pairing client.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 mod connector;
 mod encoding;
 mod pairing;

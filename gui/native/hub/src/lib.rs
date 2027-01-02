@@ -12,6 +12,8 @@
 //! - `lifecycle`: what the app leaving and returning to the screen does to
 //!   the core, per platform.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 mod boot;
 mod intents;
 mod lifecycle;
@@ -33,6 +35,10 @@ write_interface!();
 /// Runs until Dart shuts down (app exit, or a hot restart, which starts a
 /// fresh `main`), then stops the hub task and waits for it to close the
 /// core.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tokio's macro makes the future in an async block"
+)]
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     logging::init();
