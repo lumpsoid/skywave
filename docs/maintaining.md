@@ -31,6 +31,23 @@ For Android release builds, put `gui/android/key.properties` in place (see
   (cd gui && GDK_BACKEND=x11 xvfb-run -a flutter test integration_test/main_test.dart -d linux)
   ```
 
+- To find what no test runs, measure line coverage of the Rust workspace and
+  of `gui/lib`. It is a report to read, not a gate, and has no percentage to
+  reach: look for a path whose break a user would notice.
+
+  ```sh
+  rustup component add llvm-tools                 # once
+  cargo install cargo-llvm-cov cargo-nextest --locked
+  scripts/coverage.py run                         # or `run rust`, `run gui`
+  scripts/coverage.py report hub/src/run.rs       # the lines no test ran, by part of a path
+  ```
+
+  Three things it gets wrong. A process that is killed or replaced writes no
+  counts, so `skywaved restart` and the hooks a child runs before `exec` look
+  untested. `integration_test/main_test.dart` is not counted, so neither are
+  `main()` and the signal streams that it covers. And the Kotlin in
+  `gui/android` is not measured at all: only the device check below runs it.
+
 - Every user-visible change adds a line to `CHANGELOG.md` under
   `[Unreleased]` (Added, Changed, Fixed, Removed).
 - A wire change bumps `PROTOCOL_VERSION` once per batch and adds a
