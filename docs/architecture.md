@@ -2616,7 +2616,8 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   carries back: a page channel drops what was queued before it, as meant for
   the hub that failed.
   A panic beside the core (any task of the sync engine) reaches the hub through the callback
-  it started them with, and the hub fails the same way. A failure off screen
+  it started them with, and the hub fails the same way; so does the engine
+  ending without a word while the hub's loop runs. A failure off screen
   while the Android service holds the link would otherwise go unseen
   under a notification claiming the link is open: the hub reopens the
   core itself with the last `Boot`, answering `Booted` unasked, and the

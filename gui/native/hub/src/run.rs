@@ -51,6 +51,9 @@ const AGES_TICK: Duration = Duration::from_secs(60);
 /// Why the hub failed when the worker's thread ended and said nothing.
 const WORKER_GONE: &str = "the pages' worker ended without saying why";
 
+/// Why the hub failed when the sync engine's tasks ended and said nothing.
+const ENGINE_GONE: &str = "the sync engine ended without saying why";
+
 /// Waits for `Boot` and opens the core, answering `Booted`, or
 /// `BootFailed` and waiting for the next `Boot`; then runs the loop. After
 /// a panic, answers `HubFailed`, then reopens the core itself or waits for
@@ -458,10 +461,12 @@ async fn run(
                 let calls = lifecycle_calls(&mut awake, pack.message);
                 make_calls(calls, hub);
             }
-            // The sync engine panicked: sync may have stopped for good.
-            // Closed only with the core, so this branch then just goes
-            // quiet.
-            Ok(message) = &mut hub.failed => return Err(message),
+            // The sync engine is gone, by a panic if it said so: sync may
+            // have stopped for good. Its tasks end otherwise only as the
+            // core closes, once the loop has.
+            said = &mut hub.failed => {
+                return Err(said.unwrap_or_else(|_closed| ENGINE_GONE.to_owned()));
+            }
             // The worker is gone, by a panic if it said so: no page of its
             // answers any more. Its thread ends otherwise only once the loop
             // has.
@@ -800,6 +805,41 @@ mod tests {
             panic!("the hub stopped without failing");
         };
         assert_eq!(message, WORKER_GONE);
+    }
+
+    /// However the engine's tasks end, nothing is synced any more.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_engine_gone_without_a_word_fails_the_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        // No step is waiting: only the closed channel wakes the loop.
+        let (_boot_dart, boot) = rinf::signal_channel();
+        let (_lifecycle_dart, lifecycle) = rinf::signal_channel();
+        let ins = LoopIntents { boot, lifecycle };
+        let (_running, never) = oneshot::channel();
+        let mut stop = Stop::new(never);
+
+        let mut hub = reopen(dir.path()).await;
+        let (silent, failed) = oneshot::channel();
+        hub.failed = failed;
+        drop(silent);
+
+        let served = tokio::time::timeout(
+            Duration::from_secs(10),
+            serve(
+                hub,
+                &ins,
+                &PageIntents::receivers(),
+                0,
+                &mut Recovery::default(),
+                &mut stop,
+            ),
+        )
+        .await
+        .expect("the hub noticed that the engine is gone");
+        let Served::Failed(message) = served else {
+            panic!("the hub stopped without failing");
+        };
+        assert_eq!(message, ENGINE_GONE);
     }
 
     #[tokio::test(flavor = "current_thread")]
