@@ -8,6 +8,32 @@ migrates the stored data (see the README).
 
 ## [Unreleased]
 
+## [0.6.2] - 2027-01-02
+
+The wire protocol is unchanged (v48): this app and a 0.6.0 or 0.6.1 server
+work together, and so do a 0.6.2 server and a 0.6.0 or 0.6.1 app.
+
+### Changed
+
+- A shell run marked lost no longer says that the server restarted, which
+  was not always so. It says that the server lost track of it.
+
+### Fixed
+
+- The app stopped responding a moment after you typed a draft. 0.6.1 did
+  this on every draft; no release before it did.
+- When a part of the app fails in the background, the Restart page shows at
+  once. Before, the app could stay on screen and answer nothing.
+- On Android, after a back swipe closed Settings or another page, that page
+  could fail to open again or come back later under a session.
+- On Android, a back swipe with a dialog open closes the dialog, not the page
+  under it. On the workdir page it goes up inside the page first.
+- Back and Escape close an open sheet or menu first. Before, they closed the
+  page under it too, or left the app.
+- A shell run that the server lost track of through an internal error no
+  longer shows as running until the server restarts, and the session's next
+  commands run.
+
 ## [0.6.1] - 2026-12-30
 
 The wire protocol is unchanged (v48): a 0.6.0 server works with this app.
