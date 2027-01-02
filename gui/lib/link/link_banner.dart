@@ -204,7 +204,7 @@ class LinkBanner extends StatelessWidget {
 /// Desktop shortcuts that work on every screen, as in the TUI: Ctrl+R
 /// retries the link now, Ctrl+G opens the next approval elsewhere. Both
 /// are ignored when they do not apply. In the shell composer Ctrl+R opens
-/// the history picker instead (D53). Escape is system back (ScreenNavigator's
+/// the history picker instead (D53). Escape is system back (PageNavigator's
 /// PopScope), but never leaves the app.
 class LinkShortcuts extends StatelessWidget {
   const LinkShortcuts({
