@@ -67,8 +67,12 @@ async fn an_unpaired_device_is_unpaired_until_it_pairs() {
 
     daemon.pair(&mut client, &proxy.address()).await;
 
+    // On the links the owner recorded, not the view: a wait also sends the
+    // core's view itself, which can show online before the owner records it.
     client
-        .wait("online", |_, view| matches!(view.link, Link::Online { .. }))
+        .wait("the owner to record online", |c, _| {
+            matches!(c.running.links().last(), Some(Link::Online { .. }))
+        })
         .await;
     let links = client.running.links();
     assert_eq!(links.first(), Some(&Link::Unpaired));
@@ -904,14 +908,16 @@ async fn an_answer_to_an_approval_cancelled_while_offline_is_shown_refused() {
 
     proxy.up();
     // The view is published after the outbox settles, so wait for the view
-    // to show the result too, not only the outbox.
+    // to show the result too, not only the outbox. The answer's result can
+    // reach the view before the cancel, and the cursor can pass the cancel
+    // before the view shows it, so wait for the prompt to go as well.
     let view = client
         .wait("the answer's result and the cancel", |c, view| {
             c.outbox().iter().any(|e| {
                 matches!(e.command.kind, CommandKind::ResolveApproval { .. })
                     && matches!(e.status, OutboxStatus::Done(_))
             }) && c.cursor() >= daemon.head()
-                && matches!(&view.screen, Screen::Session(s) if s.timeline.iter().any(|item| matches!(
+                && matches!(&view.screen, Screen::Session(s) if s.pending_approval.is_none() && s.timeline.iter().any(|item| matches!(
                     item,
                     TimelineItem::Logged {
                         entry: Entry::Approval { id, answer: Some(answer), .. },
