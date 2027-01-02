@@ -49,8 +49,12 @@ pub(crate) struct Running {
 
 /// Opens the core in `<boot.dir>/skywave` under the device name Dart sent,
 /// first resetting its replica if Dart asked, starts the sync engine and the
-/// pages' worker over the stored preferences. The error is what Dart shows.
-pub(crate) async fn open(boot: Boot) -> Result<Running, BootFailed> {
+/// pages' worker over the stored preferences, which answers to `emit`. The
+/// error is what Dart shows.
+pub(crate) async fn open(
+    boot: Boot,
+    emit: impl Fn(Out) + Send + 'static,
+) -> Result<Running, BootFailed> {
     let failed = |message: String| BootFailed {
         message,
         unreadable: false,
@@ -111,7 +115,6 @@ pub(crate) async fn open(boot: Boot) -> Result<Running, BootFailed> {
     let (worker_failed_tx, worker_failed) = oneshot::channel();
     let stored = Preferences::open(core.db(), &app_dir, BACKGROUND_SERVICE);
     let worker = Worker::new(core.clone(), stored, WallClock::WALL);
-    let emit = |out: Out| out.send();
     let worker = WorkerThread::start(worker, queue, requests, emit, worker_failed_tx)
         .map_err(|err| failed(format!("Cannot start the pages' worker: {err}")))?;
     opening.beside.worker = Some(worker);
@@ -335,11 +338,11 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn open_then_close_releases_the_slot() {
         let dir = tempfile::tempdir().unwrap();
-        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let running = open(boot_in(dir.path(), false), |_| {}).await.unwrap();
         assert!(dir.path().join(DATA_DIR).is_dir());
         running.close();
         // A second open (a hot restart's) gets the slot and the same data.
-        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let running = open(boot_in(dir.path(), false), |_| {}).await.unwrap();
         running.close();
     }
 
@@ -348,14 +351,17 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn the_worker_shares_the_cores_connection_until_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let running = open(boot_in(dir.path(), false), |_| {}).await.unwrap();
         let db = running.core.db();
         running.worker.send(Request::Probe(ProbeIntent::Add));
         running.close();
         // Temporary, so only the connection that made it sees it.
         assert_eq!(probe::tally(&db).unwrap(), 1);
         drop(db);
-        open(boot_in(dir.path(), false)).await.unwrap().close();
+        open(boot_in(dir.path(), false), |_| {})
+            .await
+            .unwrap()
+            .close();
     }
 
     /// The worker writes what sync brings through a handle to the core, which
@@ -363,7 +369,7 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn the_worker_lets_go_of_the_core_before_it_closes() {
         let dir = tempfile::tempdir().unwrap();
-        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let running = open(boot_in(dir.path(), false), |_| {}).await.unwrap();
         let Running {
             core,
             engine,
@@ -387,7 +393,7 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_preference_the_worker_stores_survives_a_reset() {
         let dir = tempfile::tempdir().unwrap();
-        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let running = open(boot_in(dir.path(), false), |_| {}).await.unwrap();
         assert_eq!(switches(&running, dir.path()), NotificationSwitches::ON);
         for intent in [
             NotificationsIntent::Open { epoch: 0, visit: 1 },
@@ -401,7 +407,7 @@ pub(crate) mod tests {
         // Closing answers what the worker was sent first.
         running.close();
 
-        let running = open(boot_in(dir.path(), true)).await.unwrap();
+        let running = open(boot_in(dir.path(), true), |_| {}).await.unwrap();
         let mut idle_off = NotificationSwitches::ON;
         idle_off.idle = false;
         assert_eq!(switches(&running, dir.path()), idle_off);
@@ -415,7 +421,7 @@ pub(crate) mod tests {
         let file = dir.path().join("skywave-gui.json");
         let kept = r#"{"notifications":{"all":false,"approvals":true,"idle":true,"shell":true}}"#;
         std::fs::write(&file, kept).unwrap();
-        let running = open(boot_in(dir.path(), false)).await.unwrap();
+        let running = open(boot_in(dir.path(), false), |_| {}).await.unwrap();
         assert!(!switches(&running, dir.path()).all);
         assert!(!file.exists());
         running.close();
@@ -434,7 +440,10 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         // The data dir's place is taken by a file.
         std::fs::write(dir.path().join(DATA_DIR), b"").unwrap();
-        let err = open(boot_in(dir.path(), false)).await.err().unwrap();
+        let err = open(boot_in(dir.path(), false), |_| {})
+            .await
+            .err()
+            .unwrap();
         assert!(err.message.starts_with("Cannot open the data"), "{err:?}");
         assert!(!err.unreadable, "a reset would not help");
     }
@@ -445,17 +454,20 @@ pub(crate) mod tests {
         let data = dir.path().join(DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join(skywave_replica::DB_FILE), b"not sqlite").unwrap();
-        let err = open(boot_in(dir.path(), false)).await.err().unwrap();
+        let err = open(boot_in(dir.path(), false), |_| {})
+            .await
+            .err()
+            .unwrap();
         assert!(err.unreadable, "{err:?}");
         // A retry alone fails the same way.
         assert!(
-            open(boot_in(dir.path(), false))
+            open(boot_in(dir.path(), false), |_| {})
                 .await
                 .err()
                 .unwrap()
                 .unreadable
         );
-        let running = open(boot_in(dir.path(), true)).await.unwrap();
+        let running = open(boot_in(dir.path(), true), |_| {}).await.unwrap();
         running.close();
     }
 }

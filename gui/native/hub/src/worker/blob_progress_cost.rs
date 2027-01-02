@@ -339,6 +339,8 @@ pub(super) fn serialized(out: &Out) -> (&'static str, usize) {
     let (name, bytes) = match out {
         Out::Alert(shown) => ("Alert", rinf::serialize(shown)),
         Out::Booted(shown) => ("Booted", rinf::serialize(shown)),
+        Out::BootFailed(shown) => ("BootFailed", rinf::serialize(shown)),
+        Out::HubFailed(shown) => ("HubFailed", rinf::serialize(shown)),
         Out::Approvals(shown) => ("Approvals", rinf::serialize(shown)),
         Out::Crop(shown) => ("Crop", rinf::serialize(shown)),
         Out::Link(shown) => ("Link", rinf::serialize(shown)),

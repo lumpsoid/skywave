@@ -25,7 +25,7 @@ use std::pin::pin;
 use std::task::Poll;
 use std::time::Duration;
 
-use rinf::{DartSignal, DartSignalPack, RustSignal, SignalReceiver};
+use rinf::{DartSignal, DartSignalPack, SignalReceiver};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
@@ -41,9 +41,9 @@ use crate::signals::{
     SessionInfoIntent, SessionIntent, SessionsIntent, SettingsIntent, StorageIntent, UsageIntent,
     UsageLimitsIntent, WorkdirIntent, WorktreesIntent,
 };
-use crate::worker::Request;
 use crate::worker::alerts::shown;
 use crate::worker::forward::forward;
+use crate::worker::{Out, Request};
 
 /// How often "N min ago" on a page is brought up to date.
 const AGES_TICK: Duration = Duration::from_secs(60);
@@ -54,17 +54,28 @@ const WORKER_GONE: &str = "the pages' worker ended without saying why";
 /// Why the hub failed when the sync engine's tasks ended and said nothing.
 const ENGINE_GONE: &str = "the sync engine ended without saying why";
 
-/// Waits for `Boot` and opens the core, answering `Booted`, or
-/// `BootFailed` and waiting for the next `Boot`; then runs the loop. After
-/// a panic, answers `HubFailed`, then reopens the core itself or waits for
-/// `Boot` again, as [`Recovery`] says. Returns once `stop` fires (or its
-/// sender goes), with the core closed.
+/// Runs the hub over Dart's own channels until `stop` fires (or its sender
+/// goes), and returns with the core closed.
 pub(crate) async fn boot_then_run(stop: oneshot::Receiver<()>) {
-    let mut stop = Stop::new(stop);
     // rinf keeps one receiver per signal type: these, handed on to the
     // loop, are the only ones. Intents sent before the loop are queued.
     let ins = LoopIntents::receivers();
     let pages = PageIntents::receivers();
+    boot_and_serve(ins, pages, Out::send, stop).await;
+}
+
+/// Waits for `Boot` and opens the core, answering `Booted`, or
+/// `BootFailed` and waiting for the next `Boot`; then runs the loop. After
+/// a panic, answers `HubFailed`, then reopens the core itself or waits for
+/// `Boot` again, as [`Recovery`] says. Every answer goes to `emit`. Returns
+/// once `stop` fires (or its sender goes), with the core closed.
+async fn boot_and_serve(
+    ins: LoopIntents,
+    pages: PageIntents,
+    emit: impl Fn(Out) + Clone + Send + Sync + 'static,
+    stop: oneshot::Receiver<()>,
+) {
+    let mut stop = Stop::new(stop);
     let mut failures = Failures::default();
     let mut recovery = Recovery::default();
     // A core the hub reopened itself after a failure.
@@ -72,7 +83,7 @@ pub(crate) async fn boot_then_run(stop: oneshot::Receiver<()>) {
     loop {
         let hub = match reopened.take() {
             Some(hub) => hub,
-            None => match catching(open_on_boot(&ins.boot, &mut stop)).await {
+            None => match catching(open_on_boot(&ins.boot, &emit, &mut stop)).await {
                 Ok(None) => return,
                 Ok(Some((hub, booted))) => {
                     recovery.boot = Some(booted);
@@ -80,16 +91,16 @@ pub(crate) async fn boot_then_run(stop: oneshot::Receiver<()>) {
                 }
                 Err(message) => {
                     tracing::error!("hub panicked while booting: {message}");
-                    failures.failed(message).send_signal_to_dart();
+                    emit(Out::HubFailed(failures.failed(message)));
                     continue;
                 }
             },
         };
         match serve(hub, &ins, &pages, failures.epoch, &mut recovery, &mut stop).await {
             Served::Stopped => return,
-            Served::Failed(message) => failures.failed(message).send_signal_to_dart(),
+            Served::Failed(message) => emit(Out::HubFailed(failures.failed(message))),
         }
-        reopened = recover(&mut recovery).await;
+        reopened = recover(&mut recovery, &emit).await;
     }
 }
 
@@ -265,17 +276,20 @@ impl Recovery {
 /// Carries out what [`Recovery::failed`] decides: a core reopened, or
 /// `None` to wait for Dart's `Boot`. A restart that cannot open the core
 /// gives up.
-async fn recover(recovery: &mut Recovery) -> Option<Running> {
+async fn recover(
+    recovery: &mut Recovery,
+    emit: &(impl Fn(Out) + Clone + Send + Sync + 'static),
+) -> Option<Running> {
     let boot = match recovery.failed() {
         Recover::Wait => return None,
         Recover::GiveUp => {
-            give_up();
+            give_up(emit);
             return None;
         }
         Recover::Restart(boot) => boot,
     };
     tracing::warn!("hub failed off screen while the service holds the link: reopening the core");
-    match catching(boot::open(boot)).await {
+    match catching(boot::open(boot, emit.clone())).await {
         Ok(Ok(hub)) => {
             booted(&hub);
             Some(hub)
@@ -286,13 +300,13 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
                 "restart failed: {}",
                 failed.message
             );
-            failed.send_signal_to_dart();
-            give_up();
+            emit(Out::BootFailed(failed));
+            give_up(emit);
             None
         }
         Err(message) => {
             tracing::error!("hub panicked while restarting: {message}");
-            give_up();
+            give_up(emit);
             None
         }
     }
@@ -301,10 +315,12 @@ async fn recover(recovery: &mut Recovery) -> Option<Running> {
 /// Stops the background service, whose notification would claim a link
 /// that is gone, and says the hub stopped. The Restart page waits for the
 /// user; a successful boot takes the notification down.
-fn give_up() {
+fn give_up(emit: &impl Fn(Out)) {
     tracing::error!("hub failed off screen again: stopping the background service");
-    BackgroundServiceShown { run: false }.send_signal_to_dart();
-    shown(alerts::stopped()).send_signal_to_dart();
+    emit(Out::BackgroundService(BackgroundServiceShown {
+        run: false,
+    }));
+    emit(Out::Alert(shown(alerts::stopped())));
 }
 
 /// The hub's failures in this process. Each page's channel drops what Dart
@@ -358,6 +374,7 @@ impl Stop {
 /// the `Boot` that opened it; `None`: stopped first.
 async fn open_on_boot(
     boot: &SignalReceiver<DartSignalPack<Boot>>,
+    emit: &(impl Fn(Out) + Clone + Send + Sync + 'static),
     stop: &mut Stop,
 ) -> Option<(Running, Boot)> {
     loop {
@@ -367,17 +384,17 @@ async fn open_on_boot(
                 let asked = pack?.message;
                 // Reopened later as it was opened now, not reset again.
                 let again = Boot { reset_replica: false, ..asked.clone() };
-                match boot::open(asked).await {
+                match boot::open(asked, emit.clone()).await {
                     Ok(running) => {
                         booted(&running);
                         // Up if the hub gave up off screen; the user has
                         // restarted it now.
-                        shown(alerts::restarted()).send_signal_to_dart();
+                        emit(Out::Alert(shown(alerts::restarted())));
                         return Some((running, again));
                     }
                     Err(failed) => {
                         tracing::warn!(unreadable = failed.unreadable, "boot failed: {}", failed.message);
-                        failed.send_signal_to_dart();
+                        emit(Out::BootFailed(failed));
                     }
                 }
             }
@@ -543,11 +560,13 @@ mod tests {
     use std::cell::Cell;
     use std::path::Path;
 
-    use tokio::sync::mpsc::unbounded_channel;
+    use rinf::SignalSender;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
     use tokio::time::Instant as TokioInstant;
 
     use super::*;
     use crate::lifecycle::{Moved, Target};
+    use crate::worker::alerts::shown as alert;
     use crate::worker::probe::ProbeIntent;
 
     /// A phone's holders off screen, with the service holding the link or not.
@@ -637,11 +656,11 @@ mod tests {
         recovery.holders = away(true);
 
         let hub = reopen(dir.path()).await;
-        PANIC_NEXT_STEP.with(|asked| asked.set(true));
+        panic_at_step(1);
         let served = serve(hub, &ins, &pages, 0, &mut recovery, &mut stop).await;
         assert!(matches!(served, Served::Failed(_)));
 
-        let hub = tokio::time::timeout(Duration::from_secs(10), recover(&mut recovery))
+        let hub = tokio::time::timeout(Duration::from_secs(10), recover(&mut recovery, &|_| {}))
             .await
             .expect("the last core released its slot")
             .expect("the core reopened");
@@ -652,14 +671,21 @@ mod tests {
     }
 
     thread_local! {
-        /// Makes the hub's next step panic, after the loop has taken its
-        /// input: the test's own thread, as a current-thread runtime runs
-        /// the loop on it.
-        static PANIC_NEXT_STEP: Cell<bool> = const { Cell::new(false) };
+        /// The hub's step that panics, counted down to, after the loop has
+        /// taken its input; 0: none. The test's own thread, as a
+        /// current-thread runtime runs the loop on it.
+        static PANIC_IN_STEPS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// Makes the hub's `nth` step from now panic.
+    fn panic_at_step(nth: u32) {
+        PANIC_IN_STEPS.set(nth);
     }
 
     pub(super) fn panic_if_asked() {
-        if PANIC_NEXT_STEP.with(|asked| asked.replace(false)) {
+        let left = PANIC_IN_STEPS.get();
+        PANIC_IN_STEPS.set(left.saturating_sub(1));
+        if left == 1 {
             panic!("injected panic");
         }
     }
@@ -689,7 +715,7 @@ mod tests {
     /// Opens the core in `dir`, failing rather than waiting forever if the
     /// last one still holds the slot.
     async fn reopen(dir: &Path) -> Running {
-        tokio::time::timeout(Duration::from_secs(10), boot::open(boot_in(dir)))
+        tokio::time::timeout(Duration::from_secs(10), boot::open(boot_in(dir), |_| {}))
             .await
             .expect("the last core released its slot")
             .unwrap()
@@ -704,7 +730,7 @@ mod tests {
 
         // The lifecycle report waiting is the step that panics.
         let hub = reopen(dir.path()).await;
-        PANIC_NEXT_STEP.with(|asked| asked.set(true));
+        panic_at_step(1);
         let Served::Failed(message) = serve(
             hub,
             &ins,
@@ -896,11 +922,340 @@ mod tests {
     async fn a_panic_while_opening_closes_the_half_open_core() {
         let dir = tempfile::tempdir().unwrap();
         boot::tests::PANIC_WHILE_OPENING.with(|asked| asked.set(true));
-        let caught = catching(boot::open(boot_in(dir.path()))).await;
+        let caught = catching(boot::open(boot_in(dir.path()), |_| {})).await;
         assert_eq!(caught.err().unwrap(), "injected panic while opening");
         // The core, its engine and its worker were closed before the
         // slot was released: the data dir is not "in use".
         reopen(dir.path()).await.close();
+    }
+
+    /// Dart, as the whole hub sees it: what it sends, and what it is told.
+    struct Dart {
+        boot: SignalSender<DartSignalPack<Boot>>,
+        lifecycle: SignalSender<DartSignalPack<LifecycleIntent>>,
+        settings: SignalSender<DartSignalPack<SettingsIntent>>,
+        told: UnboundedReceiver<Out>,
+        /// `None` once the hub was stopped.
+        stop: Option<oneshot::Sender<()>>,
+    }
+
+    /// The hub over channels of its own, for the test to run, and its Dart.
+    fn whole_hub() -> (Dart, impl Future<Output = ()> + Send + 'static) {
+        let (boot, boot_in) = rinf::signal_channel();
+        let (lifecycle, lifecycle_in) = rinf::signal_channel();
+        let (settings, settings_in) = rinf::signal_channel();
+        let (telling, told) = unbounded_channel();
+        let (stop, stopped) = oneshot::channel();
+        let ins = LoopIntents {
+            boot: boot_in,
+            lifecycle: lifecycle_in,
+        };
+        let pages = PageIntents {
+            settings: settings_in,
+            approvals: unused(),
+            crop: unused(),
+            link: unused(),
+            notifications: unused(),
+            pairing: unused(),
+            search: unused(),
+            server_addresses: unused(),
+            session: unused(),
+            session_info: unused(),
+            sessions: unused(),
+            storage: unused(),
+            usage: unused(),
+            usage_limits: unused(),
+            workdir: unused(),
+            worktrees: unused(),
+        };
+        let emit = move |out| {
+            // The test may have seen enough.
+            let _ = telling.send(out);
+        };
+        let dart = Dart {
+            boot,
+            lifecycle,
+            settings,
+            told,
+            stop: Some(stop),
+        };
+        (dart, boot_and_serve(ins, pages, emit, stopped))
+    }
+
+    /// The channel of a page the test never opens.
+    fn unused<I>() -> SignalReceiver<DartSignalPack<I>> {
+        rinf::signal_channel().1
+    }
+
+    fn pack<I>(message: I) -> DartSignalPack<I> {
+        DartSignalPack {
+            message,
+            binary: Vec::new(),
+        }
+    }
+
+    impl Dart {
+        fn boots(&self, dir: &Path) {
+            self.boot.send(pack(boot_in(dir)));
+        }
+
+        /// A report the loop steps on, and nothing else: it says what the
+        /// loop knew already, once it knows that the service runs.
+        fn reports_the_service(&self) {
+            let running = LifecycleIntent::BackgroundService { running: true };
+            self.lifecycle.send(pack(running));
+        }
+
+        /// What the hub tells next.
+        async fn hears(&mut self) -> Out {
+            tokio::time::timeout(Duration::from_secs(10), self.told.recv())
+                .await
+                .expect("the hub answered")
+                .expect("the hub runs")
+        }
+
+        /// The next two things the hub tells, which may come in either
+        /// order: the worker's thread tells of an open core, the hub's task
+        /// takes the "stopped" notification down.
+        async fn hears_of_the_boot(&mut self) {
+            let told = [self.hears().await, self.hears().await];
+            assert!(
+                told.iter().any(|out| matches!(out, Out::Booted(_))),
+                "{told:?}"
+            );
+            assert!(told.contains(&restarted()), "{told:?}");
+        }
+
+        /// The Settings page, opened having seen `epoch`, is answered: the
+        /// hub serves.
+        async fn is_served(&mut self, epoch: u32) {
+            let open = SettingsIntent::Open { epoch, visit: 1 };
+            self.settings.send(pack(open));
+            let told = self.hears().await;
+            assert!(matches!(told, Out::Settings(_)), "{told:?}");
+        }
+
+        fn stops_the_hub(&mut self) {
+            self.stop.take().unwrap().send(()).expect("the hub runs");
+        }
+    }
+
+    /// `hub` returns, its stop fired, with the core over `dir` closed: the
+    /// data dir opens again.
+    async fn returns_closed(hub: impl Future<Output = ()>, dir: &Path) {
+        tokio::time::timeout(Duration::from_secs(10), hub)
+            .await
+            .expect("the hub returned");
+        reopen(dir).await.close();
+    }
+
+    fn hub_failed(panic: &str, epoch: u32) -> Out {
+        Out::HubFailed(HubFailed {
+            message: format!("Skywave stopped after an internal error: {panic}"),
+            epoch,
+        })
+    }
+
+    fn restarted() -> Out {
+        Out::Alert(alert(alerts::restarted()))
+    }
+
+    /// What tells Dart that the hub gave up off screen.
+    fn gave_up() -> [Out; 2] {
+        [
+            Out::BackgroundService(BackgroundServiceShown { run: false }),
+            Out::Alert(alert(alerts::stopped())),
+        ]
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failure_on_screen_is_told_and_the_next_boot_serves_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dart, hub) = whole_hub();
+        let hub = tokio::spawn(hub);
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+        dart.is_served(0).await;
+
+        panic_at_step(1);
+        dart.reports_the_service();
+        assert_eq!(dart.hears().await, hub_failed("injected panic", 1));
+
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+        dart.is_served(1).await;
+
+        dart.stops_the_hub();
+        returns_closed(async { hub.await.unwrap() }, dir.path()).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_panic_while_booting_is_told_and_the_next_boot_is_tried() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dart, hub) = whole_hub();
+        let hub = tokio::spawn(hub);
+        boot::tests::PANIC_WHILE_OPENING.with(|asked| asked.set(true));
+        dart.boots(dir.path());
+        assert_eq!(
+            dart.hears().await,
+            hub_failed("injected panic while opening", 1)
+        );
+
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+        dart.is_served(1).await;
+
+        dart.stops_the_hub();
+        returns_closed(async { hub.await.unwrap() }, dir.path()).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_open_is_told_and_the_next_boot_is_tried() {
+        let dir = tempfile::tempdir().unwrap();
+        // The data dir's place is taken by a file.
+        let taken = dir.path().join(boot::DATA_DIR);
+        std::fs::write(&taken, b"").unwrap();
+        let (mut dart, hub) = whole_hub();
+        let hub = tokio::spawn(hub);
+        dart.boots(dir.path());
+        let told = dart.hears().await;
+        assert!(matches!(told, Out::BootFailed(_)), "{told:?}");
+
+        std::fs::remove_file(&taken).unwrap();
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+        // No failure of the hub: the epoch is still the first.
+        dart.is_served(0).await;
+
+        dart.stops_the_hub();
+        returns_closed(async { hub.await.unwrap() }, dir.path()).await;
+    }
+
+    /// Dart sends the app off screen under the service, and the hub's loop
+    /// fails once it knows.
+    fn fails_off_screen(dart: &Dart) {
+        panic_at_step(3);
+        dart.reports_the_service();
+        dart.lifecycle.send(pack(LifecycleIntent::Backgrounded));
+        dart.reports_the_service();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_second_failure_off_screen_stops_the_service_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dart, hub) = whole_hub();
+        let hub = tokio::spawn(hub);
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+
+        fails_off_screen(&dart);
+        assert_eq!(dart.hears().await, hub_failed("injected panic", 1));
+        // Dart sent no `Boot`.
+        let told = dart.hears().await;
+        assert!(matches!(told, Out::Booted(_)), "{told:?}");
+
+        panic_at_step(1);
+        dart.reports_the_service();
+        assert_eq!(dart.hears().await, hub_failed("injected panic", 2));
+        assert_eq!([dart.hears().await, dart.hears().await], gave_up());
+
+        // The user opens the app and restarts it.
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+        dart.is_served(2).await;
+
+        dart.stops_the_hub();
+        returns_closed(async { hub.await.unwrap() }, dir.path()).await;
+    }
+
+    /// What `recover` tells Dart when it restarts the hub over `dir` and
+    /// cannot.
+    async fn a_restart_that_fails(dir: &Path) -> Vec<Out> {
+        let mut recovery = booted_once(dir);
+        recovery.holders = away(true);
+        let (telling, mut told) = unbounded_channel();
+        let emit = move |out| telling.send(out).unwrap();
+        assert!(recover(&mut recovery, &emit).await.is_none());
+        std::iter::from_fn(|| told.try_recv().ok()).collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_restart_that_cannot_open_the_core_gives_up() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(boot::DATA_DIR), b"").unwrap();
+        let mut told = a_restart_that_fails(dir.path()).await;
+        let first = told.remove(0);
+        assert!(matches!(first, Out::BootFailed(_)), "{first:?}");
+        assert_eq!(told, gave_up());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_restart_that_panics_gives_up() {
+        let dir = tempfile::tempdir().unwrap();
+        boot::tests::PANIC_WHILE_OPENING.with(|asked| asked.set(true));
+        assert_eq!(a_restart_that_fails(dir.path()).await, gave_up());
+        reopen(dir.path()).await.close();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stop_before_any_boot_ends_the_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dart, hub) = whole_hub();
+        dart.stops_the_hub();
+        returns_closed(hub, dir.path()).await;
+    }
+
+    /// The open is not cut short: the core it opens is closed again.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stop_while_the_core_opens_closes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dart, hub) = whole_hub();
+        let mut hub = pin!(hub);
+        dart.boots(dir.path());
+        tokio::select! {
+            biased;
+            () = &mut hub => panic!("the hub ended by itself"),
+            // Polled only once the hub, having taken the `Boot`, waits for
+            // the core to open.
+            () = std::future::ready(()) => {}
+        }
+        dart.stops_the_hub();
+        returns_closed(hub, dir.path()).await;
+        dart.hears_of_the_boot().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stop_after_a_failure_ends_the_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dart, hub) = whole_hub();
+        let hub = tokio::spawn(hub);
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+        panic_at_step(1);
+        dart.reports_the_service();
+        assert_eq!(dart.hears().await, hub_failed("injected panic", 1));
+
+        dart.stops_the_hub();
+        returns_closed(async { hub.await.unwrap() }, dir.path()).await;
+    }
+
+    /// The hub's own restart is not cut short either.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stop_while_the_hub_restarts_itself_closes_the_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dart, hub) = whole_hub();
+        let hub = tokio::spawn(hub);
+        dart.boots(dir.path());
+        dart.hears_of_the_boot().await;
+        fails_off_screen(&dart);
+        // Told in the step that goes on to open the core, so the hub waits
+        // for that now.
+        assert_eq!(dart.hears().await, hub_failed("injected panic", 1));
+
+        dart.stops_the_hub();
+        returns_closed(async { hub.await.unwrap() }, dir.path()).await;
+        let told = dart.hears().await;
+        assert!(matches!(told, Out::Booted(_)), "{told:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]

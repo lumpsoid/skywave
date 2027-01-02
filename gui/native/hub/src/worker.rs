@@ -99,13 +99,13 @@ use skywave_replica::{
 use self::follow::SessionPagesMoved;
 use self::progress::ProgressFloor;
 use crate::signals::{
-    AlertShown, ApprovalsIntent, ApprovalsShown, BackgroundServiceShown, Booted, CropIntent,
-    CropShown, LinkIntent, LinkShown, NotificationsIntent, NotificationsShown, PairingIntent,
-    PairingShown, SearchIntent, SearchShown, ServerAddressesIntent, ServerAddressesShown,
-    SessionInfoIntent, SessionInfoShown, SessionIntent, SessionShown, SessionsIntent,
-    SessionsShown, SettingsIntent, SettingsShown, StorageIntent, StorageShown, TimelineShown,
-    UsageIntent, UsageLimitsIntent, UsageLimitsShown, UsageShown, WorkdirIntent, WorkdirShown,
-    WorkdirTextShown, WorktreesIntent, WorktreesShown,
+    AlertShown, ApprovalsIntent, ApprovalsShown, BackgroundServiceShown, BootFailed, Booted,
+    CropIntent, CropShown, HubFailed, LinkIntent, LinkShown, NotificationsIntent,
+    NotificationsShown, PairingIntent, PairingShown, SearchIntent, SearchShown,
+    ServerAddressesIntent, ServerAddressesShown, SessionInfoIntent, SessionInfoShown,
+    SessionIntent, SessionShown, SessionsIntent, SessionsShown, SettingsIntent, SettingsShown,
+    StorageIntent, StorageShown, TimelineShown, UsageIntent, UsageLimitsIntent, UsageLimitsShown,
+    UsageShown, WorkdirIntent, WorkdirShown, WorkdirTextShown, WorktreesIntent, WorktreesShown,
 };
 
 pub(crate) use thread::{WorkerThread, owner_requests, sync_reports};
@@ -169,6 +169,10 @@ pub(crate) enum Out {
     Alert(AlertShown),
     /// Of no page: the core is open.
     Booted(Booted),
+    /// Of no page, and the hub task's: the core could not be opened.
+    BootFailed(BootFailed),
+    /// Of no page, and the hub task's: the hub failed and closed the core.
+    HubFailed(HubFailed),
     Approvals(ApprovalsShown),
     Crop(CropShown),
     Link(LinkShown),
@@ -203,6 +207,8 @@ impl Out {
         match self {
             Out::Alert(shown) => shown.send_signal_to_dart(),
             Out::Booted(booted) => booted.send_signal_to_dart(),
+            Out::BootFailed(failed) => failed.send_signal_to_dart(),
+            Out::HubFailed(failed) => failed.send_signal_to_dart(),
             Out::Approvals(shown) => shown.send_signal_to_dart(),
             Out::Crop(shown) => shown.send_signal_to_dart(),
             Out::Link(shown) => shown.send_signal_to_dart(),
