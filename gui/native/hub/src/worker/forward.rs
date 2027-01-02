@@ -41,6 +41,9 @@ pub(crate) async fn forward<I: PageIntent>(
             continue;
         }
         if worker.send(wrap(intent)).is_err() {
+            // The hub's loop fails the hub for it; this says what was lost.
+            let page = std::any::type_name::<I>();
+            tracing::error!(page, "the worker is gone; page intent dropped");
             return;
         }
     }
