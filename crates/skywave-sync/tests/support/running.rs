@@ -38,6 +38,18 @@ impl Shown {
     }
 }
 
+/// Sends what `core` shows now and returns its link. Reads the core under the
+/// channel's lock: of two threads that send, the later one also read later, so
+/// no stale view replaces a newer one.
+fn publish(views: &watch::Sender<Shown>, core: &Core) -> Link {
+    let mut link = None;
+    views.send_modify(|shown| {
+        *shown = Shown::read(core);
+        link = Some(shown.link.clone());
+    });
+    link.unwrap()
+}
+
 /// What the owner thread is told: by the engine, by the core, or to stop.
 enum ToOwner {
     Report(SyncReport),
@@ -86,9 +98,7 @@ impl Running {
                     continue;
                 }
                 changes = now;
-                let view = Shown::read(&reader);
-                seen.lock().unwrap().push(view.link.clone());
-                shown.send_replace(view);
+                seen.lock().unwrap().push(publish(&shown, &reader));
             }
         });
         let engine = SyncEngine::start(
@@ -124,7 +134,7 @@ impl Running {
     /// Sends what `core` shows now, after a change made outside the owner
     /// (a dispatch).
     pub(crate) fn show(&self, core: &Core) {
-        self.views.send_replace(Shown::read(core));
+        publish(&self.views, core);
     }
 
     /// The link as the core showed it at open, then after every report the
