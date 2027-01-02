@@ -2705,6 +2705,8 @@ skywave-replica              the replica and its rules; skywave-sync runs beside
   of the navigator itself, and `ScreenNavigator` closes its route after it (`onDidRemovePage`).
   Where back must do something else (go back inside the page, close a dialog over it), the page's
   `canPop` is false and the swipe arrives as a system back.
+  A bottom sheet or a menu is a route over the page on the same navigator, which `RouteStack`
+  does not know of; back closes it first, and alone (`PageNavigator`).
   A page under the top one stays built. A session under a page of Dart's stays the core's open one, but is
   not in view: the session page sends `Cover` once covered and `Open` once back on top, and its
   controller tells the core (`Action::CoverSession`), so meanwhile its approvals count as

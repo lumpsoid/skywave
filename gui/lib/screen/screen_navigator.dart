@@ -10,6 +10,7 @@ import 'package:skywave_gui/link/link_page.dart';
 import 'package:skywave_gui/link/link_repair.dart';
 import 'package:skywave_gui/pairing/pairing_page.dart';
 import 'package:skywave_gui/pairing/qr_scan.dart';
+import 'package:skywave_gui/screen/page_navigator.dart';
 import 'package:skywave_gui/screen/repair_page.dart';
 import 'package:skywave_gui/search/search_page.dart';
 import 'package:skywave_gui/session/session_page.dart';
@@ -33,7 +34,8 @@ import 'package:skywave_gui/worktrees/worktrees_page.dart';
 /// System back goes back on the page on top, which closes it unless the page
 /// has somewhere to go back to inside. On the bottom page (the session list,
 /// or pairing on a device never paired) it leaves the app, but on the list
-/// goes to its active tab first.
+/// goes to its active tab first. A sheet or a menu over the page closes
+/// before any of that ([PageNavigator]).
 class ScreenNavigator extends StatelessWidget {
   const ScreenNavigator({
     required this.routes,
@@ -68,32 +70,27 @@ class ScreenNavigator extends StatelessWidget {
           final bottom = top == pages.first;
           // A dialog lies over the whole navigator, which can't tell.
           final uncovered = ModalRoute.isCurrentOf(context) ?? true;
-          return PopScope(
-            canPop: bottom && !routes.goesBackInside(top),
-            onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) routes.back(top);
-            },
-            child: Navigator(
-              pages: [
-                if (notice != null)
-                  MaterialPage<void>(
-                    key: const ValueKey('repair'),
-                    child: _repairPage(notice, repair, over: pages.last),
-                  )
-                else
-                  for (final (at, route) in pages.indexed)
-                    _page(
-                      link,
-                      at,
-                      route,
-                      top: at == pages.length - 1,
-                      canPop:
-                          at == 0 || uncovered && !routes.goesBackInside(route),
-                    ),
-              ],
-              // Android's back swipe popped the page on top by itself.
-              onDidRemovePage: (_) => routes.close(top),
-            ),
+          return PageNavigator(
+            leavesApp: bottom && !routes.goesBackInside(top),
+            onBack: () => routes.back(top),
+            onPagePopped: () => routes.close(top),
+            pages: [
+              if (notice != null)
+                MaterialPage<void>(
+                  key: const ValueKey('repair'),
+                  child: _repairPage(notice, repair, over: pages.last),
+                )
+              else
+                for (final (at, route) in pages.indexed)
+                  _page(
+                    link,
+                    at,
+                    route,
+                    top: at == pages.length - 1,
+                    canPop:
+                        at == 0 || uncovered && !routes.goesBackInside(route),
+                  ),
+            ],
           );
         },
       ),

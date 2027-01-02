@@ -175,6 +175,25 @@ void main() {
     expect(find.byType(SettingsPage), findsNothing);
   });
 
+  testWidgets('closes a sheet, and not the page under it', (tester) async {
+    await open(tester);
+    await openSettings(tester);
+    unawaited(
+      showModalBottomSheet<void>(
+        context: tester.element(find.byType(SettingsPage)),
+        builder: (_) => const Text('over the page'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await swipe(tester);
+    expect(find.text('over the page'), findsNothing);
+    expect(find.byType(SettingsPage), findsOneWidget);
+
+    await swipe(tester);
+    expect(find.byType(SettingsPage), findsNothing);
+  });
+
   testWidgets('goes back inside the workdir page first', (tester) async {
     WorkdirShown at({required bool canGoBack}) => WorkdirShownWorkdir(
       workdir: WorkdirScreen(
