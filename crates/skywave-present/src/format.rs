@@ -1178,7 +1178,7 @@ pub fn approval_origin(from: &str, shown: bool) -> String {
 
 /// How a shell run ended: `exit 0`, `exit 1`, `killed by signal 9`,
 /// `stopped`, `skipped: previous failed` (an `if ok` run) or `skipped:
-/// previous succeeded` (an `if failed` run), `lost: daemon restarted`,
+/// previous succeeded` (an `if failed` run), `lost: daemon lost track of it`,
 /// `could not start: <reason>`. `when` is the run's condition, which is
 /// what a skip went by.
 pub fn shell_end_label(end: &ShellEnd, when: RunWhen) -> String {
@@ -1192,7 +1192,7 @@ pub fn shell_end_label(end: &ShellEnd, when: RunWhen) -> String {
             RunWhen::Always => "skipped",
         }
         .to_owned(),
-        ShellEnd::Lost => "lost: daemon restarted".to_owned(),
+        ShellEnd::Lost => "lost: daemon lost track of it".to_owned(),
         ShellEnd::NotStarted { reason } => format!("could not start: {reason}"),
     }
 }
@@ -1581,7 +1581,7 @@ mod tests {
                 RunWhen::OnFailure,
                 "skipped: previous succeeded",
             ),
-            (ShellEnd::Lost, always, "lost: daemon restarted"),
+            (ShellEnd::Lost, always, "lost: daemon lost track of it"),
             (
                 ShellEnd::NotStarted {
                     reason: "shell disabled".into(),
