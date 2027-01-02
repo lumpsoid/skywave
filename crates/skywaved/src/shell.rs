@@ -116,6 +116,12 @@
 //! waited out ([`crate::db::BUSY_TIMEOUT`]), and output that cannot become
 //! a blob (a full disk) is logged `truncated` with no blob, the runner going
 //! on.
+//!
+//! **A watcher that panics** costs its run only. Each running run has a task
+//! that watches it; a panic there drops its
+//! [`Group`](crate::process::Group), which SIGKILLs the run's process group,
+//! and `serve`, which reaps every watcher, finishes the run `Lost` without
+//! its output and starts the session's next one.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -125,7 +131,7 @@ use chrono::{DateTime, Utc};
 use skywave_proto::limits::{PREVIEW_MAX_BYTES, PREVIEW_MAX_LINES};
 use skywave_proto::{CommandId, DeviceId, Event, EventKind, RunWhen, Seq, SessionId, ShellEnd};
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::task::JoinSet;
+use tokio::task::{self, JoinError, JoinSet};
 
 use crate::disk::Disk;
 use crate::error::{Error, Result};
@@ -382,6 +388,8 @@ struct Running {
     command_line: String,
     started_at: Option<DateTime<Utc>>,
     control: watch::Sender<Control>,
+    /// The task watching it, which names the run if it panics.
+    watcher: task::Id,
 }
 
 /// What the runner asks of a running run's task.
@@ -414,6 +422,8 @@ enum Wake {
     Stop,
     Log,
     Report(Report),
+    /// A run's watcher is over; an error is a panic in it.
+    Watched(std::result::Result<(), JoinError>),
 }
 
 impl ShellRunner {
@@ -505,13 +515,18 @@ impl ShellRunner {
             let wake = tokio::select! {
                 biased;
                 _ = &mut stop => Wake::Stop,
+                // Before the watchers: one that got to report its run `Done`
+                // has nothing left to settle.
                 Some(report) = self.reported.recv() => Wake::Report(report),
+                Some(watched) = self.tasks.join_next() => Wake::Watched(watched),
                 _ = head.changed() => Wake::Log,
             };
             match wake {
                 Wake::Stop => return Ok(()),
                 Wake::Log => {}
                 Wake::Report(report) => self.on_report(report)?,
+                Wake::Watched(Ok(())) => {}
+                Wake::Watched(Err(error)) => self.on_watcher_panic(&error)?,
             }
         }
     }
@@ -622,11 +637,7 @@ impl ShellRunner {
                     run: next.run,
                     command: &next.command,
                     cwd: Path::new(&cwd),
-                    output: self
-                        .storage
-                        .dir
-                        .shell_dir()
-                        .join(format!("{}.out", next.run.0)),
+                    output: self.output_path(next.run),
                     config: &self.config,
                     control: controlled,
                     reports: self.reports.clone(),
@@ -635,7 +646,7 @@ impl ShellRunner {
                 &mut self.tasks,
             );
             match spawned {
-                Ok(()) => {
+                Ok(watcher) => {
                     self.running.insert(
                         next.run,
                         Running {
@@ -644,6 +655,7 @@ impl ShellRunner {
                             command_line: shell_command_line(&next.command),
                             started_at,
                             control,
+                            watcher,
                         },
                     );
                     if let Some(queue) = self.queues.get_mut(&session) {
@@ -721,12 +733,52 @@ impl ShellRunner {
                     output: blob,
                     truncated,
                 })?;
-                if let Some(queue) = self.queues.get_mut(&running.session) {
-                    queue.running = None;
-                }
-                self.pump(running.session)
+                self.start_next(running.session)
             }
         }
+    }
+
+    /// Settles the run whose watcher panicked with `error`, unless it was
+    /// reported over: its group was killed as the watcher unwound, and how
+    /// it ended is not known.
+    fn on_watcher_panic(&mut self, error: &JoinError) -> Result<()> {
+        let watched = self.running.iter().find(|(_, r)| r.watcher == error.id());
+        let Some(run) = watched.map(|(run, _)| *run) else {
+            tracing::error!(%error, "the watcher of a finished shell run panicked");
+            return Ok(());
+        };
+        let Some(running) = self.running.remove(&run) else {
+            return Ok(());
+        };
+        tracing::error!(run = %run.0, %error, "a shell run's watcher panicked");
+        remove_file(&self.output_path(run));
+        self.finish(EventKind::ShellFinished {
+            run,
+            by: running.by,
+            started_at: running.started_at,
+            command_line: running.command_line,
+            end: ShellEnd::Lost,
+            cwd: None,
+            preview: String::new(),
+            lines: 0,
+            output: None,
+            truncated: false,
+        })?;
+        self.start_next(running.session)
+    }
+
+    /// Starts `session`'s next run, the running one being over.
+    fn start_next(&mut self, session: SessionId) -> Result<()> {
+        if let Some(queue) = self.queues.get_mut(&session) {
+            queue.running = None;
+        }
+        self.pump(session)
+    }
+
+    /// Where run `run`'s output is written while it runs.
+    fn output_path(&self, run: CommandId) -> PathBuf {
+        let dir = self.storage.dir.shell_dir();
+        dir.join(format!("{}.out", run.0))
     }
 
     /// Makes the output file at `path` the run's blob by renaming it into
@@ -985,7 +1037,7 @@ mod exec {
     use tokio::net::unix::pipe;
     use tokio::process::{Child, Command};
     use tokio::sync::watch;
-    use tokio::task::JoinSet;
+    use tokio::task::{self, JoinSet};
     use tokio::time::Instant;
 
     use super::{Capture, Control, Launch, Report};
@@ -1025,9 +1077,9 @@ exit "$__skywave_status"
     ];
 
     /// Spawns the shell for `launch` from the calling thread, and the task
-    /// that watches it into `tasks`. Fails, with nothing left running, when
-    /// the shell cannot be started.
-    pub(super) fn spawn(launch: Launch<'_>, tasks: &mut JoinSet<()>) -> io::Result<()> {
+    /// that watches it into `tasks`; the task's id. Fails, with nothing left
+    /// running, when the shell cannot be started.
+    pub(super) fn spawn(launch: Launch<'_>, tasks: &mut JoinSet<()>) -> io::Result<task::Id> {
         let (output, output_w) = io::pipe()?;
         let (cwd, cwd_w) = io::pipe()?;
         let output = pipe::Receiver::from_owned_fd(OwnedFd::from(output))?;
@@ -1049,7 +1101,7 @@ exit "$__skywave_status"
                 return Err(error);
             }
         };
-        tasks.spawn(watch_run(
+        let watcher = tasks.spawn(watch_run(
             Watched {
                 run: launch.run,
                 shell,
@@ -1062,7 +1114,7 @@ exit "$__skywave_status"
             launch.control,
             launch.reports,
         ));
-        Ok(())
+        Ok(watcher.id())
     }
 
     /// The arguments `<program>` gets; see the module docs.
@@ -1495,11 +1547,11 @@ exit "$__skywave_status"
 /// Shells need Unix; elsewhere every run that would start is `NotStarted`.
 #[cfg(not(unix))]
 mod exec {
-    use tokio::task::JoinSet;
+    use tokio::task::{self, JoinSet};
 
     use super::Launch;
 
-    pub(super) fn spawn(launch: Launch<'_>, _: &mut JoinSet<()>) -> std::io::Result<()> {
+    pub(super) fn spawn(launch: Launch<'_>, _: &mut JoinSet<()>) -> std::io::Result<task::Id> {
         let _ = launch;
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
