@@ -64,91 +64,10 @@ belongs in a commit, a task or this file.
 
 ### Tasks
 
-Tasks live in `git task`: native git objects under `refs/tasks/index`,
-outside the working tree, so they can't be committed by mistake and they
-travel between machines. Never put a plan, task list or handoff in the repo.
-`agent-store` is for scratch and same-sitting notes only: it is
-machine-local and swept, so nothing that has to last goes there.
-
-- A track of work is one **meta task** titled `<track>: meta`, tagged
-  `<track>` and `meta`, plus one **task** per unit of work titled
-  `<track>-<NN>-<slug>` (`sync-03-conflict-ui`) and tagged `<track>`.
-- `git task list -a -t <track> --json` lists a track; `git task show <id>
-  --json` reads one. Read the meta task first. It is an index: open a task
-  only when its "Open it for:" line says it holds what you need.
-- Status is git-task's own (`open`, `doing`, `done`), never a line in the
-  body. `git task list -s doing -t <track>` is the active task.
-- A body is one field, and the last write wins when two machines edit it
-  between syncs. To change it, write the whole new body to a file in
-  scratch, then `git task edit <id> -F <file>`. One writer per
-  task at a time.
-- **Starting a task:** `git task start <id>`.
-- **Finishing a task:** tick its acceptance criteria and add a Log line with
-  the commit shas, then `git task done <id>`. In the meta, give its entry a
-  one-line result and "Open it for:", and copy leftovers into
-  **Follow-ups** tagged `(<NN>)`.
-- A decision that crosses tasks goes in the meta's **Cross-task decisions**.
-  A decision local to one task stays in that task.
-- Durable facts (rationale, gotchas, API shape) go in commit bodies or this
-  file, not only in a task. A track is finished when its tasks and then its
-  meta are `done`. Never `git task gc` unless the user asks.
-- `git push` does not carry tasks; `git task sync` does, and it pushes.
-  Like any push, run it only when asked. Show the user every
-  `kept ... discarded` line it prints: that is the only record of a lost
-  edit.
-
-Meta task (`<track>: meta`):
-
-```markdown
-**Context:** <why this track exists, in a paragraph>
-
-Index only. Each task holds its own detail (`git task show <id>`).
-Only decisions that cross tasks are kept here.
-
-## References
-- <design plan, fixture, external repo, doc> - <path or task id>
-
-## Cross-task decisions
-- <decision> - <why> (<who decided, date> if the user did)
-
-## Tasks
-1. `<id>` `<track>-01-<slug>`: <one-line result once done>
-   Open it for: <what only that task holds>
-
-## Not planned yet
-<work the track will need later; add a task when it starts>
-
-## Follow-ups
-Open items left by finished tasks. Each names its source task.
-- (<NN>) <item>
-```
-
-Task (`<track>-<NN>-<slug>`):
-
-```markdown
-Meta: `<meta id>` · Commits: <shas>
-
-## Why
-<what made this task necessary: the finding, bug or decision behind it>
-
-## Goal
-<the outcome, not steps>
-
-## Decided
-- <decision local to this task> - <why>
-
-## Open (decide first)
-- <question to settle before coding; move it to Decided once answered>
-
-## Acceptance criteria
-- [ ] <a concrete check: a test, a command and its output, an observed behaviour>
-
-## Non-goals
-<what this task leaves to which other task>
-
-## Log
-- <date>: <sha> <subject>; <what was learned>
-```
+How to track tasks is each developer's choice: put yours in your
+`CLAUDE.local.md`. Never put a plan, task list or handoff in the repo.
+Durable facts (rationale, gotchas, API shape) go in commit bodies or this
+file, not only in a task.
 <!-- agent-kit:rules end -->
 
 ## Repo overrides
@@ -164,7 +83,8 @@ before the first edit it covers, and before designing or reviewing such a change
 | what a user sees or does (a page, a TUI view, wording) | `DESIGN-PRINCIPLES.md` |
 
 Pass the same rule on to a subagent whose work it covers. When `/repo-rules`
-rewrites the block above, keep these names without the `@`.
+rewrites the block above, keep these names without the `@`, and keep its
+**Tasks** section as short as it is: no task tool is named in this file.
 
 ## Architecture
 
@@ -294,7 +214,7 @@ cargo test --workspace
 - Agent-agnostic naming outside `src/agent/claude_code/` (D3).
 - Decide outcomes from definitive signals (command ids, log position), not
   timeouts or guesses.
-- Out-of-scope work becomes a task: `git task add "<title>" -b "<why>" -t followup`.
+- Out-of-scope work becomes a task of its own, not part of the change at hand.
 
 ## Commits
 
