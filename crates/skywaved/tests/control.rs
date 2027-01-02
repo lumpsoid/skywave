@@ -194,6 +194,47 @@ async fn status_reports_a_running_serve_and_fails_without_one() {
         .unwrap();
 }
 
+/// The one way a device gets in: what the command prints must be what the
+/// running `serve` takes. `tests/transport.rs` in `skywave-replica-https`
+/// pairs with such a code.
+#[tokio::test]
+async fn pair_prints_a_code_for_the_server_that_runs() {
+    let d = Daemon::new();
+    let mut serve = d.serve();
+    d.listening(1).await;
+    let output = d.cli(&["pair"]).await;
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let field = |label: &str| {
+        let line = stdout.lines().find_map(|line| line.strip_prefix(label));
+        line.unwrap_or_else(|| panic!("no {label} in {stdout}"))
+            .trim()
+            .to_owned()
+    };
+    let uri = stdout
+        .lines()
+        .find(|line| line.starts_with("skywave://pair?"))
+        .unwrap_or_else(|| panic!("no URI in {stdout}"));
+    // Shown in two halves, for reading aloud.
+    let code = field("Code:").replace('-', "");
+    assert!(uri.contains(&format!("&code={code}&")), "{uri} has {code}");
+
+    // The server of the same data dir: `serve` logged the CA it uses.
+    let fingerprint = field("CA fingerprint:");
+    wait_logged(&d.log_file, &fingerprint, 1).await;
+    let hex = fingerprint.replace(':', "");
+    let named = uri.rsplit_once("&fp=").unwrap().1;
+    assert!(named.eq_ignore_ascii_case(&hex), "{uri} has {fingerprint}");
+
+    let devices = d.cli(&["devices", "list"]).await;
+    assert!(devices.status.success(), "{devices:?}");
+    assert!(d.cli(&["stop"]).await.status.success());
+    tokio::time::timeout(WAIT, serve.wait())
+        .await
+        .expect("serve ends")
+        .unwrap();
+}
+
 #[tokio::test]
 async fn safety_feedback_prints_nothing_without_feedback() {
     let d = Daemon::new();

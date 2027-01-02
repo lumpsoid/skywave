@@ -200,6 +200,40 @@ fn new_session_defaults_round_trip() {
     assert_eq!(store.settings().unwrap().default_mode, None);
 }
 
+/// A mode the store writes but cannot read back keeps the app from opening.
+#[test]
+fn every_default_mode_is_read_back_as_it_was_stored() {
+    let (_tmp, dir) = data_dir();
+    let store = Store::open(&dir).unwrap();
+    for mode in PermissionMode::ALL {
+        store.set_default_mode(Some(mode)).unwrap();
+        assert_eq!(store.settings().unwrap().default_mode, Some(mode));
+    }
+}
+
+/// A phone's photo is a JPEG. A type the table refuses can't be attached,
+/// and one the store cannot read back keeps the app from opening.
+#[test]
+fn an_attached_image_of_every_type_is_read_back_as_it_was_stored() {
+    let (_tmp, dir) = data_dir();
+    let store = Store::open(&dir).unwrap();
+    let session = SessionId::new();
+    for media_type in [
+        ImageType::Png,
+        ImageType::Jpeg,
+        ImageType::Gif,
+        ImageType::Webp,
+    ] {
+        let attached = AttachedImage {
+            media_type,
+            ..image(&format!("{media_type:?}"))
+        };
+        store.attach_to_draft(session, &attached, at(0)).unwrap();
+        let stored = store.attachments().unwrap();
+        assert_eq!(stored.get(&attached.sha256), Some(&attached));
+    }
+}
+
 #[test]
 fn a_second_core_on_one_data_dir_is_refused_until_the_first_closes() {
     let (_tmp, dir) = data_dir();

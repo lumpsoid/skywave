@@ -31,6 +31,23 @@ For Android release builds, put `gui/android/key.properties` in place (see
   (cd gui && GDK_BACKEND=x11 xvfb-run -a flutter test integration_test/main_test.dart -d linux)
   ```
 
+- To find what no test runs, measure line coverage of the Rust workspace and
+  of `gui/lib`. It is a report to read, not a gate, and has no percentage to
+  reach: look for a path whose break a user would notice.
+
+  ```sh
+  rustup component add llvm-tools                 # once
+  cargo install cargo-llvm-cov cargo-nextest --locked
+  scripts/coverage.py run                         # or `run rust`, `run gui`
+  scripts/coverage.py report hub/src/run.rs       # the lines no test ran, by part of a path
+  ```
+
+  Three things it gets wrong. A process that is killed or replaced writes no
+  counts, so `skywaved restart` and the hooks a child runs before `exec` look
+  untested. `integration_test/main_test.dart` is not counted, so neither are
+  `main()` and the signal streams that it covers. And the Kotlin in
+  `gui/android` is not measured at all: only the device check below runs it.
+
 - Every user-visible change adds a line to `CHANGELOG.md` under
   `[Unreleased]` (Added, Changed, Fixed, Removed).
 - A wire change bumps `PROTOCOL_VERSION` once per batch and adds a
@@ -61,15 +78,16 @@ otherwise.
 1. On an up-to-date, clean `main`: `scripts/version.sh bump X.Y.Z`.
 2. Read the new `## [X.Y.Z]` section of `CHANGELOG.md` as a user would and
    fix it up.
-3. `git commit -m "chore(release): X.Y.Z" Cargo.toml Cargo.lock gui/pubspec.yaml CHANGELOG.md`
-4. `git push origin main`: CI runs every gate on the release commit.
-5. `scripts/release.sh`: checks the branch, the tree, that `HEAD` is
+3. Do the [device check](#device-check) on a build of this tree.
+4. `git commit -m "chore(release): X.Y.Z" Cargo.toml Cargo.lock gui/pubspec.yaml CHANGELOG.md`
+5. `git push origin main`: CI runs every gate on the release commit.
+6. `scripts/release.sh`: checks the branch, the tree, that `HEAD` is
    `origin/main`, the versions, the changelog and that the `versionCode` is
    above every earlier tag's. Then it waits for CI on that commit (`gh`,
    signed in) and tags `vX.Y.Z`, with the changelog section as the message,
    only if CI passed. It runs no gates itself and never pushes. If CI
-   fails, fix it on `main` and start again from step 4.
-6. `git push origin vX.Y.Z`
+   fails, fix it on `main` and start again from step 5.
+7. `git push origin vX.Y.Z`
 
 The tag starts `.github/workflows/release.yml`. Its `verify` job runs
 `scripts/release.sh verify vX.Y.Z`: the same release checks, plus that the
@@ -87,6 +105,48 @@ GitHub release with `SHA256SUMS`, using the tag's annotation as the notes.
 If the release fails, fix it on `main`, delete the tag locally and on
 GitHub (`git push origin :vX.Y.Z`), and tag again. Never re-use a
 published `versionCode`.
+
+## Device check
+
+Before every release, use the app on a phone as a user does. The suites run
+on a desktop, where the app never sleeps and no Kotlin runs: 0.6.1 passed
+them all and died at the first typed draft.
+
+Build and install the release app, over the last release so that the stored
+data migrates (`-r` keeps it; both must have the same signature, so this
+needs `key.properties`):
+
+```sh
+(cd gui && flutter build apk --release)
+adb install -r gui/build/app/outputs/flutter-apk/app-release.apk
+adb logcat -c
+```
+
+With the phone paired to a running `skywaved`, in this order:
+
+1. Open a session. Its timeline shows, and the link says it is online.
+2. Type a draft and wait five seconds without sending. Type more: the app
+   still answers.
+3. Send the message. The agent's answer comes in.
+4. Switch to Shell and run a command (`sleep 3; date`). It shows as running,
+   then with its output.
+5. Switch to Chat and back to Shell. Each shows what it did before.
+6. Type a draft, go back to the list and open the session again. The draft is
+   still there.
+7. Leave the app for a minute, with Stay connected off, and send the session
+   a message from another device meanwhile. Return: the message shows without
+   a tap on Retry.
+8. Swipe the app away from the recent apps and open it. The session and the
+   draft are still there.
+
+Then look for a failure the app did not show. This should print nothing:
+
+```sh
+adb logcat -d | grep -E 'panicked|engine failed|FATAL EXCEPTION'
+```
+
+A step that fails stops the release. Fix it on `main`, with a test that fails
+without the fix, and start the check again from step 1.
 
 ## Signing key
 
