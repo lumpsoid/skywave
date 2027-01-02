@@ -281,6 +281,9 @@ pub enum Step {
     Fail(String),
     /// Exits mid-turn: emits `Exited { error }` and ends the session.
     Exit(Option<String>),
+    /// Ends the session mid-turn with no `Exited`: its event stream just
+    /// closes, as when an adapter's task panics.
+    Vanish,
     /// Emits nothing; `after` from now the agent starts a turn of `steps`
     /// on its own, with no message, like a scheduled wakeup.
     Wake { after: Duration, steps: Vec<Step> },
@@ -794,7 +797,7 @@ impl AgentAdapter for FakeAgent {
         for event in early {
             events.try_send(event).map_err(|_| AgentError::Closed)?;
         }
-        let answers = events.clone();
+        let answers = events.downgrade();
         let runner = Runner {
             session_id: spec.session_id,
             context: spec.context,
@@ -839,7 +842,9 @@ pub struct FakeSession {
     shared: Arc<Mutex<HashMap<SessionId, Progress>>>,
     commands: mpsc::UnboundedSender<FakeInput>,
     /// Answers to mode and model requests go straight out, idle or not.
-    answers: mpsc::Sender<AdapterEvent>,
+    /// Weak: the stream closes with the runner, as an adapter's does with
+    /// the task that reports its events.
+    answers: mpsc::WeakSender<AdapterEvent>,
     task: tokio::task::JoinHandle<()>,
     holds: Arc<Mutex<Holds>>,
 }
@@ -867,10 +872,8 @@ impl FakeSession {
             .or_default()
             .inputs
             .push(input);
-        self.answers
-            .send(answer)
-            .await
-            .map_err(|_| AgentError::Closed)
+        let answers = self.answers.upgrade().ok_or(AgentError::Closed)?;
+        answers.send(answer).await.map_err(|_| AgentError::Closed)
     }
 }
 
@@ -950,7 +953,6 @@ impl AgentSession for FakeSession {
         if let Some(gate) = hold {
             gate.opened().await;
         }
-        drop(self.answers);
         self.task
             .await
             .map_err(|e| AgentError::Io(std::io::Error::other(e)))
@@ -962,6 +964,8 @@ enum Flow {
     Ended(TurnOutcome),
     /// The session is over; `Exited` was or must be emitted.
     Exit(Option<String>),
+    /// The session is over without a word ([`Step::Vanish`]).
+    Vanish,
     /// A shutdown stopped the turn; see
     /// [`FakeScript::end_turns_on_shutdown`].
     Shutdown,
@@ -1050,6 +1054,7 @@ impl Runner {
                         }
                     }
                     Flow::Exit(error) => break error,
+                    Flow::Vanish => return,
                     Flow::Shutdown => break self.shut_down_in_turn().await,
                 }
                 continue;
@@ -1112,6 +1117,7 @@ impl Runner {
                     }
                 }
                 Flow::Exit(error) => break error,
+                Flow::Vanish => return,
                 Flow::Shutdown => break self.shut_down_in_turn().await,
             }
         };
@@ -1230,6 +1236,7 @@ impl Runner {
                 }
                 Step::Fail(message) => return Flow::Ended(TurnOutcome::Failed(message)),
                 Step::Exit(error) => return Flow::Exit(error),
+                Step::Vanish => return Flow::Vanish,
                 Step::Wake { after, steps } => {
                     self.wakeups
                         .push((Instant::now() + after, Wakeup::Turn(steps)));
